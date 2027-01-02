@@ -1,96 +1,91 @@
-# Write and attach a plugin
+# Write and attach a part of your own
 
-How a person writes a plugin of their own, one that rolls a die and remembers what it rolled, and attaches it to a body.
+How a person builds a part of their own, a lamp, checks it and attaches it to a body.
 
-It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the programs, and `adam` is on the `PATH`. It takes [Go](https://go.dev/doc/install), at the version that `go.mod` names or later.
+It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the programs, and `adam` is on the `PATH`. It takes `git`, a C compiler and [Rust](https://rustup.rs). It uses the Rust SDK. Making a part in Go comes after v0.2.0.
 
-This guide is for a part of v0.1. For the next version see [Move from v0.1 to v0.2](upgrade.md).
+## What a part is
 
-## What a plugin is
-
-- A program that the launcher starts in a box. It gets two sockets to the core and what the spec says for it, and never listens anywhere.
-- A **connection** joins something to the body as devices. A **brain** decides. This one is a connection.
-- Each device is of a kind, which says what actions it takes. The kinds that come with Adam are in [`contract/proto/adam`](../../contract/proto/adam). For something that is called with arguments and answers, take `tools`: every brain that uses tools can call it, and nothing has to be added to the brain.
-- The SDK does the framing, the greeting, the answers to the core's pings and the check of each action: [`sdk/go`](../../sdk/go) for Go and [`sdk/rust`](../../sdk/rust) for Rust. A plugin in another language speaks [the contract](../../contract/proto/adam/plugin/v1beta1/plugin.proto) itself.
+- A program that the launcher starts in a box. It gets two sockets to the core and what the spec says for it. It never listens anywhere.
+- It gives devices, or uses the devices of others. The lamp gives one.
+- Each device has a kind, which says what actions it takes. `command`, `files`, `tools` and `text` come with Adam, in [`contract/kinds`](../../contract/kinds). The lamp has a kind of its own, [`lamp.proto`](../../tests/conformance/link/proto/never_seen/lamp.proto).
+- The [Rust SDK](../../sdk/rust) does the greeting, the framing and the answers that the core waits for. [The Link contract](../architecture/link.md) says what goes over the sockets.
 
 ## Build it
 
-Put [`main.go`](../example/dice/main.go) and [`bot.yaml`](../example/dice/bot.yaml) into `~/try-adam/dice`. `$tag` is that of the release you run, as in [Get the programs](run.md#get-the-programs), and `adam version` says it too.
+The lamp is the example [`lamp.rs`](../../sdk/rust/examples/lamp.rs) of the SDK. Get the source of the release you run, with `$tag` as in [Get the programs](run.md#get-the-programs), and build it:
 
 ```sh
-cd ~/try-adam/dice
-go mod init example.com/dice
-go get github.com/garamsh/adam@$tag
-go mod tidy
-go build -o dice .
+cd ~/try-adam
+git clone --depth 1 --branch "$tag" https://github.com/garamsh/adam src
+cd src && cargo build --release --locked -p adam-sdk --example lamp
+cd ~/try-adam && cp src/target/release/examples/lamp lamp
 ```
 
-## What it says of itself
+The core knows no kind of its own. It takes a lamp only when the spec holds what the kind says, which is its package. This writes it:
 
-There is no manifest file. A plugin says who it is when it runs, and [`main.go`](../example/dice/main.go) does so in this order:
-
-1. `Hello`: its name and version, that it is a connection, and the kinds it speaks.
-2. `RegisterUnit`: its devices. This one has one device of the kind `tools`.
-3. The list of its tools: `roll`, which does something, and `rolls`, which only reads. Each has a description and a JSON schema for its arguments, and the brain gives both to its model as they are.
+```sh
+conformance/adam-conformance kind > lamp.binpb
+```
 
 ## Check it
 
-`adam-conformance` starts the program without a body and plays the core's part, the honest one and the one that has to be refused:
+The checks start the program without a body and play the core's part:
 
 ```sh
-../conformance/adam-conformance suite tools --setting 'file={folder}/rolls' --call 'roll {"sides":6}' -- ./dice
+conformance/adam-conformance suite device -- ./lamp
 ```
 
-Each line says `ok` or `skipped`. `skipped` is what needs a slow or a failing tool. [Its README](../../tests/conformance/README.md#suites) has the suites for the other kinds and for a brain.
+Each line says `passed` or `failed`, and the last one counts them. [Its README](../../tests/conformance/link/README.md) says what is looked at.
 
 ## Attach it
 
-[`bot.yaml`](../example/dice/bot.yaml) has this entry for it:
+[`lamp-bot.yaml`](../example/lamp-bot.yaml) has this entry for it:
 
 | Field | Says |
 |---|---|
 | `program.path` | which program. A path without a `/` is one that came with Adam, so your own begins with `./` |
-| `settings` | what the plugin reads from `inherited.Info`. The names are the plugin's own. A secret does not go there: [its value stands in no spec](../architecture/body-contract.md#the-spec-as-a-file) |
-| `box` | what it finds in its box beside the machine's `/usr` and an empty `/tmp`: here one folder. `sockets` are named so too, and `hosts`, which it reaches [through a gateway](../architecture/boxes.md#boxes-and-their-door). Without `hosts` it has no network |
-| `routes` | which brain gets its devices |
+| `program.arguments` | what the program is started with. The lamp is told the folder for what it has to remember |
+| `box` | what it finds in its box beside the machine's `/usr` and an empty `/tmp`: here one folder. Without `hosts` it has [no network](../architecture/boxes.md#boxes-and-their-door) |
+| `kinds` | the packages of the kinds that the core does not know |
+
+Put [`lamp-bot.yaml`](../example/lamp-bot.yaml) into `~/try-adam`, make the folder and start the body:
 
 ```sh
-mkdir -p ~/work/dice
-adam run bot.yaml
+mkdir -p ~/work/lamp
+adam run lamp-bot.yaml
 ```
 
 In another terminal:
 
 ```sh
-adam say dice 'call roll {"sides":6}'
-adam say dice 'call rolls {}'
-adam events dice
+adam say hall 'glow 50 1000'
+adam events hall
 ```
 
-The brain says `answer: rolled` and a number, and then every number so far, which is also in `~/work/dice/rolls.txt`. To give the tools to an agent with a model, put the same entry under `plugins`, and the same route with that agent's brain, into its spec, and make the path of the program one that fits there: in `~/try-adam/one-bot.yaml` it is `./dice/dice`.
+The brain asks the lamp to glow at level 50 for a second. When it is done, the events show `said: glow: done`. This brain has no model. The brain with a model calls commands, files and tool servers, and not a lamp.
 
 End the body in the other terminal:
 
 ```sh
-adam stop dice
+adam stop hall
 ```
 
-- What the plugin writes to its standard error is in `~/.local/state/adam/dice/logs/dice.log`. Started by hand it ends at once with `descriptor 3 was not inherited`.
-- After a change, build it, end the body and start it again: `adam run` takes the digest of the program anew.
+- What the lamp writes to its standard error is in `~/.local/state/adam/hall/logs/lamp.log`.
+- After a change, build it and copy it again, end the body and start it again: `adam run` takes the digest of the program anew.
 
 ## What to keep to in your own
 
-[`main.go`](../example/dice/main.go) shows each of these at its place.
+[`lamp.rs`](../../sdk/rust/examples/lamp.rs) shows each of these.
 
-| The core says | The plugin |
+| The core says | The part |
 |---|---|
-| an action | does it once for each repeat key, and reports one end |
-| a halt or a release | stops what the kind says, within 3 s, and answers `HaltDone` |
-| "what became of this?" | says what it knows, and "unknown" of what it does not |
-| "forget these" | lets go of their ends |
-| "erase these" | ends what runs under keys that begin so, deletes all that it kept of them, and answers `ActionsErased` |
+| do an action | does it once for each name, says that it runs, and reports one end |
+| stop an action, or halt | stops, and answers when nothing of it runs any more |
+| what became of this? | says what it knows, and that it never started what it has not seen |
+| forget these | lets go of what it remembers of them |
+| no, with a reason | ends, and writes the reason down |
 
-- **Nothing slow in the loop that calls `Next`.** The core takes a plugin that does not answer for 8 s as hung, ends it and starts it again. Slow work goes into a goroutine that a cancel and a halt can stop, as in [`internal/tools`](../../internal/tools).
-- **Say where it acts.** `reach` is "in the box" for this one, whose folder the spec put there. A plugin whose actions reach another machine or the world says "elsewhere".
-
-A device that no kind fits gets [a kind of its own](../architecture/devices.md#kinds), which comes with the body's spec.
+- **Nothing slow in the loop that hears the core.** The core takes a part that says nothing for too long as gone. Slow work goes into a task that a stop can end.
+- **Say where it acts.** `Reach::Elsewhere` for a lamp, which reaches nothing on this machine.
+- **Remember what ran.** A part that is started again is asked what became of its actions. The lamp keeps that in a file in its folder.

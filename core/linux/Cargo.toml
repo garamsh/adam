@@ -8,7 +8,18 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Lets a test of the whole body stop the core at the places at which it writes to the disk.
+# `stop-points` lists the names. A build without it has no code for that.
+stop-points = ["dep:adam-box", "adam-box/stop-points"]
+
+# It is also the program under test, and so it reads its arguments itself.
+[[test]]
+name = "suite"
+harness = false
+
 [dependencies]
+adam-box = { version = "0.0.0", path = "../../run/box", optional = true }
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-core-decide = { version = "0.0.0", path = "../decide" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
@@ -20,10 +31,22 @@ prost-types = "0.14.6"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["fs", "net", "process"] }
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "net", "sync", "time"] }
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "net", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1.18", features = ["net"] }
 tonic = "0.14.11"
+tower-layer = "0.3.3"
 
 [dev-dependencies]
+# The record of a box, which says who supervises it and whether its command began.
+adam-box = { version = "0.0.0", path = "../../run/box" }
+# The client of a host of v0.1.0, as that release made it: the commit of the tag.
+adam-contract-v010 = { package = "adam-contract", git = "https://github.com/garamsh/adam", rev = "8dfde242eef863de3fb7e4ad0be010f40b368a50" }
 protox = "0.10.0"
+sha2 = "0.11.3"
 tempfile = "3.27.0"
+tonic-prost = "0.14.11"
+# The tool server that the connection of `parts/tools` reaches, and the fake model.
+adam-conformance-link = { path = "../../tests/conformance/link" }
+rcgen = { version = "0.14.12", default-features = false, features = ["x509-parser", "aws_lc_rs", "pem"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "net", "io-util", "time", "rt-multi-thread", "test-util"] }

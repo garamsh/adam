@@ -386,7 +386,7 @@ impl<'a> Body<'a> {
             Record::Settled(id) => {
                 self.open_on_disk.remove(id);
             }
-            Record::Halted(_) => self.halted_on_disk = true,
+            Record::Halted { .. } => self.halted_on_disk = true,
             Record::Resumed(_) => self.halted_on_disk = false,
             Record::Unit { .. }
             | Record::Forgotten(_)
@@ -494,7 +494,7 @@ fn a_life(body: &mut Body<'_>) {
     }
     body.steps(4);
     body.act(GROW, &[0x0a, 1, b'z']);
-    body.core.halt();
+    body.core.halt("host", "");
     body.carry_out();
     body.steps(4);
     if let Some(number) = body.core.halted() {

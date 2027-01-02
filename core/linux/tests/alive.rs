@@ -108,23 +108,6 @@ fn alive_goes_on_while_writes_wait() {
         W::Hello(_) => Some(()),
         _ => None,
     });
-    let gap = |for_ms: u64| {
-        let (begin, mut last, mut most) = (Instant::now(), Instant::now(), Duration::ZERO);
-        while begin.elapsed() < Duration::from_millis(for_ms) {
-            if let Some(Word {
-                word: Some(W::Alive(_)),
-            }) = watcher.hear(Duration::from_millis(5))
-            {
-                last = Instant::now();
-            }
-            most = most.max(last.elapsed());
-            watcher.say(w(W::Alive(Alive {
-                now_us: begin.elapsed().as_micros() as u64 + 1,
-            })));
-        }
-        most
-    };
-    let quiet = gap(1000);
     for number in 1..=200u64 {
         mind.say(w(W::Act(Act {
             device: dev,
@@ -134,19 +117,53 @@ fn alive_goes_on_while_writes_wait() {
             ..Default::default()
         })));
     }
-    let busy = gap(3000);
-    let mut acts = 0;
-    while let Some(x) = arm.hear(Duration::from_millis(50)) {
-        if matches!(x.word, Some(W::Act(_))) {
-            acts += 1;
+    // Each act waits for its write. One whose write has waited too long is not started, and its sender is told so:
+    // how many reach the arm is up to the disk, and each of the 200 does one or the other.
+    let sent = Instant::now();
+    let (mut alive, mut silent) = (sent, Duration::ZERO);
+    let (mut acts, mut refused, mut came) = (0, 0, sent);
+    while acts + refused < 200 {
+        assert!(
+            came.elapsed() < Duration::from_secs(10),
+            "only {acts} acts and {refused} refusals came"
+        );
+        if let Some(Word {
+            word: Some(W::Alive(_)),
+        }) = watcher.hear(Duration::from_millis(5))
+        {
+            silent = silent.max(alive.elapsed());
+            alive = Instant::now();
+        }
+        watcher.say(w(W::Alive(Alive {
+            now_us: sent.elapsed().as_micros() as u64 + 1,
+        })));
+        while let Some(x) = arm.hear(Duration::ZERO) {
+            if matches!(x.word, Some(W::Act(_))) {
+                acts += 1;
+                came = Instant::now();
+            }
+        }
+        while let Some(x) = mind.hear(Duration::ZERO) {
+            if let Some(W::Report(Report {
+                what: Some(report::What::NotStarted(no)),
+                ..
+            })) = x.word
+            {
+                assert_eq!(no.why(), Why::NoRoom, "{}", no.text);
+                refused += 1;
+                came = Instant::now();
+            }
         }
     }
+    silent = silent.max(alive.elapsed());
+    let all = sent.elapsed();
     remote.end();
     h.join().unwrap().unwrap();
-    assert_eq!(acts, 200);
-    // It took seconds when `Alive` waited behind the writes, and the room is for a loaded machine.
+    assert!(acts > 0, "no act was written");
+    // Behind the writes, `Alive` would be silent for nearly all of the time they take. Between them it waits
+    // for one write at most. The 200 ms are what the watcher named as its time.
     assert!(
-        busy < Duration::from_millis(600),
-        "busy {busy:?} quiet {quiet:?}"
+        silent < all / 2 + Duration::from_millis(200),
+        "silent {silent:?} of {all:?}, {acts} acts and {refused} refusals"
     );
 }

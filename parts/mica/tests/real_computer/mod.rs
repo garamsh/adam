@@ -3,8 +3,8 @@
 use std::env;
 use std::error::Error;
 
-use adam_mica::api::{Endpoint, Exec, NodeApi};
-use adam_mica::{Computer, Settings};
+use adam_mica_link::api::{Endpoint, Exec, NodeApi};
+use adam_mica_link::{Computer, Settings};
 
 fn needed(name: &str) -> Result<String, String> {
     env::var(name).map_err(|_| format!("the live tests need {name}"))
@@ -38,6 +38,7 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
         token_file: None,
         ca_pem,
         gateway: None,
+        gateway_puts_token: false,
     };
     let api = NodeApi::new(&endpoint)?;
     // Whoever runs the tests may say where, to remove it after a test that failed.

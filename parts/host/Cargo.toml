@@ -1,0 +1,20 @@
+[package]
+name = "adam-host"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-kinds = { version = "0.0.0", path = "../../contract/kinds" }
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+bytes = "1.12.2"
+tokio = { version = "1.55.0", features = ["rt"] }
+
+[dev-dependencies]
+adam-link = { version = "0.0.0", path = "../../contract/link" }
+prost = "0.14.6"
+tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "time"] }

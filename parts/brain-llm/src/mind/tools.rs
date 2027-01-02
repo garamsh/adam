@@ -4,13 +4,12 @@ use std::collections::BTreeMap;
 
 use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{command, files, text, tools as servers};
-use bytes::Bytes;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
-use super::{Dev, Edit, Intent, Names, News, State};
+use super::{Dev, Intent, Names, News, State, edit};
 use crate::provider::Tool;
 
 const WHOLE: usize = 10_000;
@@ -20,8 +19,6 @@ const CUT: &str = "\n[cut: the rest is too long to send]";
 const HEAD: usize = 4_000;
 const TAIL: usize = 6_000;
 const READ_BYTES: u64 = 30_000;
-/// The largest file that `edit` changes.
-const EDIT_BYTES: u64 = 1_000_000;
 const WAIT_SECONDS: u64 = 120;
 const LONGEST_WAIT: u64 = 600;
 /// A stopped command has this long to end before the model goes on.
@@ -58,6 +55,31 @@ pub struct Prefix {
     /// The attached tool servers whose list had not come when this was made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlisted: Vec<String>,
+    /// The awaited parts that had no device when this was made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unattached: Vec<String>,
+}
+
+/// Says in the start of the requests which parts are not there.
+pub(super) fn unattached(prefix: &mut Prefix, parts: &[String]) {
+    if parts.is_empty() {
+        return;
+    }
+    prefix
+        .system
+        .push_str("\n\nNot attached yet, so you have none of their tools: ");
+    prefix.system.push_str(&parts.join(", "));
+    prefix.unattached = parts.to_vec();
+}
+
+/// Whether something is there that has no tool in the start of the requests.
+pub(super) fn lacks(prefix: &Prefix, devices: &[Dev], offered: &[Offered]) -> bool {
+    let has = |name: &str| prefix.tools.iter().any(|tool| tool.name == name);
+    let there = |kind| devices.iter().any(|device| device.kind == kind);
+    let named = |device: &str| prefix.servers.iter().any(|(_, of, _)| of == device);
+    (there(command::KIND) && !has("run"))
+        || (there(files::KIND) && !has("read"))
+        || offered.iter().any(|offered| !named(&offered.device))
 }
 
 /// A tool of a tool server, as the server has it now.
@@ -79,7 +101,7 @@ impl Offered {
     /// The tools of the device, whose server calls itself `server`.
     pub fn of(device: &str, server: &str, list: servers::ToolList) -> Vec<Self> {
         // A device's name begins with the name that the spec gives its part.
-        let part = device.split('.').next().unwrap_or(device);
+        let part = device.split(['/', '.']).next().unwrap_or(device);
         let offered = list.tools.into_iter().map(|tool| {
             let name = format!("{part}__{}", tool.name);
             let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
@@ -211,27 +233,6 @@ struct ReadFile {
     device: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WriteFile {
-    path: String,
-    content: String,
-    #[serde(default)]
-    device: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EditFile {
-    path: String,
-    old: String,
-    new: String,
-    #[serde(default)]
-    all: bool,
-    #[serde(default)]
-    device: String,
-}
-
 fn tool(name: &str, description: &str, required: &str, properties: &str) -> Tool {
     let device = r#""device":{"type":"string","description":"Which computer. Only needed when there is more than one."}"#;
     Tool {
@@ -322,6 +323,7 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev], offered: &[Offered]) -
         tools,
         servers: servers.collect(),
         unlisted: Vec::new(),
+        unattached: Vec::new(),
     }
 }
 
@@ -340,7 +342,7 @@ fn device<'a>(devices: &'a [Dev], kind: &str, name: &str) -> Result<&'a Dev, Str
     }
 }
 
-fn arguments<T: DeserializeOwned>(input: &str) -> Result<T, String> {
+pub(super) fn arguments<T: DeserializeOwned>(input: &str) -> Result<T, String> {
     serde_json::from_str(input).map_err(|error| format!("the arguments cannot be read: {error}"))
 }
 
@@ -350,8 +352,8 @@ pub(super) fn readable(prefix: Option<&Prefix>, name: &str, input: &str) -> bool
         "wait" | "stop" => arguments::<Handle>(input).is_ok(),
         "run" => arguments::<Run>(input).is_ok(),
         "read" => arguments::<ReadFile>(input).is_ok(),
-        "edit" => arguments::<EditFile>(input).is_ok(),
-        "write" => arguments::<WriteFile>(input).is_ok(),
+        "edit" => arguments::<edit::EditFile>(input).is_ok(),
+        "write" => arguments::<edit::WriteFile>(input).is_ok(),
         FIND => arguments::<Find>(input).is_ok(),
         CALL_TOOL => arguments::<Called>(input).is_ok(),
         // A tool of a tool server: one named at the start, or one that came later.
@@ -438,9 +440,11 @@ fn server_call<N: Names>(
         args: args.encode().to_vec(),
         writes: None,
         edit: None,
+        diff: None,
         wait_seconds: 0,
         at: 0,
         stopped: false,
+        again: None,
     })
 }
 
@@ -486,14 +490,34 @@ pub(super) fn intent<N: Names>(
             args: Vec::new(),
             writes: None,
             edit: None,
+            diff: None,
             wait_seconds: seconds,
             at: 0,
             stopped: false,
+            again: None,
+        }));
+    }
+    if let "edit" | "write" = call.name.as_str() {
+        let change = edit::Change::of(state, &call.name, &call.input)?;
+        return Ok(act(Intent {
+            key: names
+                .call(state.answer_record, at, 0)
+                .ok_or("the answer has too many calls")?,
+            call: Some(at),
+            device: device(devices, files::KIND, &change.device)?.name.clone(),
+            action: change.action.to_owned(),
+            args: change.args.to_vec(),
+            writes: change.writes,
+            edit: change.edit,
+            diff: change.diff,
+            wait_seconds: 0,
+            at: 0,
+            stopped: false,
+            again: None,
         }));
     }
     let mut wait_seconds = 0;
-    let mut change = None;
-    let (kind, wanted, action, args, writes) = match call.name.as_str() {
+    let (kind, wanted, action, args) = match call.name.as_str() {
         "run" => {
             let run: Run = arguments(&call.input)?;
             wait_seconds = run.wait_seconds.unwrap_or(WAIT_SECONDS).min(LONGEST_WAIT);
@@ -502,13 +526,7 @@ pub(super) fn intent<N: Names>(
                 folder: run.folder,
                 ..command::Start::default()
             };
-            (
-                command::KIND,
-                run.device,
-                command::START,
-                start.encode(),
-                None,
-            )
+            (command::KIND, run.device, command::START, start.encode())
         }
         "read" => {
             let read: ReadFile = arguments(&call.input)?;
@@ -517,43 +535,7 @@ pub(super) fn intent<N: Names>(
                 offset: read.offset,
                 max_bytes: read.max_bytes.unwrap_or(READ_BYTES).min(READ_BYTES),
             };
-            (files::KIND, read.device, files::READ, args.encode(), None)
-        }
-        "edit" => {
-            let edit: EditFile = arguments(&call.input)?;
-            if edit.old.is_empty() {
-                return Err("old must not be empty: use write for a new file".to_owned());
-            }
-            let args = files::Read {
-                path: edit.path.clone(),
-                offset: 0,
-                max_bytes: EDIT_BYTES,
-            };
-            change = Some(Edit {
-                path: edit.path,
-                old: edit.old,
-                new: edit.new,
-                all: edit.all,
-            });
-            (files::KIND, edit.device, files::READ, args.encode(), None)
-        }
-        "write" => {
-            let write: WriteFile = arguments(&call.input)?;
-            let to: [u8; 32] = Sha256::digest(write.content.as_bytes()).into();
-            let args = files::Write {
-                path: write.path.clone(),
-                from: state.files.get(&write.path).copied(),
-                to,
-                content: Bytes::from(write.content),
-            };
-            let writes = Some((write.path, to));
-            (
-                files::KIND,
-                write.device,
-                files::WRITE,
-                args.encode(),
-                writes,
-            )
+            (files::KIND, read.device, files::READ, args.encode())
         }
         other => return Err(format!("there is no tool {other}")),
     };
@@ -565,11 +547,13 @@ pub(super) fn intent<N: Names>(
         device: device(devices, kind, &wanted)?.name.clone(),
         action: action.to_owned(),
         args: args.to_vec(),
-        writes,
-        edit: change,
+        writes: None,
+        edit: None,
+        diff: None,
         wait_seconds,
         at: 0,
         stopped: false,
+        again: None,
     }))
 }
 
@@ -600,56 +584,11 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         args: say.encode().to_vec(),
         writes: None,
         edit: None,
+        diff: None,
         wait_seconds: 0,
         at: 0,
         stopped: false,
-    })
-}
-
-/// The write that an `edit` makes of the file it has read, or what the model is told.
-pub(super) fn edited(
-    read: &Intent,
-    edit: &Edit,
-    detail: &[u8],
-    key: String,
-) -> Result<Intent, String> {
-    let content = files::Content::decode(detail).map_err(|_| "the result cannot be read")?;
-    if content.content.len() as u64 != content.size {
-        return Err("the file is too large to edit: use a command".to_owned());
-    }
-    let digest = <[u8; 32]>::try_from(content.digest.as_ref());
-    let digest = digest.map_err(|_| "the result cannot be read")?;
-    let text = str::from_utf8(&content.content).map_err(|_| "the file is not text")?;
-    let found = text.matches(&edit.old).count();
-    if found == 0 {
-        return Err("the old text is not in the file".to_owned());
-    }
-    if found > 1 && !edit.all {
-        return Err(format!(
-            "the old text is in the file {found} times: give more of it, or set all"
-        ));
-    }
-    let size = content.content.len() + found * edit.new.len() - found * edit.old.len();
-    if size > super::MOST_ARGUMENTS - edit.path.len() - 1_000 {
-        return Err(format!(
-            "the file would be too large to write, {size} bytes: use a command"
-        ));
-    }
-    let new = text.replace(&edit.old, &edit.new);
-    let to: [u8; 32] = Sha256::digest(new.as_bytes()).into();
-    let args = files::Write {
-        path: edit.path.clone(),
-        from: Some(digest),
-        to,
-        content: Bytes::from(new),
-    };
-    Ok(Intent {
-        key,
-        action: files::WRITE.to_owned(),
-        args: args.encode().to_vec(),
-        writes: Some((edit.path.clone(), to)),
-        edit: None,
-        ..read.clone()
+        again: None,
     })
 }
 
@@ -677,7 +616,11 @@ pub(super) fn result(intent: &Intent, news: News) -> (String, bool, Seen) {
             true,
             None,
         ),
-        Outcome::Failed => (format!("the action ended failed: {message}"), true, None),
+        Outcome::Failed => {
+            let text = edit::failed(intent, &detail)
+                .unwrap_or_else(|| format!("the action ended failed: {message}"));
+            (text, true, None)
+        }
         Outcome::Stopped => (format!("the action ended stopped: {message}"), true, None),
     }
 }
@@ -702,6 +645,12 @@ fn done(intent: &Intent, detail: &[u8]) -> (String, bool, Seen) {
             }
             (format!("{how}\n{text}"), false, None)
         }
+        // A stop came after the read and before the write.
+        files::READ if intent.edit.is_some() => (
+            "the action ended stopped: the file was not changed".to_owned(),
+            true,
+            None,
+        ),
         files::READ => {
             let (Ok(content), Ok(read)) = (
                 files::Content::decode(detail),
@@ -732,12 +681,22 @@ fn done(intent: &Intent, detail: &[u8]) -> (String, bool, Seen) {
             };
             (answered(&end), end.is_error, None)
         }
-        _ => ("written".to_owned(), false, intent.writes.clone()),
+        _ => (edit::written(intent), false, intent.writes.clone()),
     }
 }
 
-/// What a tool server answered, as text.
-fn answered(end: &servers::CallEnd) -> String {
+/// The whole text of an answer of which the model gets only the start and the end. Of a text that
+/// is too large to send, its start.
+pub(super) fn too_long(end: &servers::CallEnd) -> Option<String> {
+    let mut text = whole(end);
+    if text.chars().count() <= WHOLE {
+        return None;
+    }
+    text.truncate(text.floor_char_boundary(SAID));
+    Some(text)
+}
+
+fn whole(end: &servers::CallEnd) -> String {
     let parts = end.parts.iter().map(|part| match part {
         servers::Part::Text(text) => text.clone(),
         servers::Part::Link(link) => link.clone(),
@@ -749,7 +708,12 @@ fn answered(end: &servers::CallEnd) -> String {
     if text.is_empty() {
         text.clone_from(&end.structured);
     }
-    let mut text = shorten(&text);
+    text
+}
+
+/// What a tool server answered, as the model gets it.
+pub(super) fn answered(end: &servers::CallEnd) -> String {
+    let mut text = shorten(&whole(end));
     if end.dropped_bytes > 0 {
         let dropped = end.dropped_bytes;
         text.push_str(&format!("\n[{dropped} bytes of the answer are left out]"));
@@ -801,6 +765,21 @@ fn shorten(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
+
+    #[test]
+    fn a_tool_is_named_after_the_part_and_not_its_device() {
+        let echo = servers::Tool {
+            name: "echo".to_owned(),
+            ..servers::Tool::default()
+        };
+        let list = servers::ToolList {
+            tools: vec![echo],
+            ..servers::ToolList::default()
+        };
+        let offered = Offered::of("notes/notes.tools", "", list);
+        assert_eq!(offered[0].name, "notes__echo");
+    }
 
     fn ran(head: &str, tail: &str, total: u64) -> command::Ran {
         command::Ran {

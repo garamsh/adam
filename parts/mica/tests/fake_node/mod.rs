@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 
-use adam_mica::api::Endpoint;
+use adam_mica_link::api::Endpoint;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -108,6 +108,7 @@ pub async fn start(folder: &Path) -> std::io::Result<Endpoint> {
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })
 }
 
@@ -129,7 +130,9 @@ pub async fn serve<B: Body>(
     let method = request.method().clone();
     let body = request.into_body().collect().await?.to_bytes();
     let path = PathBuf::from(query.get("path").cloned().unwrap_or_default());
-    let call = route.rsplit_once("/sandboxes/computer/").map(|(_, c)| c);
+    // Whichever the Sandbox's name is.
+    let of = route.split_once("/sandboxes/").map(|(_, of)| of);
+    let call = of.and_then(|of| of.split_once('/')).map(|(_, call)| call);
     Ok(match (method, call) {
         (Method::POST, Some("exec")) => exec(&folder, &execs, &body),
         (Method::GET, Some("file")) => read(&path),

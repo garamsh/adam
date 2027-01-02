@@ -42,3 +42,43 @@ pub use parts::{
 pub use programs::{ProgramError, Programs};
 pub use serve::Server;
 pub use service::{Config, Happened, Service, ServiceError, Tell, waits};
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// Every call of `stop::at` in the sources below `folder`.
+    fn called(folder: &Path, found: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                called(&path, found)?;
+                continue;
+            }
+            let source = std::fs::read_to_string(&path)?;
+            for (_, rest) in source
+                .match_indices("stop::at(\"")
+                .map(|(i, m)| source.split_at(i + m.len()))
+            {
+                found.extend(rest.split_once('"').map(|(point, _)| point.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_list_holds_each_stop_point_of_the_code_once() -> std::io::Result<()> {
+        let mut found = Vec::new();
+        called(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        )?;
+        // The text that this test looks for is in this file, followed by nothing.
+        found.retain(|point| point.contains('.'));
+        found.sort();
+        let mut listed: Vec<_> = include_str!("../stop-points").lines().collect();
+        listed.sort_unstable();
+        assert_eq!(found, listed);
+        Ok(())
+    }
+}

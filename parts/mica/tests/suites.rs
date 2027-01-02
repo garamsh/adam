@@ -1,83 +1,73 @@
-//! The `command` and `files` suites of `adam-conformance`, against the built plugin and the fake
-//! node API.
+//! The suites of the kinds that this connection brings, run against it and a node API of the test, which
+//! the suite reaches as it reaches a computer: through a shell.
 
-#[path = "fake_node/mod.rs"]
+#[expect(dead_code, reason = "test support shared with the other tests")]
 mod fake_node;
+#[path = "shared/scratch.rs"]
+mod scratch;
 
+use std::collections::BTreeMap;
 use std::error::Error;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 
-use serde_json::Value;
-use tempfile::TempDir;
-use tokio::process::Command;
+use adam_conformance_link::part::Part;
+use adam_conformance_link::suite::{command, files};
+use scratch::Scratch;
 
 type Test = Result<(), Box<dyn Error>>;
 
-/// The program of `adam-conformance`, built now if it is not.
-async fn conformance() -> Result<PathBuf, Box<dyn Error>> {
-    let built = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "-p", "adam-conformance"])
-        .arg("--message-format=json")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .await?;
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let messages = String::from_utf8(built.stdout)?;
-    let program = messages.lines().find_map(|line| {
-        let message: Value = serde_json::from_str(line).ok()?;
-        (message["target"]["name"] == "adam-conformance")
-            .then(|| message["executable"].as_str().map(PathBuf::from))?
-    });
-    Ok(program.ok_or("cargo named no program")?)
-}
-
-async fn passes(suite: &str) -> Test {
-    let conformance = conformance().await?;
-    // The folders of the checks are made here: on a disk, since the plugin refuses to keep its
-    // memory in memory, and with a short path, since sockets are made in them.
-    let checks = TempDir::new_in("/var/tmp")?;
-    let token = checks.path().join("token");
-    let endpoint = fake_node::start(checks.path()).await?;
-    std::fs::write(&token, &endpoint.token)?;
+async fn passes(checks: &[command::Check]) -> Test {
+    // On a disk: the connection refuses a state folder in memory, which `/tmp` often is.
+    let keep = Scratch::new()?;
+    let node = keep.path().canonicalize()?;
+    let endpoint = fake_node::start(&node).await?;
+    let token_file = node.join("token");
+    std::fs::write(&token_file, &endpoint.token)?;
     let settings = [
-        format!("url={}", endpoint.url),
-        format!("namespace={}", endpoint.namespace),
-        format!("sandbox={}", endpoint.name),
-        format!("token_file={}", token.display()),
-        "folder={folder}".to_owned(),
+        ("url", endpoint.url),
+        ("namespace", endpoint.namespace),
+        ("sandbox", endpoint.name),
+        ("token_file", token_file.display().to_string()),
+        ("folder", "{folder}/folder".to_owned()),
+        ("state", "{folder}/state".to_owned()),
     ];
-
-    let mut command = Command::new(conformance);
-    command.args(["suite", suite]);
-    for setting in &settings {
-        command.args(["--setting", setting]);
-    }
-    let ran = command
-        .args(["--", env!("CARGO_BIN_EXE_adam-mica")])
-        .env("TMPDIR", checks.path())
-        .kill_on_drop(true)
-        .output()
-        .await?;
-
-    assert!(
-        ran.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&ran.stdout),
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    // A computer that is reached over a network takes a while for each call.
+    let shell = node.join("slow-shell");
+    std::fs::write(&shell, "#!/bin/sh\nsleep 0.05\nexec /bin/sh\n")?;
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755))?;
+    let part = Part {
+        program: Path::new(env!("CARGO_BIN_EXE_adam-mica-link")).to_owned(),
+        arguments: Vec::new(),
+        settings: BTreeMap::from(settings.map(|(name, value)| (name.to_owned(), value))),
+        folder_shell: Some(shell),
+    };
+    let checks = checks.to_vec();
+    // A check blocks its thread, and the node answers on the others.
+    let failed = tokio::task::spawn_blocking(move || {
+        let of_a_computer = checks
+            .iter()
+            .filter(|check| !files::OF_A_BOX.contains(&check.name));
+        of_a_computer
+            .filter_map(|check| {
+                let why = Scratch::new()
+                    .map_err(Into::into)
+                    .and_then(|folder| (check.run)(&part, folder.path()));
+                Some(format!("{}: {}", check.name, why.err()?.0))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await?;
+    assert!(failed.is_empty(), "{failed:#?}");
     Ok(())
 }
 
-#[tokio::test]
-async fn the_plugin_passes_the_command_suite() -> Test {
-    passes("command").await
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_suite_passes() -> Test {
+    passes(&command::CHECKS).await
 }
 
-#[tokio::test]
-async fn the_plugin_passes_the_files_suite() -> Test {
-    passes("files").await
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_suite_passes() -> Test {
+    passes(&files::CHECKS).await
 }

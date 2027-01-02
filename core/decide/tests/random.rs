@@ -81,7 +81,7 @@ fn begin(seed: u64, steps: u64) -> Life {
             156..158 => world.kill_core(),
             158 => world.kill_user(),
             159 => {
-                world.core.halt();
+                world.core.halt("host", "");
             }
             160..170 => {
                 if let Some(number) = world.core.halted() {
@@ -100,10 +100,10 @@ fn begin(seed: u64, steps: u64) -> Life {
                 // Two halts, of which the disk takes the second first.
                 if many == 0 {
                     world.full = true;
-                    world.core.halt();
+                    world.core.halt("host", "");
                     world.wait(20);
                     world.full = false;
-                    world.core.halt();
+                    world.core.halt("host", "");
                 }
             }
             186..189 => world.thing_says(DeviceState::Ready, 0),

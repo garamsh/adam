@@ -153,6 +153,7 @@ fn core_rule(broken: core::Broken) -> &'static str {
         Broken::WaitsForReader => "a_stop_passes_a_part_that_reads_nothing",
         Broken::CutsAll => "a_part_over_a_limit_is_cut_off_alone",
         Broken::CountsOn => "a_limit_is_counted_anew_in_a_new_session",
+        Broken::NamesNoParts => "ready_names_the_parts_that_have_not_registered",
     }
 }
 

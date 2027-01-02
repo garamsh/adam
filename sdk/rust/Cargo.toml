@@ -12,16 +12,18 @@ workspace = true
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-kinds = { version = "0.0.0", path = "../../contract/kinds" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
-adam-sdk-old = { version = "0.0.0", path = "../../old/sdk" }
 bytes = "1.12.2"
-getrandom = "0.4.4"
 prost = "0.14.6"
 prost-types = "0.14.6"
-rustix = { version = "1.1.7", features = ["fs"] }
+rustix = { version = "1.1.7", features = ["fs", "net"] }
 sha2 = "0.11.3"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
+adam-core-decide = { version = "0.0.0", path = "../../core/decide" }
+adam-core-linux = { version = "0.0.0", path = "../../core/linux" }
+adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
 command-fds = "0.3.4"
+tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["rt"] }

@@ -2489,7 +2489,7 @@ func (x *BoxForgotten) GetRepeatKey() string {
 // such a key from then on: it counts as used. Answered by BoxesErased.
 type EraseBoxes struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The 13 characters that every key of one conversation begins with.
+	// What every key of one conversation begins with: 1 to 16 of a-z and 0-9, and "-".
 	KeyPrefix     string `protobuf:"bytes,1,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

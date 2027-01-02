@@ -10,7 +10,7 @@ use std::error::Error;
 use std::io::{Read as _, Write as _};
 use std::process::ExitCode;
 
-use adam_mica::api::{Endpoint, Exec, ExecEvent, NodeApi};
+use adam_mica_link::api::{Endpoint, Exec, ExecEvent, NodeApi};
 
 fn variable(name: &str) -> Result<String, String> {
     std::env::var(name).map_err(|_| format!("{name} is needed"))
@@ -34,6 +34,7 @@ async fn run() -> Result<i32, Box<dyn Error>> {
         token_file: None,
         ca_pem,
         gateway: None,
+        gateway_puts_token: false,
     })?;
     let mut script = String::new();
     std::io::stdin().read_to_string(&mut script)?;

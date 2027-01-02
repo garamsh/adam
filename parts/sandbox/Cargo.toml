@@ -8,7 +8,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Lets a test of the whole body stop the sandbox at the places at which its file tool writes.
+# `stop-points` lists the names. A build without it has no code for that.
+stop-points = ["dep:adam-box", "adam-box/stop-points"]
+
 [dependencies]
+adam-box = { version = "0.0.0", path = "../../run/box", optional = true }
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
 bytes = "1.12.2"
@@ -25,4 +31,6 @@ tempfile = "3.27.0"
 # The core that the part is tried against.
 adam-core-decide = { version = "0.0.0", path = "../../core/decide" }
 adam-core-linux = { version = "0.0.0", path = "../../core/linux" }
+# The suites of the kinds that the part brings.
+adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }

@@ -8,10 +8,12 @@ mod report;
 mod settings;
 mod unit;
 
-use adam_contract::kind::{Package, PackageError};
-use adam_contract::plugin::v1beta1::{Hello, Role};
-use adam_sdk::session::{CONTRACT, Session, SessionError};
-use adam_sdk::start::Inherited;
+use adam_sdk::connection::{Connection, Program};
+use adam_sdk::device::{Kind, KindError};
+use adam_sdk::given::Part;
+use adam_sdk::kinds::{command, files};
+use adam_sdk::link::Link;
+use adam_sdk::session::SessionError;
 
 use crate::computer::ConnectError;
 pub use settings::SettingsError;
@@ -25,32 +27,32 @@ pub enum PluginError {
     /// The computer cannot be used.
     #[error(transparent)]
     Connect(#[from] ConnectError),
-    /// The session with the core failed.
+    /// The link to the core failed.
     #[error(transparent)]
     Session(#[from] SessionError),
-    /// A kind's package cannot be read.
+    /// A kind cannot be read.
     #[error(transparent)]
-    Package(#[from] PackageError),
-    /// The runtime failed.
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Kind(#[from] KindError),
+    /// The core's mark cannot be written down beside the memory of the computer.
+    #[error("the mark of the memory cannot be written down: {0}")]
+    Mark(crate::command::Error),
 }
 
-/// Runs the plugin until the core is lost. Commands go on in the computer after that.
-pub async fn run(inherited: Inherited) -> Result<(), PluginError> {
-    let settings = settings::read(&inherited.info)?;
-    let mut packages = Package::common()?;
-    packages.retain(|package| unit::KINDS.contains(&package.version.name.as_str()));
-    let hello = Hello {
-        contract: CONTRACT.to_owned(),
-        program: "adam-mica".to_owned(),
+/// Runs the plugin until the link to the core ends. Commands go on in the computer after that.
+///
+/// # Errors
+///
+/// When the settings name no computer, the computer cannot be used, or the core does not keep the
+/// contract.
+pub async fn run(link: Link, part: &Part) -> Result<(), PluginError> {
+    let settings = settings::read(part)?;
+    let program = Program {
+        name: "adam-mica".to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        role: Role::Connection.into(),
-        kinds: packages.iter().map(|p| p.version.clone()).collect(),
-        features: Vec::new(),
     };
-    let session = Session::open(inherited.main, inherited.halt, hello, packages).await?;
-    match unit::serve(session, &inherited.info.plugin, settings).await {
+    let kinds = vec![Kind::common(command::KIND)?, Kind::common(files::KIND)?];
+    let connection = Connection::open(link, program, kinds).await?;
+    match unit::serve(connection, &part.name, settings).await {
         Err(PluginError::Session(SessionError::CoreLost)) => Ok(()),
         served => served,
     }

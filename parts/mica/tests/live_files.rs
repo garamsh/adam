@@ -6,22 +6,23 @@ mod real_computer;
 
 use std::error::Error;
 
-use adam_contract::files::v1beta1::write::From as Before;
-use adam_contract::files::v1beta1::{FailureReason, List, Read, Remove, Search, Write};
-use adam_mica::files::Error as FileError;
+use adam_mica_link::files::Error as FileError;
+use adam_sdk::kinds::messages::files::write::From as Before;
+use adam_sdk::kinds::messages::files::{FailureReason, List, Read, Remove, Search, Write};
+use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 
 fn digest(content: &[u8]) -> Vec<u8> {
     Sha256::digest(content).to_vec()
 }
 
-fn write(path: String, from: Before, content: &str) -> Write {
-    Write {
+fn write(path: String, from: Before, content: &str) -> (Write, Bytes) {
+    let change = Write {
         path,
-        to: digest(content.as_bytes()).into(),
-        content: content.to_owned().into_bytes().into(),
+        to: digest(content.as_bytes()),
         from: Some(from),
-    }
+    };
+    (change, content.to_owned().into_bytes().into())
 }
 
 fn reason<T: std::fmt::Debug>(result: Result<T, FileError>) -> Result<FailureReason, String> {
@@ -38,41 +39,66 @@ async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error
     let computer = &unit.computer;
 
     let new = write(at("deep/new"), Before::Absent(true), "a\nb\n");
-    assert!(!computer.write("k-1", &new).await?.was_there);
-    assert!(computer.write("k-1", &new).await?.was_there);
+    assert!(
+        !computer
+            .write("k-1", &new.0, new.1.clone())
+            .await?
+            .was_there
+    );
+    assert!(
+        computer
+            .write("k-1", &new.0, new.1.clone())
+            .await?
+            .was_there
+    );
     let user = unit.sh("id -u").await?;
     let user = user.trim();
     let owners = unit.sh("stat -c '%u %a' deep deep/new").await?;
     assert_eq!(owners, format!("{user} 700\n{user} 644\n"));
     let other = write(at("deep/new"), Before::Absent(true), "x");
     assert_eq!(
-        reason(computer.write("k-2", &other).await)?,
+        reason(computer.write("k-2", &other.0, other.1.clone()).await)?,
         FailureReason::OtherContent
     );
     let folder = write(at("deep"), Before::Absent(true), "x");
     assert_eq!(
-        reason(computer.write("k-3", &folder).await)?,
+        reason(computer.write("k-3", &folder.0, folder.1.clone()).await)?,
         FailureReason::WrongType
     );
 
     unit.sh("chmod 750 deep/new").await?;
-    let from = Before::Digest(digest(b"a\nb\n").into());
+    let from = Before::Digest(digest(b"a\nb\n"));
     let change = write(at("deep/new"), from.clone(), "a\nB\nno newline");
-    assert!(!computer.write("k-4", &change).await?.was_there);
-    assert!(computer.write("k-4", &change).await?.was_there);
+    assert!(
+        !computer
+            .write("k-4", &change.0, change.1.clone())
+            .await?
+            .was_there
+    );
+    assert!(
+        computer
+            .write("k-4", &change.0, change.1.clone())
+            .await?
+            .was_there
+    );
     let mut seen = "a\nB\nno newline";
     for (key, next) in [("e-1", ""), ("e-2", "\n\nx\n"), ("e-3", "a\nB\nno newline")] {
         let step = write(
             at("deep/new"),
-            Before::Digest(digest(seen.as_bytes()).into()),
+            Before::Digest(digest(seen.as_bytes())),
             next,
         );
-        assert!(!computer.write(key, &step).await?.was_there);
+        assert!(
+            !computer
+                .write(key, &step.0, step.1.clone())
+                .await?
+                .was_there
+        );
         seen = next;
     }
     let stale = write(at("deep/new"), from, "z");
     assert_eq!(
-        reason(computer.write("k-5", &stale).await)?,
+        reason(computer.write("k-5", &stale.0, stale.1.clone()).await)?,
         FailureReason::OtherContent
     );
     // The rights and the owner of a file stay.
@@ -93,7 +119,7 @@ async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error
     }
     let through = write(at("link/made"), Before::Absent(true), "x");
     assert_eq!(
-        reason(computer.write("k-6", &through).await)?,
+        reason(computer.write("k-6", &through.0, through.1.clone()).await)?,
         FailureReason::Link
     );
     let listed = computer.list(&List { path: at("link") }).await;
@@ -121,7 +147,7 @@ async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error
 
     let remove = Remove {
         path: at("deep/new"),
-        digest: digest(b"a\nB\nno newline").into(),
+        digest: digest(b"a\nB\nno newline"),
     };
     assert!(!computer.remove(&remove).await?.was_gone);
     assert!(computer.remove(&remove).await?.was_gone);

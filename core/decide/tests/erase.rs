@@ -194,7 +194,7 @@ fn a_part_that_is_forgotten_begins_anew_and_knows_nothing() {
         assert!(matches!(&heard[0], W::Hello(hello) if hello.origin != before));
         assert!(matches!(
             heard.last(),
-            Some(W::Ready(Ready { next_record: 1, next_action })) if *next_action == next
+            Some(W::Ready(Ready { next_record: 1, next_action, .. })) if *next_action == next
         ));
         let something = |word: &W| matches!(word, W::Recall(_) | W::Input(_));
         assert!(!heard.iter().any(something), "{heard:?}");
@@ -204,7 +204,8 @@ fn a_part_that_is_forgotten_begins_anew_and_knows_nothing() {
     for (key, number) in [("a", 1), ("b", 2)] {
         assert_eq!(say(&mut bench, key, "secret").unwrap().number, number);
     }
-    assert_eq!(say(&mut bench, "b", "other"), Err(NotTaken::OtherUnderKey));
+    // Once it is forgotten, its key stands for it with whatever content, and nothing is said.
+    assert_eq!(say(&mut bench, "b", "other").unwrap().number, 2);
     assert_eq!(say(&mut bench, "c", "new").unwrap().number, 3);
     // The same numbers of actions are new ones.
     let after = origin(&bench);
@@ -525,12 +526,12 @@ fn what_the_disk_refused_of_something_forgotten_is_not_written() {
     let mut bench = Bench::empty(vec![limb()]);
     bench.writes = false;
     mind_comes(&mut bench);
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     // The memory and the input that says so are refused, and the halt is taken.
     for (ticket, record) in std::mem::take(&mut bench.waiting) {
         match record {
-            Record::Halted(_) => bench.core.written(ticket),
+            Record::Halted { .. } => bench.core.written(ticket),
             record => bench.core.not_written(ticket, record),
         }
     }

@@ -12,8 +12,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut files = Vec::new();
     collect(&root, &mut files)?;
-    // The Link contract has a crate of its own, adam-link, and so have the common kinds in their forms of
-    // that contract, which the core cannot use.
+    // The Link contract has a crate of its own, adam-link, and the common kinds have one too. Of those, only
+    // `text` is here: the Body contract carries its messages.
     let elsewhere = [
         "adam/link",
         "adam/kind/v1beta2",
@@ -24,7 +24,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "adam/monitor/v1alpha2",
         "adam/pointer/v1alpha2",
         "adam/speaker/v1alpha2",
-        "adam/text/v1beta2",
         "adam/tools/v1alpha2",
     ]
     .map(|folder| root.join(folder));

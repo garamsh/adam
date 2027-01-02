@@ -1,5 +1,7 @@
 //! The brain at work: it carries what the core tells to the [`Mind`], and does what that says.
 
+#[cfg(feature = "stop-points")]
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -32,6 +34,8 @@ use crate::provider::{Provider, Request, Usage};
 
 /// How long a command may run, unless the spec says otherwise.
 const MAX_COMMAND: Duration = Duration::from_secs(2 * 60 * 60);
+/// How long requests wait for the parts after a start where the settings do not say.
+const PARTS_WAIT: Duration = Duration::from_secs(10);
 
 /// The most characters of all attachments of one input that the model is given.
 const ATTACHED: usize = 30_000;
@@ -132,8 +136,13 @@ pub async fn serve(
         .find(|model| model.provider == "anthropic");
     let model = model.ok_or(ServeError::NoModel)?;
     let mut address = Address::anthropic();
+    let mut parts_wait = PARTS_WAIT;
     for (name, value) in &given.settings {
         match value {
+            Value::Number(ms) if name == "parts_wait_ms" => {
+                parts_wait = Duration::try_from_secs_f64(ms / 1000.0)
+                    .map_err(|_| ServeError::Setting(name.clone()))?;
+            }
             Value::Text(text) if name == "base_url" => address = Address::parse(text)?,
             _ if name == "base_url" => return Err(AddressError::NotAnAddress.into()),
             _ => return Err(ServeError::Setting(name.clone())),
@@ -161,6 +170,8 @@ pub async fn serve(
             ms => Duration::from_millis(ms),
         },
         price,
+        results_folder: spec.results_folder.clone(),
+        parts_wait,
     };
     if !config.priced() {
         return Err(ServeError::NoPrice);
@@ -180,6 +191,8 @@ pub async fn serve(
         wake: None,
         ask: None,
         give_up: false,
+        #[cfg(feature = "stop-points")]
+        written: BTreeMap::new(),
     };
     work.run(&provider).await
 }
@@ -206,6 +219,9 @@ struct Work {
     wake: Option<Instant>,
     ask: Option<Box<Request>>,
     give_up: bool,
+    /// The place of each record that waits for its acknowledgement.
+    #[cfg(feature = "stop-points")]
+    written: BTreeMap<u64, &'static str>,
 }
 
 impl Work {
@@ -243,6 +259,12 @@ impl Work {
                     biased;
                     answer = &mut call => break Some(answer),
                     told = self.brain.next() => self.heard(told?).await?,
+                    // Also a call that says nothing ends at a limit of time, and a command that
+                    // runs too long is stopped meanwhile.
+                    () = sleep_until(self.wake.unwrap_or_else(Instant::now)), if self.wake.is_some() => {
+                        self.wake = None;
+                        self.tell(Event::Timer).await?;
+                    }
                 }
             }
         };
@@ -262,12 +284,39 @@ impl Work {
         let event = match told {
             Told::Snapshot { data, .. } => Event::Snapshot { data },
             Told::Record { number, data } => Event::Record { number, data },
-            Told::Ready { next_record } => Event::Started { next_record },
+            Told::Ready {
+                next_record,
+                unregistered,
+            } => Event::Started {
+                next_record,
+                unregistered,
+            },
             Told::CaughtUp => Event::CaughtUp,
             Told::Devices(devices) => {
+                let gone = |device: &Device| matches!(device.state, State::Away | State::Gone);
+                let usable = |number| devices.iter().any(|d| d.number == number && !gone(d));
+                let went: Vec<String> = (self.devices.iter())
+                    .filter(|device| !gone(device) && !usable(device.number))
+                    .map(|device| device.name.clone())
+                    .collect();
                 self.devices = devices;
-                self.devices
-                    .retain(|device| !matches!(device.state, State::Away | State::Gone));
+                // A computer that is away stays, so that a call can wait for it.
+                self.devices.retain(|device| match device.state {
+                    State::Gone => false,
+                    State::Away => [command::KIND, files::KIND].contains(&device.kind.as_str()),
+                    _ => true,
+                });
+                // A halt that no input is left to end, as after a start while halted.
+                if !self
+                    .devices
+                    .iter()
+                    .any(|device| device.state == State::Halted)
+                {
+                    self.tell(Event::Resumed).await?;
+                }
+                if !went.is_empty() {
+                    self.tell(Event::Went(went)).await?;
+                }
                 // Before the tools and the devices, so that no start is made without it.
                 self.tell(Event::Unlisted(self.unlisted())).await?;
                 self.tell(Event::Tools(self.offered())).await?;
@@ -301,8 +350,9 @@ impl Work {
                             text,
                         }
                     }
-                    Inputted::Cancel { reason } => Said::Stop {
-                        reason: format!("the task was cancelled: {reason}"),
+                    // Only the host asks for this, and the Link contract gives it no reason.
+                    Inputted::Cancel { .. } => Said::Stop {
+                        reason: "the task was cancelled by the host".to_owned(),
                     },
                     Inputted::Halted { by, reason } => Said::Stop {
                         reason: format!("the body was halted by {by}: {reason}"),
@@ -352,7 +402,13 @@ impl Work {
                     news,
                 }
             }
-            Told::Stored(Write::Record(number)) => Event::Stored(number),
+            Told::Stored(Write::Record(number)) => {
+                #[cfg(feature = "stop-points")]
+                if let Some(place) = self.written.remove(&number) {
+                    crate::stop::pass(place, crate::stop::Side::After);
+                }
+                Event::Stored(number)
+            }
             Told::NotStored {
                 write: Write::Record(number),
                 why,
@@ -363,7 +419,11 @@ impl Work {
                 }
                 Event::NotStored(number)
             }
-            Told::Stored(Write::Snapshot(up_to)) => Event::SnapshotStored(up_to),
+            Told::Stored(Write::Snapshot(up_to)) => {
+                #[cfg(feature = "stop-points")]
+                crate::stop::pass("snapshot", crate::stop::Side::After);
+                Event::SnapshotStored(up_to)
+            }
             Told::NotStored {
                 write: Write::Snapshot(_),
                 ..
@@ -425,11 +485,20 @@ impl Work {
                 settled,
             } => {
                 let settled: Vec<Key> = settled.iter().filter_map(|k| k.parse().ok()).collect();
+                #[cfg(feature = "stop-points")]
+                if let Some(place) = crate::stop::record(&data) {
+                    self.written.insert(number, place);
+                    crate::stop::pass(place, crate::stop::Side::Before);
+                }
                 self.brain
                     .write_record(number, &data, &held, &settled)
                     .await?;
             }
-            Effect::Snapshot { up_to, data } => self.brain.write_snapshot(up_to, &data).await?,
+            Effect::Snapshot { up_to, data } => {
+                #[cfg(feature = "stop-points")]
+                crate::stop::pass("snapshot", crate::stop::Side::Before);
+                self.brain.write_snapshot(up_to, &data).await?;
+            }
             Effect::Ask(request) => self.ask = Some(request),
             Effect::GiveUp => self.give_up = true,
             Effect::Send(intent) => {

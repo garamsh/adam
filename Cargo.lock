@@ -3,23 +3,6 @@
 version = 4
 
 [[package]]
-name = "adam-arm"
-version = "0.0.0"
-dependencies = [
- "adam-contract",
- "adam-sdk-old",
- "hyper-util",
- "prost",
- "prost-build",
- "prost-types",
- "protox",
- "thiserror",
- "tokio",
- "tonic",
- "tower",
-]
-
-[[package]]
 name = "adam-box"
 version = "0.0.0"
 dependencies = [
@@ -37,7 +20,8 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-brain-llm",
+ "adam-contract 0.0.0",
  "adam-kinds",
  "adam-link",
  "adam-sdk",
@@ -60,44 +44,51 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-conformance"
+name = "adam-cli"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
- "adam-sdk",
- "adam-sdk-old",
- "bytes",
- "command-fds",
+ "adam-contract 0.0.0",
+ "adam-kinds",
+ "getrandom 0.4.4",
  "hyper-util",
- "libc",
+ "jiff",
  "prost",
  "prost-reflect",
  "prost-types",
- "rcgen",
  "rustix",
+ "saphyr-parser",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
- "tokio-rustls",
  "tokio-stream",
  "tonic",
  "tower",
+ "unicode-general-category",
 ]
 
 [[package]]
 name = "adam-conformance-link"
 version = "0.0.0"
 dependencies = [
+ "adam-contract 0.0.0",
  "adam-core-decide",
+ "adam-kinds",
  "adam-link",
+ "adam-sdk",
+ "bytes",
  "command-fds",
  "prost",
+ "prost-types",
  "protox",
  "rustix",
+ "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
+ "tonic",
 ]
 
 [[package]]
@@ -117,30 +108,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-core"
+name = "adam-contract"
 version = "0.0.0"
+source = "git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50#8dfde242eef863de3fb7e4ad0be010f40b368a50"
 dependencies = [
- "adam-contract",
- "adam-core",
- "adam-sdk-old",
  "bytes",
- "command-fds",
- "getrandom 0.4.4",
- "hyper-util",
- "nix",
  "prost",
  "prost-reflect",
  "prost-types",
- "rusqlite",
- "rustix",
- "serde_json",
+ "protox",
  "sha2",
- "tempfile",
  "thiserror",
- "tokio",
- "tokio-stream",
  "tonic",
- "tower",
+ "tonic-prost",
+ "tonic-prost-build",
 ]
 
 [[package]]
@@ -158,7 +139,10 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-box",
+ "adam-conformance-link",
+ "adam-contract 0.0.0",
+ "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50)",
  "adam-core-decide",
  "adam-link",
  "command-fds",
@@ -167,29 +151,30 @@ dependencies = [
  "prost-reflect",
  "prost-types",
  "protox",
+ "rcgen",
  "rusqlite",
  "rustix",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tonic",
+ "tonic-prost",
+ "tower-layer",
 ]
 
 [[package]]
-name = "adam-fake-sound"
+name = "adam-host"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
- "adam-sdk-old",
- "hyper-util",
+ "adam-kinds",
+ "adam-link",
+ "adam-sdk",
+ "bytes",
  "prost",
- "prost-types",
- "serde_json",
- "thiserror",
  "tokio",
- "tonic",
- "tower",
 ]
 
 [[package]]
@@ -209,9 +194,10 @@ name = "adam-launcher"
 version = "0.0.0"
 dependencies = [
  "adam-box",
- "adam-conformance",
- "adam-contract",
+ "adam-contract 0.0.0",
+ "adam-sdk",
  "adam-sluice",
+ "command-fds",
  "nix",
  "prost",
  "prost-types",
@@ -237,12 +223,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-mica"
+name = "adam-mica-link"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
- "adam-mica",
- "adam-sdk-old",
+ "adam-box",
+ "adam-conformance-link",
+ "adam-contract 0.0.0",
+ "adam-core-linux",
+ "adam-link",
+ "adam-mica-link",
+ "adam-sdk",
  "base64 0.23.1",
  "bytes",
  "diffy",
@@ -252,13 +242,18 @@ dependencies = [
  "nix",
  "prost",
  "prost-types",
+ "rcgen",
  "reqwest",
+ "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
+ "tonic",
  "url",
 ]
 
@@ -267,7 +262,7 @@ name = "adam-pod"
 version = "0.0.0"
 dependencies = [
  "adam-box",
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-launcher",
  "landlock",
  "libc",
@@ -286,7 +281,9 @@ dependencies = [
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-box",
+ "adam-conformance-link",
+ "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",
  "adam-link",
@@ -306,38 +303,21 @@ dependencies = [
 name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-conformance-link",
+ "adam-contract 0.0.0",
+ "adam-core-decide",
+ "adam-core-linux",
  "adam-kinds",
  "adam-link",
- "adam-sdk-old",
  "bytes",
  "command-fds",
- "getrandom 0.4.4",
  "prost",
  "prost-types",
  "rustix",
  "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
-]
-
-[[package]]
-name = "adam-sdk-old"
-version = "0.0.0"
-dependencies = [
- "adam-contract",
- "bytes",
- "command-fds",
- "getrandom 0.4.4",
- "prost",
- "prost-reflect",
- "rustix",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tokio-stream",
- "tonic",
 ]
 
 [[package]]
@@ -363,30 +343,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-stability"
-version = "0.0.0"
-dependencies = [
- "adam-contract",
- "bytes",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "prost",
- "rcgen",
- "rustix",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "tonic",
-]
-
-[[package]]
 name = "adam-tools"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-conformance-link",
+ "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",
  "adam-link",
@@ -436,6 +397,12 @@ name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "asn1-rs"
@@ -1434,6 +1401,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2384,6 +2352,16 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "saphyr-parser"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
+dependencies = [
+ "arraydeque",
+ "thiserror",
+]
 
 [[package]]
 name = "schannel"

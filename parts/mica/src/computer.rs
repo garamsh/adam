@@ -1,13 +1,14 @@
 //! One computer the connection reaches.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 
 use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
-use crate::command::Known;
+use crate::command::{self, Known};
 use crate::guest::{self, clip};
 use crate::stop::{self, Write};
 
@@ -47,8 +48,12 @@ pub struct Computer {
     within: Option<String>,
     shell: String,
     mark: String,
+    /// The core's mark under which a command may start, as it is written down; empty for any.
+    core_mark: Arc<Mutex<String>>,
     /// What this connection knows of each sending, beyond the files, which a command can remove.
     pub(crate) known: Arc<Mutex<HashMap<String, Known>>>,
+    /// The sendings whose `start` is not answered yet. It closes with the answer.
+    pub(crate) starting: Arc<Mutex<HashMap<String, watch::Receiver<()>>>>,
 }
 
 impl Computer {
@@ -80,7 +85,9 @@ impl Computer {
             within: settings.folder.clone(),
             shell: found.shell,
             mark: found.mark,
+            core_mark: Arc::default(),
             known: Arc::default(),
+            starting: Arc::default(),
         })
     }
 
@@ -115,6 +122,53 @@ impl Computer {
         &self.mark
     }
 
+    /// The core's mark of what this computer remembers, where one is written down.
+    pub async fn core_mark(&self) -> Result<Option<Vec<u8>>, command::Error> {
+        let said = self.core_mark_script("").await?;
+        let mark = unhex(&said);
+        if mark.is_some() {
+            self.expect(said);
+        }
+        Ok(mark)
+    }
+
+    /// Writes the core's mark down beside what it is the mark of.
+    pub async fn keep_core_mark(&self, mark: &[u8]) -> Result<(), command::Error> {
+        let written: String = mark.iter().map(|b| format!("{b:02x}")).collect();
+        let said = self.core_mark_script(&written).await?;
+        if said != written {
+            return Err(ApiError::Broken("the core's mark was not written down".into()).into());
+        }
+        self.expect(written);
+        Ok(())
+    }
+
+    fn expect(&self, mark: String) {
+        *self.expected() = mark;
+    }
+
+    /// The core's mark that a `start` of this connection is for.
+    pub(crate) fn expected(&self) -> MutexGuard<'_, String> {
+        self.core_mark
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn core_mark_script(&self, mark: &str) -> Result<String, command::Error> {
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/core-mark.sh")
+        );
+        let said = self
+            .script(script, &[&self.state, self.mark(), mark])
+            .await?;
+        match said.trim() {
+            "changed" => Err(command::Error::Changed),
+            said => Ok(said.to_owned()),
+        }
+    }
+
     /// The user commands run as: its name, or its number when it has none.
     pub fn user(&self) -> &str {
         &self.user
@@ -135,6 +189,18 @@ impl Computer {
     pub(crate) fn within(&self) -> Option<&str> {
         self.within.as_deref()
     }
+}
+
+/// The bytes of a mark as it is written down, or nothing of what is none.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let pairs = text.as_bytes().chunks(2);
+    let bytes: Option<Vec<u8>> = pairs
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok().filter(|p| p.len() == 2)?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect();
+    bytes.filter(|bytes| !bytes.is_empty())
 }
 
 fn exec_of(script: &str, arguments: &[&str]) -> Exec {

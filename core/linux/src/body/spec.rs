@@ -118,6 +118,7 @@ pub fn read(bytes: &[u8]) -> Result<Body, String> {
     let kinds = kinds(&spec, &mut wrong);
     let names = names(&spec, &mut wrong);
     let talks = talks(&spec, &names, &mut wrong);
+    one_opens_boxes(&spec, &mut wrong);
     let joined = spec.plugins.iter().any(|plugin| !plugin.uses.is_empty());
     let parts = spec
         .plugins
@@ -196,11 +197,6 @@ fn old_form(spec: &Spec, wrong: &mut Wrong) {
         "is the old form: name the part itself under `uses` and in `host.to`",
     );
     wrong.must(
-        spec.host_connections.is_empty(),
-        "host_connections",
-        "belongs to a later version",
-    );
-    wrong.must(
         spec.memory.is_none(),
         "memory",
         "belongs to a later version",
@@ -216,7 +212,6 @@ fn old_form(spec: &Spec, wrong: &mut Wrong) {
                 "connection",
                 "is the old form: leave it out, and write `trusted` and `away_limit_ms` on the plugin itself",
             ),
-            Some(Role::Checker(_)) => ("checker", "belongs to a later version"),
         };
         wrong.must(false, &format!("plugins[{at}].{role}"), write);
     }
@@ -261,6 +256,16 @@ fn names(spec: &Spec, wrong: &mut Wrong) -> BTreeSet<String> {
         wrong.must(names.insert(plugin.name.clone()), &field, "is there twice");
     }
     names
+}
+
+/// A launcher opens the boxes for commands for one plugin of a body alone.
+fn one_opens_boxes(spec: &Spec, wrong: &mut Wrong) {
+    let plugins = spec.plugins.iter().enumerate();
+    let mut opening = plugins.filter(|(_, plugin)| plugin.command_box.is_some());
+    if let (Some((_, first)), Some((at, _))) = (opening.next(), opening.next()) {
+        let why = format!("`{}` has one already: one plugin alone has it", first.name);
+        wrong.must(false, &format!("plugins[{at}].command_box"), &why);
+    }
 }
 
 /// The part that the host talks with.

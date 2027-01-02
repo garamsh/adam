@@ -6,15 +6,24 @@ mod fake_node;
 mod scratch;
 
 use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1beta1::start_end::How;
-use adam_contract::command::v1beta1::{Signal, SignalFailureReason, Start, StartFailureReason};
-use adam_mica::api::{ApiError, Exec, NodeApi};
-use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
-use adam_mica::command::{Started, Stop};
-use adam_mica::{Computer, Settings};
+use adam_mica_link::api::{ApiError, Endpoint, Exec, NodeApi};
+use adam_mica_link::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
+use adam_mica_link::command::{Started, Stop};
+use adam_mica_link::{Computer, Settings};
+use adam_sdk::key::Key;
+use adam_sdk::kinds::messages::command::start_end::How;
+use adam_sdk::kinds::messages::command::{Signal, SignalFailureReason, Start, StartFailureReason};
+use http_body_util::{BodyExt, Full};
+use hyper::Request;
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
 use scratch::Scratch;
+use tokio::sync::Semaphore;
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -195,20 +204,28 @@ async fn an_end_does_not_wait_for_what_the_command_left_behind() -> Test {
 #[tokio::test]
 async fn a_signal_reaches_the_whole_group_and_a_status_of_its_own_is_no_signal() -> Test {
     let unit = unit().await?;
+    let one = sent("7-1", 1);
     let start = script("sleep 30 & echo up; wait");
-    unit.computer.start(ONE, &start).await?;
-    printed(&unit, ONE, "up").await?;
-    assert_eq!(unit.computer.ask(ONE).await?, Open::Running);
+    unit.computer.start(one, &start).await?;
+    printed(&unit, one, "up").await?;
+    assert_eq!(unit.computer.ask(one).await?, Open::Running);
     let signal = |signal: &str| Signal {
-        start_key: ONE.key.into(),
+        origin: 7,
+        number: 1,
         signal: signal.into(),
     };
-    let unknown = unit.computer.signal(&signal("NOPE")).await?;
+    let unknown = unit
+        .computer
+        .signal(sent("s-1", 1), &signal("NOPE"))
+        .await?;
     assert_eq!(unknown, Err(SignalFailureReason::UnknownSignal));
-    assert_eq!(unit.computer.signal(&signal("INT")).await?, Ok(()));
-    let (_, outcome) = ended(&unit, ONE).await?;
+    assert_eq!(
+        unit.computer.signal(sent("s-2", 1), &signal("INT")).await?,
+        Ok(())
+    );
+    let (_, outcome) = ended(&unit, one).await?;
     assert_eq!(how(&outcome)?, (How::Signal(2), None));
-    let gone = unit.computer.signal(&signal("INT")).await?;
+    let gone = unit.computer.signal(sent("s-3", 1), &signal("INT")).await?;
     assert_eq!(gone, Err(SignalFailureReason::NotRunning));
 
     let two = Sending {
@@ -235,6 +252,36 @@ async fn a_cancel_ends_a_command_that_ignores_the_first_signal() -> Test {
     assert!(at.elapsed() >= Duration::from_secs(9));
     let cancelled = unit.computer.cancel(ONE, Stop::Cancel).await?;
     assert_eq!(cancelled, Cancelled::Ended);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_signals_what_runs_before_it_reads_the_start_mark() -> Test {
+    for why in [Stop::Cancel, Stop::Halt] {
+        let unit = unit().await?;
+        let start =
+            script("ln -sfT connection .adam/commands/k-1.1/start; echo $$ >group; sleep 60");
+        unit.computer.start(ONE, &start).await?;
+        // A follow reads the start mark, so the file is looked at.
+        let until = Instant::now() + Duration::from_secs(5);
+        let group = loop {
+            let read = std::fs::read_to_string(unit.folder.path().join("group"));
+            match read {
+                Ok(group) if group.ends_with('\n') => break group,
+                _ if Instant::now() > until => return Err("it did not start".into()),
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        };
+
+        // One that has not learned the command's group.
+        let again = started_again(&unit).await?;
+        match why {
+            Stop::Cancel => drop(again.cancel(ONE, why).await?),
+            Stop::Halt => drop(again.halt(&[ONE], &[]).await?),
+        }
+
+        gone(group.trim()).await?;
+    }
     Ok(())
 }
 
@@ -436,7 +483,10 @@ fn kill(signal: &str, target: &str) -> Result<bool, Box<dyn Error>> {
 async fn gone(group: &str) -> Test {
     let at = Instant::now();
     while kill("0", &format!("-{group}"))? {
-        assert!(at.elapsed() < Duration::from_secs(5), "the group lives");
+        assert!(
+            at.elapsed() < Duration::from_secs(5),
+            "the group {group} lives"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Ok(())
@@ -796,16 +846,21 @@ async fn bodies_that_run_more_execs_together_than_the_computer_takes_are_served_
 #[tokio::test]
 async fn a_signal_to_another_memory_is_not_sent() -> Test {
     let unit = unit().await?;
-    unit.computer.start(ONE, &script("sleep 5")).await?;
-    printed_nothing_until(&unit, "k-1.1/pgid").await?;
+    let one = sent("7-1", 1);
+    unit.computer.start(one, &script("sleep 5")).await?;
+    printed_nothing_until(&unit, "7-1.1/pgid").await?;
     std::fs::write(unit.folder.path().join(".adam/mark"), "another\n")?;
 
     let sent = unit
         .computer
-        .signal(&Signal {
-            start_key: ONE.key.into(),
-            signal: "KILL".into(),
-        })
+        .signal(
+            sent("s-1", 1),
+            &Signal {
+                origin: 7,
+                number: 1,
+                signal: "KILL".into(),
+            },
+        )
         .await;
 
     assert!(matches!(sent, Err(CommandError::Changed)), "{sent:?}");
@@ -1067,7 +1122,7 @@ async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
         .await?;
     ended(&unit, sent("old-1", 1)).await?;
     let endless = script("trap '' TERM; echo up; while echo >>ticks; do sleep 0.05; done");
-    for key in ["old-2", "old-3", "new-1"] {
+    for key in ["old-2", "old-3", "b-1"] {
         unit.computer.start(sent(key, 1), &endless).await?;
         printed(&unit, sent(key, 1), "up").await?;
     }
@@ -1080,24 +1135,26 @@ async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
     let note = work.join(".adam/writes/old-4");
     std::fs::write(note, temporary.to_string_lossy().as_bytes())?;
     std::fs::write(work.join(".adam/writes/old-5.ab12cd"), "half a note")?;
-    std::fs::write(work.join(".adam/writes/new-4"), "/none")?;
+    std::fs::write(work.join(".adam/writes/b-4"), "/none")?;
 
     assert!(unit.computer.erase("old-").await?);
 
     none_of_old_runs(&unit).await?;
-    let left = ["commands/erased.old-", "commands/new-1.1", "writes/new-4"];
+    // The last is the signal's own note that it was sent.
+    let left = ["commands/erased.old-", "commands/b-1.1", "writes/b-4"];
     let mut left = left.map(str::to_owned);
     left.sort();
     assert_eq!(kept(&unit)?, left);
     assert!(!temporary.exists());
     assert!(work.join("made").exists(), "a file of the computer's own");
-    assert_eq!(unit.computer.ask(sent("new-1", 1)).await?, Open::Running);
+    assert_eq!(unit.computer.ask(sent("b-1", 1)).await?, Open::Running);
     let kill = Signal {
-        start_key: "new-1".into(),
+        origin: 0xb,
+        number: 1,
         signal: "KILL".into(),
     };
-    assert_eq!(unit.computer.signal(&kill).await?, Ok(()));
-    ended(&unit, sent("new-1", 1)).await?;
+    assert_eq!(unit.computer.signal(sent("b-2", 1), &kill).await?, Ok(()));
+    ended(&unit, sent("b-1", 1)).await?;
     let ticks = || std::fs::metadata(work.join("ticks")).map(|m| m.len());
     let before = ticks()?;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1111,6 +1168,9 @@ async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(late, Started::Repeated);
     assert!(!work.join("late").exists());
+    // The signal keeps its own note that it was sent.
+    let mut left = left.to_vec();
+    left.insert(1, "commands/b-2.1".to_owned());
     assert_eq!(kept(&unit)?, left);
     Ok(())
 }
@@ -1211,4 +1271,281 @@ async fn a_supervisor_of_a_forgotten_conversation_ends_with_what_reads_the_outpu
     left?;
     assert!(erased);
     none_of_old_runs(&unit).await
+}
+
+/// A node API that keeps the answer of a `start` until it is let go, and says of each stop that it
+/// is answered.
+async fn holding_starts(
+    folder: PathBuf,
+    go: Arc<Semaphore>,
+    told: Arc<Semaphore>,
+) -> std::io::Result<Endpoint> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let execs = fake_node::Execs::default();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (folder, execs) = (folder.clone(), execs.clone());
+            let (go, told) = (Arc::clone(&go), Arc::clone(&told));
+            tokio::spawn(async move {
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let (folder, execs) = (folder.clone(), execs.clone());
+                    let (go, told) = (Arc::clone(&go), Arc::clone(&told));
+                    async move {
+                        let (head, body) = request.into_parts();
+                        let body = body.collect().await?.to_bytes();
+                        let said = String::from_utf8_lossy(&body);
+                        let (start, stop) =
+                            (said.contains("echo noroom"), said.contains("signalled"));
+                        let request = Request::from_parts(head, Full::new(body));
+                        let Ok(answer) = fake_node::serve(folder, execs, request).await;
+                        if start {
+                            drop(go.acquire().await);
+                        }
+                        if stop {
+                            told.add_permits(1);
+                        }
+                        Ok::<_, hyper::Error>(answer)
+                    }
+                });
+                let http = hyper::server::conn::http1::Builder::new();
+                let _ = http.serve_connection(TokioIo::new(stream), service).await;
+            });
+        }
+    });
+    Ok(Endpoint {
+        url,
+        namespace: "test".into(),
+        name: "computer".into(),
+        token: "placeholder".into(),
+        token_file: None,
+        ca_pem: None,
+        gateway: None,
+        gateway_puts_token: false,
+    })
+}
+
+/// What the file holds, once it is there.
+async fn written(file: &Path) -> Result<String, Box<dyn Error>> {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !file.is_symlink() && !file.exists() {
+        assert!(Instant::now() < until, "no {}", file.display());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(std::fs::read_to_string(file).unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_stop_before_the_answer_of_a_start_reaches_the_command() -> Test {
+    for (why, removed) in [
+        (Stop::Cancel, ".adam/commands"),
+        (Stop::Halt, ".adam/commands"),
+        (Stop::Halt, ".adam"),
+    ] {
+        let folder = Scratch::new()?;
+        let (go, told) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+        let path = folder.path().display().to_string();
+        let held = holding_starts(folder.path().to_owned(), Arc::clone(&go), Arc::clone(&told));
+        let computer = Computer::connect(&Settings {
+            endpoint: held.await?,
+            folder: None,
+            state: Some(format!("{path}/.adam")),
+        })
+        .await?;
+        let removes = script(&format!(
+            "rm -rf {path}/{removed}; echo $$ >{path}/group.tmp; mv {path}/group.tmp {path}/group; sleep 30"
+        ));
+        let starting = computer.clone();
+        let started = tokio::spawn(async move { starting.start(ONE, &removes).await });
+        let group = written(&folder.path().join("group")).await?;
+
+        let stopping = computer.clone();
+        let stopped = tokio::spawn(async move {
+            match why {
+                Stop::Cancel => stopping.cancel(ONE, why).await.map(drop),
+                Stop::Halt => stopping.halt(&[ONE], &[]).await.map(drop),
+            }
+        });
+        // The computer has answered a stop that did not name the group.
+        drop(told.acquire().await?);
+        go.add_permits(1);
+
+        match stopped.await? {
+            // The mark of the computer's memory was among what was removed.
+            Ok(()) | Err(CommandError::Changed) => {}
+            Err(error) => return Err(error.into()),
+        }
+        assert!(matches!(started.await??, Started::Started));
+        gone(group.trim())
+            .await
+            .map_err(|error| format!("{why:?} {removed}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_knows_no_group_answers_for_what_runs() -> Test {
+    for why in [Stop::Cancel, Stop::Halt] {
+        let unit = unit().await?;
+        let path = unit.folder.path().display().to_string();
+        let removes = script(&format!(
+            "rm -rf {path}/.adam/commands; echo $$ >{path}/group.tmp; mv {path}/group.tmp {path}/group; sleep 30"
+        ));
+        unit.computer.start(ONE, &removes).await?;
+        let group = written(&unit.folder.path().join("group")).await?;
+        let again = started_again(&unit).await?;
+
+        assert_eq!(again.ask(ONE).await?, Open::Running);
+        match why {
+            Stop::Cancel => assert_eq!(again.cancel(ONE, why).await?, Cancelled::Signalled),
+            Stop::Halt => assert_eq!(again.halt(&[ONE], &[]).await?.told, ["k-1.1"]),
+        }
+
+        gone(group.trim()).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_of_a_core_whose_memory_was_dropped_starts_nothing() -> Test {
+    let unit = unit().await?;
+    unit.computer.keep_core_mark(b"before").await?;
+    let other = started_again(&unit).await?;
+    assert_eq!(other.forsake().await?, None);
+    other.keep_core_mark(b"the next").await?;
+
+    let started = unit.computer.start(ONE, &script("echo ran >ran")).await?;
+
+    assert_eq!(started, Started::Forgotten);
+    assert!(!unit.folder.path().join("ran").exists());
+    Ok(())
+}
+
+/// A computer may hold other files where the connection keeps its own: a link to a folder of work
+/// in the place of one of its folders, or a name that it gives to nothing.
+fn foreign(work: &std::path::Path) -> std::io::Result<[PathBuf; 3]> {
+    let held = work.join("project");
+    std::fs::create_dir(&held)?;
+    // Names that the connection could give, behind a link that it did not make.
+    let files = ["kept", "old-1.1", "old-1"].map(|name| held.join(name));
+    for file in &files {
+        std::fs::write(file, "work")?;
+    }
+    Ok(files)
+}
+
+fn age(path: &std::path::Path) -> Test {
+    let aged = std::process::Command::new("touch")
+        .args(["-h", "-d", "8 days ago"])
+        .arg(path)
+        .status()?;
+    assert!(aged.success(), "{path:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_is_removed_through_a_link_in_the_place_of_a_folder_of_the_connection() -> Test {
+    for folder in [".adam/commands", ".adam/writes"] {
+        for clean in [
+            "the whole memory",
+            "a conversation",
+            "a write",
+            "what was let go",
+        ] {
+            let unit = unit().await?;
+            let work = unit.folder.path();
+            let files = foreign(work)?;
+            std::fs::remove_dir_all(work.join(folder)).ok();
+            std::os::unix::fs::symlink(work.join("project"), work.join(folder))?;
+            let old = work.join("project/forgotten");
+            std::fs::write(&old, "")?;
+            age(&old)?;
+
+            match clean {
+                "the whole memory" => assert_eq!(unit.computer.forsake().await?, None),
+                "a conversation" => assert!(unit.computer.erase("old-").await?),
+                "a write" => unit.computer.forget_write("old-1").await?,
+                _ => {
+                    unit.computer.forget_commands(&["old-1"]).await?;
+                }
+            }
+
+            for file in files {
+                assert!(file.exists(), "{folder}, {clean}: {file:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_that_the_connection_gives_to_nothing_stays() -> Test {
+    let unit = unit().await?;
+    let work = unit.folder.path();
+    unit.computer
+        .start(sent("old-1", 1), &script("echo said"))
+        .await?;
+    ended(&unit, sent("old-1", 1)).await?;
+    let commands = work.join(".adam/commands");
+    let writes = work.join(".adam/writes");
+    std::fs::create_dir_all(&writes)?;
+    std::fs::create_dir(commands.join("mine"))?;
+    std::fs::create_dir(commands.join("old-notes"))?;
+    std::fs::write(commands.join("erased."), "")?;
+    std::fs::write(writes.join("mine"), "/none")?;
+    std::fs::write(writes.join("old-draft.md"), "/none")?;
+    std::os::unix::fs::symlink("erased", commands.join("erased.mine"))?;
+    age(&commands.join("erased.mine"))?;
+
+    unit.computer.forget_commands(&[]).await?;
+    assert!(unit.computer.erase("old-").await?);
+    assert_eq!(unit.computer.forsake().await?, None);
+
+    let mut left = [
+        "commands/erased.",
+        "commands/erased.mine",
+        "commands/mine",
+        "commands/old-notes",
+        "writes/mine",
+        "writes/old-draft.md",
+    ]
+    .map(str::to_owned);
+    left.sort();
+    assert_eq!(kept(&unit)?, left);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_kept_under_a_name_of_the_part_is_removed() -> Test {
+    // The numbers of a name are written with letters as well as digits.
+    let key = Key::numbered(0xd3c2_9ecc_f390_b22a, 0x1c1c).to_string();
+    let sending = Sending {
+        key: &key,
+        number: 1,
+    };
+    for clean in ["the whole memory", "a conversation", "what was let go"] {
+        let unit = unit().await?;
+        unit.computer.start(sending, &script("echo said")).await?;
+        ended(&unit, sending).await?;
+        let record = unit.folder.path().join(format!(".adam/commands/{key}.1"));
+        let writes = unit.folder.path().join(".adam/writes");
+        std::fs::create_dir_all(&writes)?;
+        std::fs::write(writes.join(&key), "/none")?;
+
+        match clean {
+            "the whole memory" => assert_eq!(unit.computer.forsake().await?, None),
+            "a conversation" => assert!(unit.computer.erase("d3c29eccf390b22a-").await?),
+            _ => {
+                unit.computer.forget_commands(&[&key]).await?;
+                age(&record.join("forgotten"))?;
+                unit.computer.forget_commands(&[]).await?;
+            }
+        }
+
+        assert!(!record.exists(), "{clean}");
+        if clean != "what was let go" {
+            assert!(!writes.join(&key).exists(), "{clean}");
+        }
+    }
+    Ok(())
 }

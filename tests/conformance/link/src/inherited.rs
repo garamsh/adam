@@ -4,6 +4,7 @@ use std::io;
 use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 
+use adam_sdk::link::Link;
 use rustix::io::FdFlags;
 
 use crate::way::Way;
@@ -16,6 +17,23 @@ pub fn way() -> io::Result<Way> {
 /// The second way, on 5 and 6, which a core under test has.
 pub fn second_way() -> io::Result<Way> {
     at(5)
+}
+
+/// The link on the descriptors 3 and 4, for a fake that is written with the SDK. Only the first call gets it.
+pub fn link() -> io::Result<Link> {
+    let sure = UnixStream::from(claim(3)?);
+    Link::words(sure, UnixStream::from(claim(4)?))
+}
+
+/// The streams of both ways as they are, on 3 to 6: the sure and the urgent one of each. For a core under test that
+/// reads and writes them itself. Only the first call gets them.
+///
+/// # Errors
+///
+/// When one of them was not inherited.
+pub fn streams() -> io::Result<[UnixStream; 4]> {
+    let stream = |number| claim(number).map(UnixStream::from);
+    Ok([stream(3)?, stream(4)?, stream(5)?, stream(6)?])
 }
 
 fn at(first: RawFd) -> io::Result<Way> {

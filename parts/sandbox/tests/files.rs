@@ -10,8 +10,9 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use adam_sandbox::files::{Files, Refused, Root};
+use adam_sandbox::files::{Files, MAX_CONTENT, Refused, Root};
 use adam_sdk::key::Key;
 use adam_sdk::kinds::files::{Act, Done, EntryType, From, Reason};
 use sha2::{Digest as _, Sha256};
@@ -356,4 +357,84 @@ fn a_list_and_a_search_come_sorted() {
     });
     let paths = ["a.txt", "a/x", "b"].map(str::to_owned).to_vec();
     assert_eq!(found, Ok(Done::Search { paths, cut: false }));
+}
+
+#[test]
+fn a_change_that_comes_while_a_write_is_under_way_is_not_lost() {
+    let desk = desk();
+    let content = "x".repeat(usize::try_from(MAX_CONTENT).unwrap());
+    let (path, beside) = (desk.work.join("f"), desk.work.join(".adam-k"));
+    let mut came = 0;
+    for _ in 0..20 {
+        fs::write(&path, "one").unwrap();
+        thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                let began = Instant::now();
+                while fs::metadata(&beside).is_err() {
+                    if began.elapsed() > Duration::from_secs(5) {
+                        return false;
+                    }
+                }
+                fs::write(&path, "command").unwrap();
+                // The new content is not whole yet, so the change came before the last look.
+                fs::metadata(&beside).is_ok_and(|info| info.len() < MAX_CONTENT)
+            });
+            let done = desk.act(&write("f", From::Digest(digest("one")), &content));
+            if other.join().unwrap() {
+                came += 1;
+                assert!(done.is_err(), "{done:?}");
+                assert_eq!(fs::read_to_string(&path).unwrap(), "command");
+            }
+        });
+    }
+    assert_ne!(came, 0);
+}
+
+#[test]
+fn nothing_is_said_of_what_is_in_a_folder_that_is_closed() {
+    let desk = desk();
+    let closed = desk.work.join("closed");
+    fs::create_dir_all(closed.join("in")).unwrap();
+    fs::write(closed.join("f"), "there").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    // Rights do not close a folder to root.
+    if fs::read_dir(&closed).is_err() {
+        for path in ["closed/f", "closed/none", "closed/in/none"] {
+            for act in every(path) {
+                assert_eq!(desk.reason(&act), Reason::NoRight, "{act:?}");
+            }
+        }
+    }
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_list_and_a_search_are_cut() {
+    let desk = desk();
+    let many = desk.work.join("many");
+    fs::create_dir(&many).unwrap();
+    for n in 0..=10_000 {
+        fs::File::create(many.join(format!("{n:05}"))).unwrap();
+    }
+    let list = Act::List {
+        path: "many".to_owned(),
+    };
+    let search = Act::Search {
+        path: "many".to_owned(),
+        pattern: "*".to_owned(),
+    };
+    let Ok(Done::List { entries, cut }) = desk.act(&list) else {
+        panic!("no list");
+    };
+    assert_eq!((entries.len(), cut), (10_000, true));
+    let Ok(Done::Search { paths, cut }) = desk.act(&search) else {
+        panic!("no search");
+    };
+    assert_eq!((paths.len(), cut), (10_000, true));
+    assert_eq!(paths.last().unwrap(), "09999");
+    fs::remove_file(many.join("10000")).unwrap();
+    assert!(matches!(
+        desk.act(&search),
+        Ok(Done::Search { cut: false, .. })
+    ));
 }

@@ -27,10 +27,11 @@ tokio = { version = "1.55.0", default-features = false, features = ["macros", "n
 zeroize = "1.9.0"
 
 [dev-dependencies]
-adam-conformance = { path = "../../tests/conformance" }
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+command-fds = "0.3.4"
 prost-types = "0.14.6"
 tempfile = "3.27.0"
-tokio = { version = "1.55.0", default-features = false, features = ["rt", "rt-multi-thread", "time"] }
+tokio = { version = "1.55.0", default-features = false, features = ["process", "rt", "rt-multi-thread", "time"] }
 
 [[bin]]
 name = "adam-launcher"

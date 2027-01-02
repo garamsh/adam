@@ -1,0 +1,18 @@
+# A body with a part of your own: a lamp. The brain is the one with no model of docs/example/first-bot.yaml.
+# docs/guide/plugin.md walks through it.
+name: hall
+plugins:
+  - name: brain
+    program: {path: conformance/adam-conformance, arguments: [fake, brain]}
+    remembers: true
+  - name: lamp
+    program: {path: ./lamp, arguments: [--dir, /state]}
+    box:
+      folders:
+        - {source: ~/work/lamp, target: /state, writable: true}
+  - name: user
+    program: {path: adam-host}
+host: {to: brain, from: user, trusted_sources: [person]}
+# The core knows no kind of itself. It takes a lamp when the spec holds what the kind says.
+kinds:
+  - package: lamp.binpb

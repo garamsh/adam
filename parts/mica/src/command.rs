@@ -4,12 +4,14 @@
 //! `exec` starts a supervisor on the computer, and the supervisor keeps what becomes of the command
 //! in a folder of its own, under the state folder.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
+use tokio::sync::watch;
 
-use adam_contract::command::v1beta1 as kind;
-use adam_contract::command::v1beta1::{SignalFailureReason, StartFailureReason};
+use adam_sdk::key::Key;
+use adam_sdk::kinds::messages::command as kind;
+use adam_sdk::kinds::messages::command::{SignalFailureReason, StartFailureReason};
 use bytes::Bytes;
 
 use crate::api::{ApiError, Exec, ExecEvent, ExecStream};
@@ -84,6 +86,8 @@ pub enum Started {
     Repeated,
     /// The computer has no room for the folder: nothing was started.
     NoRoom,
+    /// The memory of the core that sent it was dropped: nothing was started.
+    Forgotten,
 }
 
 /// What became of the commands of a halt, by name. One in neither list did not run any more.
@@ -288,9 +292,11 @@ impl Computer {
         let working = self.working_folder(&start.folder)?;
         let variables = variables(&start.environment)?;
         let max = MAX_OUTPUT_BYTES.to_string();
+        let core_mark = self.expected().clone();
         let mut arguments = vec![
             self.state.as_str(),
             self.mark(),
+            &core_mark,
             folder.as_str(),
             concat!(
                 include_str!("scripts/files.sh"),
@@ -309,7 +315,14 @@ impl Computer {
             include_str!("scripts/start.sh")
         );
         let name = name(sending);
-        self.known().entry(name.clone()).or_insert(Known::Unrun);
+        // Dropped with the answer, which is when a stop that came before it looks again.
+        let (_answering, answered) = watch::channel(());
+        {
+            // A stop never finds the one without the other.
+            let mut starting = self.starting();
+            starting.insert(name.clone(), answered);
+            self.known().entry(name.clone()).or_insert(Known::Unrun);
+        }
         let said = stop::at(Write::Start, self.script(script, &arguments)).await;
         // Where the answer is lost or says nothing, the command may run.
         if let Err(error) = &said
@@ -325,6 +338,10 @@ impl Computer {
                 Ok(Started::Repeated)
             }
             "noroom" => Ok(Started::NoRoom),
+            "forgotten" => {
+                self.known().remove(&name);
+                Ok(Started::Forgotten)
+            }
             other => match other.strip_prefix("started") {
                 Some(group) => {
                     self.learn(&name, guest::group(group));
@@ -335,6 +352,10 @@ impl Computer {
                 }
             },
         }
+    }
+
+    fn starting(&self) -> MutexGuard<'_, HashMap<String, watch::Receiver<()>>> {
+        self.starting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn known(&self) -> MutexGuard<'_, HashMap<String, Known>> {
@@ -351,9 +372,50 @@ impl Computer {
         }
     }
 
+    /// Ends all that runs of the commands and removes all that is kept of them and of the
+    /// writes, which is the memory of one core. The core's mark goes first, so that a clean that
+    /// is cut short is done again. Gives what is left, where something may still run.
+    pub async fn forsake(&self) -> Result<Option<String>, Error> {
+        let said = self.erase_kept("").await?;
+        match said.trim() {
+            "changed" => Err(Error::Changed),
+            "erased" => {
+                self.known().clear();
+                Ok(None)
+            }
+            said => match said.strip_prefix("left") {
+                Some(left) => Ok(Some(guest::clip(left.trim()))),
+                None => Err(ApiError::Broken(format!("a clean said {said:?}")).into()),
+            },
+        }
+    }
+
+    /// Runs the script that ends and removes what is kept under `prefix`, with the groups that are
+    /// known of.
+    async fn erase_kept(&self, prefix: &str) -> Result<String, Error> {
+        let groups: Vec<String> = self
+            .known()
+            .iter()
+            .filter_map(|(name, known)| match known {
+                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
+                _ => None,
+            })
+            .collect();
+        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
+        arguments.extend(groups.iter().map(String::as_str));
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/alive.sh"),
+            include_str!("scripts/erase.sh")
+        );
+        Ok(stop::at(Write::Erase, self.script(script, &arguments)).await?)
+    }
+
     /// Takes over what `before` knew of the commands: another mark says nothing of the processes.
     pub(crate) fn keep_known(&mut self, before: &Computer) {
         self.known = Arc::clone(&before.known);
+        self.starting = Arc::clone(&before.starting);
     }
 
     fn working_folder(&self, folder: &str) -> Result<String, Error> {
@@ -466,8 +528,8 @@ impl Computer {
                 how: Some(how),
                 output_path: format!("{folder}/out"),
                 output_bytes: bytes,
-                head: ends.stdout.into(),
-                tail: ends.stderr.into(),
+                head: ends.stdout,
+                tail: ends.stderr,
                 dropped_bytes: dropped,
             },
             stopped,
@@ -478,7 +540,7 @@ impl Computer {
     /// not started never does.
     pub async fn cancel(&self, sending: Sending<'_>, why: Stop) -> Result<Cancelled, Error> {
         self.command(sending)?;
-        let said = self.stop(why, vec![self.item(&name(sending))]).await?;
+        let said = self.stop_all(why, vec![Some(name(sending))]).await?;
         if said.lines().any(|line| line == "changed") {
             return Err(Error::Changed);
         }
@@ -504,16 +566,16 @@ impl Computer {
         for (place, sending) in running.iter().chain(ended).enumerate() {
             self.command(*sending)?;
             if place == running.len() {
-                items.push("/".to_owned());
+                items.push(None);
             }
             let name = name(*sending);
-            items.push(self.item(&name));
+            items.push(Some(name.clone()));
             names.push(name);
         }
         if names.is_empty() {
             return Ok(Halted::default());
         }
-        let said = self.stop(Stop::Halt, items).await?;
+        let said = self.stop_all(Stop::Halt, items).await?;
         let told: HashMap<&str, &str> = said
             .lines()
             .filter_map(|line| line.split_once(' '))
@@ -533,6 +595,55 @@ impl Computer {
             return Err(Error::Changed);
         }
         Ok(halted)
+    }
+
+    /// Stops the sendings of `names`, those after a `None` only when the ones before are done, and
+    /// gives what the script said of them. One whose `start` is not answered yet may run in a group
+    /// that is not known here: it is not reported before the answer, and is stopped again by the
+    /// group that the answer names.
+    async fn stop_all(&self, why: Stop, names: Vec<Option<String>>) -> Result<String, Error> {
+        let mut unanswered = Vec::new();
+        let items = {
+            let starting = self.starting();
+            let mut items = Vec::with_capacity(names.len());
+            for name in &names {
+                let Some(name) = name else {
+                    items.push("/".to_owned());
+                    continue;
+                };
+                items.push(self.item(name));
+                if let Some(answered) = starting.get(name)
+                    && answered.has_changed().is_ok()
+                {
+                    unanswered.push((name.clone(), answered.clone()));
+                }
+            }
+            items
+        };
+        let said = self.stop(why, items).await?;
+        let mut again = Vec::new();
+        for (name, mut answered) in unanswered {
+            let signalled = format!("signalled {name}");
+            if said.lines().any(|line| line == signalled) {
+                continue;
+            }
+            // Fails when the start is done with its answer, which is all that is waited for.
+            while answered.changed().await.is_ok() {}
+            if matches!(self.known().get(&name), Some(Known::Group(_))) {
+                again.push(name);
+            }
+        }
+        if again.is_empty() {
+            return Ok(said);
+        }
+        let items = again.iter().map(|name| self.item(name)).collect();
+        let second = self.stop(why, items).await?;
+        let of_again = |line: &&str| {
+            let name = line.split_once(' ').map(|(_, name)| name);
+            name.is_some_and(|name| again.iter().any(|other| other == name))
+        };
+        let lines = said.lines().filter(|line| !of_again(line));
+        Ok(lines.chain(second.lines()).collect::<Vec<_>>().join("\n"))
     }
 
     /// How `stop` is told of a sending.
@@ -559,9 +670,13 @@ impl Computer {
     /// The action `signal`. The inner result is the action's end.
     pub async fn signal(
         &self,
+        sending: Sending<'_>,
         signal: &kind::Signal,
     ) -> Result<Result<(), SignalFailureReason>, Error> {
-        if !is_key(&signal.start_key) {
+        let own = self.command(sending)?;
+        // The name of the `start` that it is for.
+        let start = Key::numbered(signal.origin, signal.number).to_string();
+        if !is_key(&start) {
             return Ok(Err(SignalFailureReason::NotRunning));
         }
         if !SIGNALS.contains(&signal.signal.as_str()) {
@@ -576,13 +691,15 @@ impl Computer {
         let arguments = [
             self.state.as_str(),
             self.mark(),
-            &signal.start_key,
+            &start,
             &signal.signal,
+            &own,
         ];
         let said = self.script(script, &arguments).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "sent" => Ok(Ok(())),
+            "taken" => Err(ApiError::Broken("this signal may have been sent before".into()).into()),
             "not-running" => Ok(Err(SignalFailureReason::NotRunning)),
             _ => Err(ApiError::Broken(format!("a signal said {:?}", guest::clip(&said))).into()),
         }
@@ -633,26 +750,10 @@ impl Computer {
         if !is_key(prefix) {
             return Err(Error::Invalid("a key prefix is not one"));
         }
-        let groups: Vec<String> = self
-            .known()
-            .iter()
-            .filter_map(|(name, known)| match known {
-                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
-                _ => None,
-            })
-            .collect();
-        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
-        arguments.extend(groups.iter().map(String::as_str));
-        let script = concat!(
-            include_str!("scripts/files.sh"),
-            include_str!("scripts/mark.sh"),
-            include_str!("scripts/alive.sh"),
-            include_str!("scripts/erase.sh")
-        );
-        let said = stop::at(Write::Erase, self.script(script, &arguments)).await?;
+        let said = self.erase_kept(prefix).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
-            "left" => Ok(false),
+            said if said.starts_with("left") => Ok(false),
             "erased" => {
                 self.known().retain(|name, _| !name.starts_with(prefix));
                 Ok(true)
@@ -672,7 +773,7 @@ fn key_of(name: &str) -> &str {
 }
 
 /// The environment as `name=value` arguments of `env`.
-fn variables(environment: &HashMap<String, String>) -> Result<Vec<String>, Error> {
+fn variables(environment: &BTreeMap<String, String>) -> Result<Vec<String>, Error> {
     if environment.len() > MAX_VARIABLES {
         return Err(Error::Invalid("the environment has too many names"));
     }

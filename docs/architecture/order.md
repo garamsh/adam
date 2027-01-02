@@ -73,7 +73,7 @@ The next version. Steps 4 and 5 were v0.1.0's until [ADR 0024](adr/0024-the-comp
 
 ### What blocks a release
 
-- **Stability blocks.** v0.1.0 is not released while a [stability test](failure.md#what-has-to-pass) other than the real bot's fails, and no other cluster bot moves while any of them fails.
+- **Stability blocks.** v0.1.0 is not released while a [stability test](failure.md#what-has-to-pass) other than the long run and the real bot's fails, and no other cluster bot moves while any of them fails.
 - **The 7 days of the real bot do not block v0.1.0.** What they find is mended in v0.1.1.
 - **Speed does not block v0.1.0.** The [targets](speed.md#targets) stand and are measured, and the result is published with the release.
 - **The [comparison](comparison.md) does not block v0.1.0.** No bot but the one of [step 3](#the-steps) moves to Adam before it is passed.
@@ -89,15 +89,15 @@ Three things that differ in nature attach before the Body and Plugin contracts [
 | A realtime voice API | a constant flow in both directions, and speech cut off by new input | the [voice brain](voice.md) on the real API, with the fake sound devices below |
 | A simulated robot arm | targets that carry a time, and a safe state when the link is lost | a scripted brain sends chunks of timed targets to the arm's own kind; the brain, the core and the link are cut in turn while it moves |
 
-The fake sound devices are `tests/fake-sound`. They need no driver and no hardware:
+The fake sound devices need no driver and no hardware:
 
 - the `microphone` plays two recordings into the body at their real pace, by the body's clock, with silence between them. The second starts a stated time after the fake speaker plays the first sound of the answer, whenever the API begins it, so that it cuts the answer off;
 - the `speaker` takes sound at the pace it would be played, writes what it played to a file, reports how far it got, and drops the rest at a cut-off;
 - they are attached in two ways: by a connection plugin, and by the command line through the Body contract, as a host attaches a person's own. In both, one program holds the two devices, so the start of the second recording needs nothing from the contracts.
 
-A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, since it needs a key and costs money. [The voice brain](voice.md#how-it-is-tried) says what it showed.
+A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, since it needs a key and costs money. The devices and the voice brain went with v0.1.0.
 
-The simulated arm is `tests/arm`. It needs no hardware, and one program holds its three roles:
+The simulated arm needs no hardware, and one program, which went with v0.1.0, held its three roles:
 
 - `adam-arm attach` attaches the arm as a host attaches a person's own devices. The arm has a kind of its own, defined in the crate and not in `contract/proto/`, and moves by the body's clock. The time within which it is safe after a loss is a value of the device;
 - `adam-arm brain` reads chunks of timed targets from a file and sends them a few at a time, before their time;

@@ -15,7 +15,7 @@ Each for Linux on amd64 and arm64:
 | Package `adam`: `.deb`, `.rpm`, `.pkg.tar.zst` | a PC | `/usr/bin/adam`, the other programs and [sluice](boxes.md#which-sluice-serves-which-boxes) in `/usr/libexec/adam/`, the notices in `/usr/share/doc/adam/` |
 | Archive `adam` | a PC without one of these package managers | the same tree. `adam` finds the others at `../libexec/adam/`, so it works wherever it is unpacked |
 | Image | a body in a cluster | the same programs without `adam` and sluice, with `adam-wrapper` for the plugin containers, and the notices. It starts the core, as a user with no rights, and holds no shell |
-| Archive `adam-conformance` | who writes a plugin | the suites and the fakes, and the notices |
+| Archive `adam-conformance` | who writes a plugin | `adam-conformance`: the checks of the [Link contract](link.md), its stand-ins and the brain to try a body with, and the notices |
 
 - The packages need bubblewrap, systemd and glibc 2.39 or later. They are tried on Ubuntu 24.04, Debian 13, Fedora 44 and Arch.
 - sluice is packed with Adam, at the version in `go.mod`, since the launcher runs the one that lies beside it. The build checks its digest.
@@ -25,7 +25,7 @@ Each for Linux on amd64 and arm64:
 ### Notices
 
 - Adam has no licence, and no package says one.
-- The licences of the libraries that a program links are in the package, those of sluice too. go-licenses collects them for Go and cargo-about for Rust, which writes one file for each program in Rust, `crates-<program>.txt`. The build fails for a library whose licence they do not find, and for a crate with a licence that `packaging/about.toml` does not name.
+- The licences of the libraries that a program links are in the package, those of sluice too. cargo-about collects them and writes one file for each program, `crates-<program>.txt`. The build fails for a library whose licence they do not find, and for a crate with a licence that `packaging/about.toml` does not name.
 - The AppArmor profile, `packaging/apparmor/adam-bwrap`, is made from one of AppArmor and is under GPL-2.0, the only file of the repository that is. No program holds any of it. Its notice and the text of the licence lie beside it and are in the `.deb`.
 
 ### How it is built
@@ -39,6 +39,7 @@ Each for Linux on amd64 and arm64:
 ### How it is published
 
 - A tag `v*` starts `.github/workflows/release.yml`. It takes only a commit that the whole set of checks passed on, on `dev`.
+- After a release that is no `-dev` and no `-rc` has published, the run starts the [long run](failure.md#the-long-run) on the tag and does not wait for it.
 - The files are at `https://dl.garam.sh/adam/<tag>/` and the image is `registry.garam.sh/adam:<tag>`. `SHA256SUMS` lists the files and is put last, after the image too, so a tag that has it is complete.
 - **Nothing that is published is written over.** A run compares every file and the image with what is there, before it writes. Where one is another, it fails and changes nothing. What is there and the same stays, and only what is missing is put. The store itself refuses a file where one is by then. The registry refuses a tag that it has, whatever the push holds.
 - A run that stopped is finished with "Re-run failed jobs" within 7 days, as long as GitHub keeps what it built. A new build may differ in its bytes, since the runner may have, and is then refused. The way on is a new tag.

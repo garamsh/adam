@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), the SDKs' side of a host that [attaches devices](#attaching-a-device), and the fake core in `tests/conformance` are built.
+**Not all of this is in the core that ships.** The contract has no call that [attaches a device](#attaching-a-device) of the host, and a spec of the core has no `routes` or roles ([the spec as a file](#the-spec-as-a-file)). This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, and `core/linux`, which serves it on a PC's socket (not over a network), are built.
 
 ## Current decisions
 
@@ -33,14 +33,12 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Attaching a device
 
-**A host's devices are a connection like a plugin's, without a program.** The spec names it under `host_connections`, with the same fields for trust, being away and reach. It has to say the reach. A route joins it to a brain. The core refuses an attachment that the spec does not name.
+**A host's devices are a connection like a plugin's, without a program.** v0.1.0 attached them with the calls `Attach` and `AttachHalts`, which carried the plugin contract. They left the contract with it ([ADR 0032](adr/0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md)). What a new way has to keep:
 
-- Two calls carry what a plugin's two sockets carry, message for message: `Attach` the actions, pieces, reports and streams, `AttachHalts` the halts, releases and cut-offs. The same random name in both joins them.
-- The host opens `AttachHalts` on a gRPC connection of its own, so that a cut-off does not wait behind queued sound.
-- **The host runs the [receiver's check](devices.md#kinds)**, with Adam's SDK, right before the device. A session of the SDK works on an attachment as it does in a plugin.
-- The devices are there while both calls are open. When one ends, the connection is [lost](failure.md) as when a plugin dies: an output that flows to it is cut off, and the host attaches again as a new attachment, in which it is asked for what was left open.
-- A change of the spec's own kinds ends every attachment, as it ends every connection plugin: what the core knows of their devices is by the kinds of before.
-- A newer attachment of the same connection takes the place of the older. The call that ends says why, and a host that was replaced does not attach again by itself.
+- **The host runs the [receiver's check](devices.md#kinds)**, with Adam's SDK, right before the device.
+- A halt or a cut-off does not wait behind queued sound.
+- When the way ends, the connection is [lost](failure.md) as when a program dies: an output that flows to it is cut off, and the host is asked for what was left open when it attaches again.
+- A newer attachment of the same connection takes the place of the older, and the older one does not attach again by itself.
 
 ### The spec as a file
 
@@ -60,37 +58,40 @@ A person writes the spec as a YAML file. It is the message `Spec` of `contract/p
 
 - **The command line reads the file at each start of the body** and gives the spec to the core. After an update of Adam the digests in the core's own copy are those of the old programs, so until then the launcher refuses the plugins.
 - Paths of the machine are `program.path`, `package`, and `source` of a folder or a socket. An empty `source` stays empty. Every other value goes over as it stands.
+- A host in Go takes the package of a common kind from `github.com/garamsh/adam/contract/kinds`, which holds the same files as the command line: `kinds.Package("files.v1beta2")` is the `package` of one of the spec's `kinds`.
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.
 
-A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which the test of a whole bot runs. In short:
+A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which [the test of the guide](../../tests/guide/guide_test.go) runs. In short:
 
 ```yaml
 name: demo
 plugins:
   - name: desk
     program: {path: adam-sandbox}
-    connection:
-      command_box:
-        folders:
-          - {source: ~/work/demo, target: /work, writable: true}
-        hosts: ["git.example.com:443", "nas.home.arpa:443"]
-        private_hosts: ["nas.home.arpa:443"]  # in a private network; any other host is reached at public addresses alone
-        secrets:
-          - {name: git, hosts: ["git.example.com:443"], placeholder: ADAM-PLACEHOLDER-GIT}
+    command_box:
+      folders:
+        - {source: ~/work/demo, target: /work, writable: true}
+      hosts: ["git.example.com:443", "nas.home.arpa:443"]
+      private_hosts: ["nas.home.arpa:443"]  # in a private network; any other host is reached at public addresses alone
+      secrets:
+        - {name: git, hosts: ["git.example.com:443"], placeholder: ADAM-PLACEHOLDER-GIT}
   - name: llm
     program: {path: adam-brain-llm}
     box: {hosts: ["api.example.com:443"]}
-    brain:
-      key: model
-      settings:
-        instructions: You work on the project in /work.
-        models:
-          - {provider: example, name: example-model, window_tokens: 200000, max_answer_tokens: 32000}
-routes:
-  - {connection: host, brain: llm, trusted_sources: [person]}
-  - {connection: desk, brain: llm}
+    remembers: true
+    key: model
+    settings:
+      instructions: You work on the project in /work.
+      models:
+        - {provider: example, name: example-model, window_tokens: 200000, max_answer_tokens: 32000}
+  - name: user
+    program: {path: adam-host}
+host: {to: llm, from: user, trusted_sources: [person]}
 ```
+
+- A part that `remembers` has its state kept by the core. `host.to` is the part that hears what is said to the body, `host.from` the one whose texts the host reads, and `trusted_sources` are those whose words may be orders.
+- What a part uses is all that the others give, unless one of them says `uses` ([why](link.md#what-a-part-says-of-itself)).
 
 ## Rationale
 
@@ -100,4 +101,4 @@ routes:
 
 ## Open questions
 
-None.
+- How a host attaches its devices over the [Link contract](link.md).

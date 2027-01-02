@@ -127,6 +127,12 @@ impl Core {
         self.links.insert(link, link_to);
     }
 
+    /// The part that this way leads to.
+    #[must_use]
+    pub fn part(&self, link: LinkId) -> Option<&str> {
+        self.links.get(&link).map(|to| to.part.name.as_str())
+    }
+
     /// The way is gone.
     pub fn closed(&mut self, link: LinkId) {
         self.part_gone(link);
@@ -156,7 +162,14 @@ impl Core {
                 && may_halt
                 && !matches!(stop.what, Some(stop::What::One(_) | stop::What::Release(_)))
             {
-                self.halt();
+                let text = match &said {
+                    Some(W::Stop(adam_link::Stop {
+                        what: Some(stop::What::Halt(all)),
+                        ..
+                    })) => all.text.clone(),
+                    _ => String::new(),
+                };
+                self.halt_of_part(link, &text);
             }
             // A part that has lost its session asks for one with a Hello. To answer a Bye would go on for ever.
             if !matches!(said, Some(W::Bye(_))) && self.links.contains_key(&link) {

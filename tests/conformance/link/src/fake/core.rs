@@ -1,6 +1,7 @@
 //! A core that keeps the contract: what `adam-core-decide` decides, carried out over the two ways, with a disk
 //! that is only memory. It stands for a core until there is a program of one to check.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_core_decide::{Core, Joined, Lane as Queue, LinkId, Now, Out, Part, Settings};
@@ -35,11 +36,13 @@ pub enum Broken {
     CutsAll,
     /// It counts what a part said in the sessions before.
     CountsOn,
+    /// It does not say which parts have not registered.
+    NamesNoParts,
 }
 
 impl Broken {
     /// All of them with their names.
-    pub const ALL: [(&'static str, Self); 10] = [
+    pub const ALL: [(&'static str, Self); 11] = [
         ("no-hello", Self::NoHello),
         ("tells-no-devices", Self::TellsNoDevices),
         ("silent", Self::Silent),
@@ -50,6 +53,7 @@ impl Broken {
         ("waits-for-reader", Self::WaitsForReader),
         ("cuts-all", Self::CutsAll),
         ("counts-on", Self::CountsOn),
+        ("names-no-parts", Self::NamesNoParts),
     ];
 }
 
@@ -60,7 +64,7 @@ fn part(name: &str, may_halt: bool) -> Part {
         lost_after_ms: 2_000,
         away_after_ms: 2_000,
         shares_memory: false,
-        remembers: false,
+        remembers: name == "mind",
         may_halt,
         asks_to_register: false,
         reach: Reach::Unspecified,
@@ -102,6 +106,7 @@ pub fn run(mut room: Way, mut mind: Way, broken: Option<Broken>) -> std::io::Res
     };
     let now = Now { us: 1, unix_ns: 0 };
     let mut core = Core::new(settings, Vec::new(), random, now, []);
+    core.keep_parts(&BTreeSet::from(["room", "mind"]));
     core.opened(ROOM, part("room", false));
     core.opened(MIND, part("mind", true));
     let mut fake = Fake {
@@ -226,6 +231,11 @@ impl Fake {
             && let Some(adam_link::report::What::Ended(end)) = &mut report.what
         {
             end.outcome = adam_link::Outcome::Done.into();
+        }
+        if self.is(Broken::NamesNoParts)
+            && let W::Ready(ready) = &mut word
+        {
+            ready.unregistered.clear();
         }
         let twice = matches!(word, W::Act(_)) && self.is(Broken::ActsTwice);
         let cut = matches!(word, W::Bye(_)) && link == ROOM && self.is(Broken::CutsAll);

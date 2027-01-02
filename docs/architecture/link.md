@@ -2,7 +2,7 @@
 
 Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
 
-Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. The new versions of the common kinds and their packages are in `contract/kinds` (`adam-kinds`), which `cargo deny` keeps the core from depending on. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)). The Rust SDK (`sdk/rust`) speaks it over `Link::words`, for a part that gives devices and for one that uses them, but not yet for one that does both; it does not yet say `under`. The PC sandbox (`parts/sandbox`) and the connection to a tool server (`parts/tools`) are parts that give devices, and the text brain (`parts/brain-llm`) is one that uses them; no other part speaks the contract yet. No core program speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. The new versions of the common kinds and their packages are in `contract/kinds` (`adam-kinds`), which `cargo deny` keeps the core from depending on. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)). The Rust SDK (`sdk/rust`) speaks it over `Link::words`, for a part that gives devices and for one that uses them, but not yet for one that does both; it does not yet say `under`. `parts/host` (`adam-host`) gives with it the one device of the kind `text`, by which a brain says a text to whoever is at the host. The PC sandbox (`parts/sandbox`), the connection to a tool server (`parts/tools`) and the connection to a MICA computer (`parts/mica`) are parts that give devices, and the text brain (`parts/brain-llm`) is one that uses them; no other part speaks the contract yet. The core program that speaks it is `core/linux` (`adam-core-linux`). The packages start it: [the guide](../guide/run.md) runs a body on it. The pull request that builds a part of this moves the sentences about that part.
 
 ## Current decisions
 
@@ -78,6 +78,7 @@ The rest are additions. A side sends one only when the other named it.
 
 ### Before a unit is registered
 
+- A unit lasts as long as the spec names its part. When it does not, the way of the part is closed, its units are taken out, and what of an action on them is not known ends as not known. What the part remembers stays.
 - Where the spec says so of a part, the core asks who runs it before it registers a unit of that part. Until the answer the unit is there for nobody. Without one in 10 s it is refused.
 - It is asked in each session anew. A unit does not change where it acts (`Unit.reach`) within a session.
 - **The wider of what the spec and the unit say counts** as where it acts, and a unit that says nothing counts as the widest. So neither makes it narrower than the other says.
@@ -86,6 +87,7 @@ The rest are additions. A side sends one only when the other named it.
 
 - The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
 - The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
+- **`Ready` names what the part uses and is not there yet** (`unregistered`): of the parts that the spec names behind its `uses`, or of all the others where no part says `uses`, those that have no unit attached, each by the word the part knows it by, else by its name. The core says only that. Whether to wait, and how long, is the part's.
 - **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
 - **What a brain says to the owner is an action `say`** on a device of the part that the spec names under `host.from`. When it ends done, the host reads its text as `Said`, once for its key; one that did not start, failed or was stopped is not said. One of which nobody can tell is read when it turns out done. The action goes out only once its text is on the disk. Only the code of the Body contract reads the text.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
@@ -138,7 +140,7 @@ The contract asks a way for bytes in order, for knowing who is at the other end,
 
 ### How a part is started
 
-Of this section, the message `Start` is defined and the Rust SDK reads it; no program hands one over yet.
+Of this section, the message `Start` is defined, the core and the launcher hand it over and the Rust SDK reads it.
 
 - A part that runs as a process of its own inherits four descriptors: **3** the socket of ordinary words, **4** the socket of urgent words (`Stop`, `Stopped`), **5** a file with one `Start` (`adam/start/v1alpha1/start.proto`), **6** a file with the key of a model's API, empty for a part without one. No environment variable says any of it. A part that misses one does not start, and passes none of them on.
 - `Start` carries the part's name, its settings, its endpoints, the names, hosts and placeholders of its secrets, and whether the internet is limited. It has no field for a role: what a brain is told is in its settings, which it reads in its own shape and of which it refuses a name it does not know. The kinds a part may use are the core's alone.

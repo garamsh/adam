@@ -1,6 +1,6 @@
 # Adam
 
-The body for an AI. Adam connects what an AI senses, the brain that decides, and what it does, as plugins over one versioned, event-driven contract. One body is one process for one agent.
+The body for an AI. Adam connects what an AI senses, the brain that decides, and what it does. Each of these is a program of its own, and they talk to one core over one contract. One body serves one agent.
 
 ## What Adam is not
 
@@ -11,7 +11,11 @@ The body for an AI. Adam connects what an AI senses, the brain that decides, and
 
 ## State
 
-The design of Adam is accepted, and v0.1.0 builds [a part of it](docs/architecture/order.md#what-v010-builds). Its first release, v0.1.0, runs one body on a PC with Linux or in a cluster. The contracts are defined in [`contract/proto/`](contract/proto), and the SDKs for plugins are in [`sdk/rust`](sdk/rust) and [`sdk/go`](sdk/go). The beta names of the contracts of v0.1.0 do not break within v0.1, and the next version designs the contracts anew and may drop them, so [pin the exact release](docs/architecture/compatibility.md#how-the-contracts-change). A throwaway benchmark is on the branch `spike/fast-path`.
+Adam runs one body on a PC with Linux, or in a cluster. A body has a core, a brain and parts. The brain can ask a model, or, to try things out, do each line it is told. The parts run commands and work with files, call a tool server, or are your own.
+
+The contracts are in [`contract/`](contract). A part is written with the Rust SDK in [`sdk/rust`](sdk/rust). Names of contracts that end in `alpha` or `beta` can still change, so [pin the exact release](docs/architecture/compatibility.md#how-the-contracts-change).
+
+Not there yet: a brain that speaks with its voice, writing a part in Go, and approving an action before it runs. A throwaway benchmark is on the branch `spike/fast-path`.
 
 The repository is public and has no licence: all rights are reserved. The owner decided this.
 
@@ -19,8 +23,8 @@ The next version, v0.2.0, replaces the contract of the parts and begins every bo
 
 ## Use it
 
-- [Run an agent on a PC](docs/guide/run.md): get the programs and run a first body, with no key.
-- [Write and attach a plugin](docs/guide/plugin.md): a tool of your own, from the source to the first call.
+- [Run an agent on a PC](docs/guide/run.md): get the programs and run a first body, with no model and no key.
+- [Write and attach a part of your own](docs/guide/plugin.md): from the source to the first action.
 - [`packaging/deploy/`](packaging/deploy): an example of a body in a cluster.
 
 ## Where to start reading

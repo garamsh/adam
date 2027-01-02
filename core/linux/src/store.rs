@@ -5,26 +5,41 @@
 //! an action may use, and one that only a halt and a stop may use. Until both are back, nothing new is taken.
 
 mod events;
+mod forget;
 mod memory;
 mod reserve;
+mod stop;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Opened, Record};
 use adam_link::Message as _;
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
+pub(crate) use events::repeat_key;
 pub use events::{Found, Keep};
+pub use forget::{Asked, Forgetting};
 use reserve::Reserve;
 
 /// The layout of the tables. A store of another is not opened.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const FILE: &str = "core.db";
 
+/// Where v0.1 kept its body, in the same folder.
+const OLD_BODY: &str = "core/journal.db";
+
 const SCHEMA: &str = "
-CREATE TABLE body (halted INTEGER NOT NULL, resumed INTEGER NOT NULL);
-INSERT INTO body VALUES (0, 0);
+-- `halted_by` and `reason` are of the halt numbered `halted`.
+CREATE TABLE body (
+    halted INTEGER NOT NULL,
+    resumed INTEGER NOT NULL,
+    halted_by TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO body (halted, resumed) VALUES (0, 0);
 -- No row until the body is configured.
 CREATE TABLE spec (
     one INTEGER PRIMARY KEY CHECK (one = 0),
@@ -93,6 +108,17 @@ CREATE TABLE speech (
 );
 -- The units that may keep something of actions of a part.
 CREATE TABLE memory_unit (part TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (part, unit));
+-- Each call that forgot, with what of its conversation is left on this disk while `wiped` is not set:
+-- events up to `events_up_to`, and the keys of inputs up to `last_input`. `asked`: the brain as it was named.
+CREATE TABLE forgotten (
+    key TEXT PRIMARY KEY,
+    asked TEXT NOT NULL,
+    brain TEXT NOT NULL,
+    origin INTEGER NOT NULL,
+    last_input INTEGER NOT NULL,
+    events_up_to INTEGER NOT NULL,
+    wiped INTEGER NOT NULL
+);
 -- What is still to be erased of memories that are forgotten.
 CREATE TABLE erasure (
     origin INTEGER NOT NULL,
@@ -150,6 +176,20 @@ pub enum StoreError {
     /// by guessing.
     #[error("the store is broken: {0}")]
     Broken(String),
+    /// The folder holds the body of a version before 0.2, which this core does not read. Nothing of it is touched.
+    #[error(
+        "{} holds the body of an earlier version of adam ({}), which this one does not read: give it another folder, or \
+         move what is in this one away",
+        .0.display(), OLD_BODY
+    )]
+    OldBody(PathBuf),
+    /// The store in the folder is of another layout, so of another version of adam. Nothing of it is touched.
+    #[error(
+        "the store in {} has the layout {found}, and this core reads the layout {VERSION} only: another version of \
+         adam made it. Nothing of it was touched. Give the core a new folder, or move what is in this one away",
+        .folder.display()
+    )]
+    OtherLayout { folder: PathBuf, found: i64 },
 }
 
 impl From<rusqlite::Error> for StoreError {
@@ -218,7 +258,7 @@ fn may_use(record: &Record) -> May {
         | Record::Forget { .. }
         | Record::Erase(_)
         | Record::Erased { .. } => May::Ends,
-        Record::Stopped(_) | Record::Halted(_) => May::All,
+        Record::Stopped(_) | Record::Halted { .. } => May::All,
     }
 }
 
@@ -228,6 +268,10 @@ pub struct Store {
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
+    /// The calls that forget and are not on the disk yet, by the origin of what they forget.
+    expected: BTreeMap<u64, Forgetting>,
+    /// The last event that was read in deleting what a conversation left, by the key of the call.
+    emptied: BTreeMap<String, i64>,
 }
 
 impl Store {
@@ -239,8 +283,13 @@ impl Store {
     /// When another core has the store, or it cannot be read.
     pub fn open(folder: &Path, room: Room) -> Result<(Self, Vec<Record>), StoreError> {
         std::fs::create_dir_all(folder)?;
+        stop::watch(&folder.join("stop").join("core"));
         let path = folder.join(FILE);
         let length = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
+        // A new store beside an old body would look like that body with nothing in it.
+        if !path.exists() && folder.join(OLD_BODY).exists() {
+            return Err(StoreError::OldBody(folder.to_owned()));
+        }
         // SQLite would take it for a new store, and the body would not be halted any more.
         if length(&path) == 0 && length(&folder.join(format!("{FILE}-wal"))) > 0 {
             return Err(StoreError::Broken(format!(
@@ -248,24 +297,27 @@ impl Store {
             )));
         }
         let mut db = Connection::open(path)?;
+        // A store that is refused below is left as it is, its log too.
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         // Held for as long as the store is open, so that a second core cannot write it.
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found != 0 && found != VERSION {
+            let folder = folder.to_owned();
+            return Err(StoreError::OtherLayout { folder, found });
+        }
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        // What is deleted is written over, so that a conversation that is forgotten is not left in a free page.
+        db.pragma_update(None, "secure_delete", true)?;
         // Every commit waits until it is on the disk, past the drive's own cache on macOS.
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "fullfsync", true)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        match tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
-            0 => {
-                tx.execute_batch(SCHEMA)?;
-                tx.pragma_update(None, "user_version", VERSION)?;
-            }
-            VERSION => {}
-            other => {
-                return Err(StoreError::Broken(format!(
-                    "it has the layout {other}, this core reads {VERSION}"
-                )));
-            }
+        // Read again: another core may have made the store in the meantime.
+        if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 0 {
+            tx.execute_batch(SCHEMA)?;
+            tx.pragma_update(None, "user_version", VERSION)?;
         }
         // What was said in an action that is not open any more will not be heard to its end.
         tx.execute(
@@ -274,12 +326,16 @@ impl Store {
             [],
         )?;
         let records = read(&tx)?;
+        stop::at("open.before");
         tx.commit()?;
+        stop::at("open.after");
         let store = Self {
             db,
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), room.ends),
             for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
+            expected: BTreeMap::new(),
+            emptied: BTreeMap::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match store.take_room() {
@@ -305,7 +361,7 @@ impl Store {
     ///
     /// [`StoreError::Full`] when there is no room for the record, or when it is the record of an action that says
     /// something to the owner and there is no room for what it says: such an action does not go out without it.
-    /// Neither is there then.
+    /// The same for letting go of one whose end says it. Neither is there then.
     pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<bool, StoreError> {
         let may = may_use(record);
         match may {
@@ -314,10 +370,15 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
+        let expected = self.expected.clone();
+        let change = |tx: &Transaction<'_>| {
+            apply(tx, record)?;
+            forget::taken_out(tx, &expected, record)
+        };
         if !happened.is_empty() {
-            let both = self.attempt(&|tx| {
+            let both = self.attempt(stop::RECORD_AND_EVENTS, &|tx| {
                 events::happened(tx, happened)?;
-                apply(tx, record, &[])
+                change(tx)
             });
             if !matches!(both, Err(StoreError::Full)) {
                 return both.map(|()| true);
@@ -329,17 +390,25 @@ impl Store {
                     }
                 }
             }
+            // Letting go of it is the last that holds what it was saying, until its end is written.
+            if let Record::Settled(id) = record
+                && happened
+                    .iter()
+                    .any(|event| matches!(event, Event::Ended { id: of, .. } if of == id))
+                && events::is_being_said(&self.db, *id)?
+            {
+                return both.map(|()| true);
+            }
         }
-        let change = |tx: &Transaction<'_>| apply(tx, record, happened);
-        let mut done = self.attempt(&change);
+        let mut done = self.attempt(stop::RECORD, &change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
             && self.for_ends.release()?
         {
-            done = self.attempt(&change);
+            done = self.attempt(stop::RECORD, &change);
         }
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
-            done = self.attempt(&change);
+            done = self.attempt(stop::RECORD, &change);
         }
         done.map(|()| happened.is_empty())
     }
@@ -351,7 +420,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for them.
     pub fn happened(&mut self, happened: &[Event]) -> Result<(), StoreError> {
         self.take_room()?;
-        self.attempt(&|tx| events::happened(tx, happened))
+        self.attempt(stop::EVENTS, &|tx| events::happened(tx, happened))
     }
 
     /// The spec in force, as it was given, and its revision.
@@ -394,7 +463,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for it. The one before stays then.
     pub fn set_spec(&mut self, revision: u64, bytes: &[u8], keep: Keep) -> Result<(), StoreError> {
         self.take_room()?;
-        self.attempt(&|tx| {
+        self.attempt(stop::SPEC, &|tx| {
             tx.execute(
                 "INSERT OR REPLACE INTO spec VALUES (0, ?1, ?2, ?3, ?4)",
                 (
@@ -410,8 +479,8 @@ impl Store {
 
     /// One try at writing. SQLite calls a full quota a failed read or write, so the disk is asked before it is
     /// settled what room may be given up.
-    fn attempt(&mut self, change: &Change<'_>) -> Result<(), StoreError> {
-        match self.commit(change) {
+    fn attempt(&mut self, at: stop::Write, change: &Change<'_>) -> Result<(), StoreError> {
+        match self.commit(at, change) {
             Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
             done => done,
         }
@@ -423,12 +492,15 @@ impl Store {
         Ok(self.for_ends.take()?)
     }
 
-    fn commit(&mut self, change: &Change<'_>) -> Result<(), StoreError> {
+    fn commit(&mut self, at: stop::Write, change: &Change<'_>) -> Result<(), StoreError> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         change(&tx)?;
-        Ok(tx.commit()?)
+        stop::at(at.before);
+        tx.commit()?;
+        stop::at(at.after);
+        Ok(())
     }
 }
 
@@ -437,8 +509,7 @@ type Change<'a> = dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + 'a;
 
 /// Changes the state as the record says. A record that the core gives again after a full disk can be older than
 /// one that is written, so no number goes back.
-/// `waiting`: the events that are not written yet.
-fn apply(tx: &Transaction<'_>, record: &Record, waiting: &[Event]) -> Result<(), StoreError> {
+fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
     // Before the tables change: an event says what is new.
     events::record(tx, record)?;
     match record {
@@ -492,12 +563,8 @@ fn apply(tx: &Transaction<'_>, record: &Record, waiting: &[Event]) -> Result<(),
             )?;
         }
         Record::Settled(id) => {
-            // The core lets go of it, so what it was saying is not heard to its end. Where its end waits to be
-            // written, that write still finds it.
-            let ends = |event: &Event| matches!(event, Event::Ended { id: of, .. } if of == id);
-            if !waiting.iter().any(ends) {
-                forget_action(tx, "speech", *id)?;
-            }
+            // The core lets go of it, so what it was saying is not heard to its end.
+            forget_action(tx, "speech", *id)?;
             forget_action(tx, "action", *id)?;
             forget_action(tx, "ending", *id)?;
         }
@@ -537,10 +604,11 @@ fn apply(tx: &Transaction<'_>, record: &Record, waiting: &[Event]) -> Result<(),
         Record::Memory(kept) => memory::memory(tx, kept)?,
         Record::Input(input) => memory::input(tx, input)?,
         Record::State(state) => memory::state(tx, state)?,
-        Record::Halted(number) => {
+        Record::Halted { number, by, reason } => {
+            // One that the disk did not take at first can come behind a later one.
             tx.execute(
-                "UPDATE body SET halted = max(halted, ?1)",
-                [number.cast_signed()],
+                "UPDATE body SET halted = ?1, halted_by = ?2, reason = ?3 WHERE halted < ?1",
+                (number.cast_signed(), by, reason),
             )?;
             tx.execute("UPDATE action SET stop = 1", [])?;
         }
@@ -607,12 +675,17 @@ fn erase(tx: &Transaction<'_>, erasure: &Erasure) -> Result<(), StoreError> {
 /// actions, and a halt before the single stops.
 fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
     let mut records = Vec::new();
-    let (halted, resumed): (i64, i64) =
-        tx.query_row("SELECT halted, resumed FROM body", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+    let (halted, resumed, by, reason): (i64, i64, String, String) = tx.query_row(
+        "SELECT halted, resumed, halted_by, reason FROM body",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
     if halted != 0 {
-        records.push(Record::Halted(halted.cast_unsigned()));
+        records.push(Record::Halted {
+            number: halted.cast_unsigned(),
+            by,
+            reason,
+        });
         records.push(Record::Resumed(resumed.cast_unsigned()));
     }
 

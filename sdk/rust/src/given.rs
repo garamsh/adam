@@ -1,14 +1,9 @@
 //! What the spec says for a part, as values. The thin program reads it with
-//! [`Inherited`](crate::start::Inherited) and hands it to the part's library.
+//! [`Started`](crate::start::Started) and hands it to the part's library.
 
 use std::collections::BTreeMap;
-use std::io;
 
-use adam_contract::plugin::v1beta1 as wire;
 use adam_contract::start::v1alpha1 as start_wire;
-
-use crate::link::Link;
-use crate::start::{Inherited, Key};
 
 /// A value of a plugin's settings, as the spec writes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -144,73 +139,4 @@ fn value(value: prost_types::Value) -> Value {
 fn map(fields: prost_types::Struct) -> BTreeMap<String, Value> {
     let fields = fields.fields.into_iter();
     fields.map(|(name, v)| (name, value(v))).collect()
-}
-
-impl From<wire::StartInfo> for Given {
-    fn from(info: wire::StartInfo) -> Self {
-        let brain = match info.role {
-            Some(wire::start_info::Role::Brain(brain)) => Some(Brain {
-                instructions: brain.instructions,
-                models: brain.models.into_iter().map(model).collect(),
-                limits: brain
-                    .limits
-                    .map_or_else(TaskLimits::default, |l| TaskLimits {
-                        max_steps: l.max_steps,
-                        max_cost_microusd: l.max_cost_microusd,
-                        max_time_ms: l.max_time_ms,
-                        max_command_ms: l.max_command_ms,
-                    }),
-                internet_limited: brain.internet_limited,
-                results_folder: brain.results_folder,
-            }),
-            _ => None,
-        };
-        Self {
-            plugin: info.plugin,
-            settings: info.settings.map(map).unwrap_or_default(),
-            endpoints: info
-                .endpoints
-                .into_iter()
-                .map(|e| (e.name, e.path))
-                .collect(),
-            secrets: info
-                .secrets
-                .into_iter()
-                .map(|s| Secret {
-                    name: s.name,
-                    hosts: s.hosts,
-                    placeholder: s.placeholder,
-                })
-                .collect(),
-            brain,
-        }
-    }
-}
-
-fn model(model: wire::Model) -> Model {
-    Model {
-        provider: model.provider,
-        name: model.name,
-        window_tokens: model.window_tokens,
-        max_answer_tokens: model.max_answer_tokens,
-        price: model.price.map(|p| Price {
-            input: p.input,
-            cache_write: p.cache_write,
-            cache_read: p.cache_read,
-            output: p.output,
-        }),
-    }
-}
-
-impl Inherited {
-    /// The link, the spec's word and the key of a model's API, for the entry of a part's library.
-    /// Called inside a runtime.
-    ///
-    /// # Errors
-    ///
-    /// When a socket cannot be used.
-    pub fn into_part(self) -> io::Result<(Link, Given, Option<Key>)> {
-        let link = Link::unix(self.main, self.halt)?;
-        Ok((link, self.info.into(), self.key))
-    }
 }

@@ -13,22 +13,16 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::os::unix::net::UnixStream as Blocking;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1beta1::{Output, Signal, Start, StartEnd};
-use adam_contract::core::v1beta1::{ActionContent, End, EndReason, Outcome, Secret};
-use adam_contract::plugin::v1beta1::action_report::Report;
-use adam_contract::plugin::v1beta1::{
-    Act, AskOpen, CancelSending, CoreToPlugin, Envelope, EraseActions, FollowOutput, ForgetActions,
-    Halt, HaltDone, HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit,
-    Release, UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
-    open_answer::Answer, plugin_to_core,
-};
-use adam_mica::command::MAX_OUTPUT_BYTES;
-use adam_sdk::channel::{Receiver, Sender, channel};
-use adam_sdk::start::Inherited;
+use adam_link::word::Word as W;
+use adam_link::{self as link, Word, report};
+use adam_mica_link::command::MAX_OUTPUT_BYTES;
+use adam_sdk::given::{Part, Value};
+use adam_sdk::kinds::messages::command::{Signal, Start, StartEnd, action};
+use adam_sdk::link::Link;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -38,13 +32,11 @@ use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use prost::Message as _;
-use prost_types::{Struct, Value, value::Kind};
 use scratch::Scratch;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
-
-use core_to_plugin::Message as ToPlugin;
-use plugin_to_core::Message as FromPlugin;
 
 type Test = Result<(), Box<dyn Error>>;
 type Made<T> = Result<T, Box<dyn Error>>;
@@ -277,130 +269,219 @@ async fn serve(
     }
 }
 
+/// The core's numbers of the two devices, which the part gives them.
+const COMMAND: u32 = 1;
+const FILES: u32 = 2;
+
+/// The name of an action as the part writes it: `<origin>-<number>`, both hexadecimal.
+fn key(name: &str) -> Made<link::Key> {
+    let (origin, number) = name.split_once('-').ok_or("no key")?;
+    Ok(link::Key {
+        origin: u64::from_str_radix(origin, 16)?,
+        number: u64::from_str_radix(number, 16)?,
+    })
+}
+
+fn name_of(key: Option<link::Key>) -> String {
+    key.map_or_else(String::new, |key| {
+        format!("{:x}-{:x}", key.origin, key.number)
+    })
+}
+
+type Writer = Arc<tokio::sync::Mutex<OwnedWriteHalf>>;
+
+async fn put(writer: &Writer, word: W) -> Test {
+    let word = Word { word: Some(word) }.encode_to_vec();
+    let mut writer = writer.lock().await;
+    writer.write_u32(u32::try_from(word.len())?).await?;
+    Ok(writer.write_all(&word).await?)
+}
+
+async fn take(reader: &mut OwnedReadHalf) -> Made<W> {
+    let length = reader.read_u32().await?;
+    let mut bytes = vec![0; usize::try_from(length)?];
+    reader.read_exact(&mut bytes).await?;
+    Ok(Word::decode(bytes.as_slice())?
+        .word
+        .ok_or("an empty word")?)
+}
+
+/// What the core keeps, and answers with by itself.
+struct Kept {
+    /// Which run of the core this is.
+    run: AtomicU64,
+    epoch: AtomicU32,
+    /// The mark of the core's memory of the thing.
+    mark: AtomicU64,
+}
+
+impl Kept {
+    fn hello(&self) -> W {
+        W::Hello(link::Hello {
+            versions: vec![1],
+            max_word: 1 << 20,
+            lost_after_ms: 8000,
+            now_us: 1000,
+            run: self.run.load(Ordering::SeqCst),
+            room: 1 << 20,
+            can: vec![link::Addition::Flow.into(), link::Addition::Erase.into()],
+            ..link::Hello::default()
+        })
+    }
+
+    /// The answer a core gives to a word without being asked for one by the test.
+    fn answer(&self, word: &W) -> Option<W> {
+        match word {
+            W::Hello(_) => Some(self.hello()),
+            W::Register(register) => {
+                let unit = register.unit.as_ref()?;
+                Some(W::Registered(link::Registered {
+                    unit: unit.number,
+                    mark: self.mark.load(Ordering::SeqCst),
+                    epoch: self.epoch.load(Ordering::SeqCst),
+                    taken: true,
+                    ..link::Registered::default()
+                }))
+            }
+            W::Piece(piece) => Some(W::Reached(link::Reached {
+                key: piece.key,
+                retry: piece.retry,
+                position: piece.position + u64::from(piece.count),
+            })),
+            _ => None,
+        }
+    }
+}
+
 /// The core's side of one plugin.
 struct Core {
-    out: Arc<tokio::sync::Mutex<Sender<CoreToPlugin>>>,
-    from: mpsc::UnboundedReceiver<FromPlugin>,
-    halt_out: Sender<HaltToPlugin>,
-    halt_from: Receiver<HaltToCore>,
-    plugin: tokio::task::JoinHandle<()>,
-    pings: tokio::task::JoinHandle<()>,
-    epoch: u64,
+    words: Writer,
+    urgent: Writer,
+    from: mpsc::UnboundedReceiver<W>,
+    stopped: mpsc::UnboundedReceiver<link::Stopped>,
+    kept: Arc<Kept>,
+    /// Where the part writes the core's mark down on the computer.
+    written: PathBuf,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Core {
     fn drop(&mut self) {
-        self.plugin.abort();
-        self.pings.abort();
+        for task in &self.tasks {
+            task.abort();
+        }
     }
 }
 
-/// Starts a plugin for the computer at `node` and says welcome.
-async fn core(node: &Node, token_file: &Path) -> Made<Core> {
+/// Starts a plugin for the computer at `node` and answers its `Hello`.
+async fn core(node: &Node, token_file: &Path, mark: u64) -> Made<Core> {
+    core_of(node, token_file, mark, "computer").await
+}
+
+/// As [`core`], for the computer whose Sandbox has this name.
+async fn core_of(node: &Node, token_file: &Path, mark: u64, sandbox: &str) -> Made<Core> {
+    let written = token_file.with_file_name(".adam").join("core-mark");
     let (main, core_main) = Blocking::pair()?;
     let (halt, core_halt) = Blocking::pair()?;
     core_main.set_nonblocking(true)?;
     core_halt.set_nonblocking(true)?;
-    let (out, mut incoming) =
-        channel::<CoreToPlugin, PluginToCore>(UnixStream::from_std(core_main)?);
-    let (halt_out, halt_from) = channel(UnixStream::from_std(core_halt)?);
+    let (mut incoming, out) = UnixStream::from_std(core_main)?.into_split();
+    let (mut halted, urgent) = UnixStream::from_std(core_halt)?.into_split();
     let token_file = token_file.to_string_lossy();
     let settings = [
         ("url", node.url.as_str()),
         ("namespace", "test"),
-        ("sandbox", "computer"),
+        ("sandbox", sandbox),
         ("token_file", &token_file),
     ];
-    let fields = settings.into_iter().map(|(name, text)| {
-        let kind = Some(Kind::StringValue(text.to_owned()));
-        (name.to_owned(), Value { kind })
-    });
-    let info = adam_contract::plugin::v1beta1::StartInfo {
-        plugin: "mica".into(),
-        settings: Some(Struct {
-            fields: fields.collect(),
-        }),
-        secrets: Vec::<Secret>::new(),
-        ..Default::default()
+    let settings = settings.into_iter();
+    let part = Part {
+        name: "mica".to_owned(),
+        settings: settings
+            .map(|(name, text)| (name.to_owned(), Value::Text(text.to_owned())))
+            .collect(),
+        ..Part::default()
     };
-    let inherited = Inherited {
-        main,
-        halt,
-        info,
-        key: None,
-    };
+    let link = Link::words(main, halt)?;
     let plugin = tokio::spawn(async move {
-        if let Err(error) = adam_mica::plugin::run(inherited).await {
+        if let Err(error) = adam_mica_link::plugin::run(link, &part).await {
             eprintln!("the plugin ended: {error}");
         }
     });
+    let kept = Arc::new(Kept {
+        run: AtomicU64::new(1),
+        epoch: AtomicU32::new(1),
+        mark: AtomicU64::new(mark),
+    });
+    let words = Arc::new(tokio::sync::Mutex::new(out));
     let (send, from) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        while let Ok(Some(message)) = incoming.receive().await {
-            if let Some(message) = message.message
-                && send.send(message).is_err()
+    let (answering, known) = (Arc::clone(&words), Arc::clone(&kept));
+    let reading = tokio::spawn(async move {
+        while let Ok(word) = take(&mut incoming).await.map_err(drop) {
+            if let Some(answer) = known.answer(&word)
+                && put(&answering, answer).await.map_err(drop).is_err()
             {
-                break;
+                return;
+            }
+            if send.send(word).is_err() {
+                return;
             }
         }
     });
-    let out = Arc::new(tokio::sync::Mutex::new(out));
-    let mut core = Core {
-        out: Arc::clone(&out),
+    let (say, stopped) = mpsc::unbounded_channel();
+    let halting = tokio::spawn(async move {
+        while let Ok(word) = take(&mut halted).await.map_err(drop) {
+            if let W::Stopped(stopped) = word
+                && say.send(stopped).is_err()
+            {
+                return;
+            }
+        }
+    });
+    let alive = tokio::spawn(alive(Arc::clone(&words)));
+    Ok(Core {
+        words,
+        urgent: Arc::new(tokio::sync::Mutex::new(urgent)),
         from,
-        halt_out,
-        halt_from,
-        plugin,
-        pings: tokio::spawn(pings(out)),
-        epoch: 1,
-    };
-    core.hear().await?;
-    core.say(ToPlugin::Welcome(Welcome {
-        run_id: "run".into(),
-        now_ns: 1000,
-        ping_every_ms: 2000,
-        lost_after_ms: 8000,
-        features: Vec::new(),
-    }))
-    .await?;
-    Ok(core)
+        stopped,
+        kept,
+        written,
+        tasks: vec![plugin, reading, halting, alive],
+    })
 }
 
-/// Pings as the core does, whatever the test waits for: a plugin that gets none for 8 s takes the core
-/// as lost and ends.
-async fn pings(out: Arc<tokio::sync::Mutex<Sender<CoreToPlugin>>>) {
-    let ping = CoreToPlugin {
-        message: Some(ToPlugin::Ping(Ping {
-            number: 1,
-            now_ns: 1000,
-        })),
-    };
+/// Says that the core is alive, whatever the test waits for: a part that hears nothing takes the
+/// core as lost.
+async fn alive(words: Writer) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        if out.lock().await.send(&ping).await.is_err() {
+        let word = W::Alive(link::Alive { now_us: 1000 });
+        if put(&words, word).await.map_err(drop).is_err() {
             return;
         }
     }
 }
 
 impl Core {
-    async fn say(&mut self, message: ToPlugin) -> Test {
-        let message = Some(message);
-        Ok(self
-            .out
-            .lock()
-            .await
-            .send(&CoreToPlugin { message })
-            .await?)
+    async fn say(&mut self, word: W) -> Test {
+        put(&self.words, word).await
     }
 
-    /// The next message but a pong, within 20 s.
-    async fn hear(&mut self) -> Made<FromPlugin> {
+    async fn stop_word(&mut self, epoch: u32, what: link::stop::What) -> Test {
+        let stop = link::Stop {
+            epoch,
+            what: Some(what),
+        };
+        put(&self.urgent, W::Stop(stop)).await
+    }
+
+    /// The next word but a sign of life, within 20 s.
+    async fn hear(&mut self) -> Made<W> {
         let next = async {
             loop {
                 match self.from.recv().await {
-                    Some(FromPlugin::Pong(_)) => {}
-                    Some(message) => return Ok(message),
+                    Some(W::Alive(_) | W::Hello(_)) => {}
+                    Some(word) => return Ok(word),
                     None => return Err("the plugin ended".into()),
                 }
             }
@@ -410,177 +491,241 @@ impl Core {
             .map_err(|_| "nothing was heard")?
     }
 
-    /// Takes the unit, and asks about `open`.
-    async fn registered(&mut self, open: Vec<OpenSending>) -> Made<RegisterUnit> {
-        let unit = loop {
-            if let FromPlugin::RegisterUnit(unit) = self.hear().await? {
-                break unit;
-            }
-        };
-        self.say(ToPlugin::UnitRegistered(UnitRegistered {
-            unit: "mica".into(),
-            device_numbers: vec![7, 8],
-            epoch: self.epoch,
-            slot_readers: 1,
-        }))
-        .await?;
-        self.say(ToPlugin::AskOpen(AskOpen {
-            unit: "mica".into(),
-            sendings: open,
-        }))
-        .await?;
-        Ok(unit)
-    }
-
-    async fn start(&mut self, key: &str, script: &str) -> Test {
-        let start = Start {
-            script: script.into(),
-            ..Start::default()
-        };
-        self.act(key, "start", start.encode_to_vec()).await
-    }
-
-    /// Any action on the commands.
-    async fn act(&mut self, key: &str, r#type: &str, arguments: Vec<u8>) -> Test {
-        let content = ActionContent {
-            device: "mica.command".into(),
-            r#type: r#type.into(),
-            arguments: arguments.into(),
-            observation: 0,
-        };
-        let envelope = Envelope {
-            run_id: "run".into(),
-            device_number: 7,
-            epoch: self.epoch,
-            expires_ns: i64::MAX,
-            repeat_key: key.into(),
-            sending: 1,
-        };
-        self.say(ToPlugin::Act(Act {
-            content: content.encode_to_vec().into(),
-            envelope: Some(envelope),
-        }))
-        .await
-    }
-
-    /// Waits for the `HaltDone` of the latest epoch. A closed socket is no answer.
-    async fn halt_done(&mut self) -> Made<HaltDone> {
-        let said =
-            tokio::time::timeout(Duration::from_secs(10), self.halt_from.receive()).await??;
-        match said.and_then(|said| said.message) {
-            Some(halt_to_core::Message::HaltDone(done)) if done.epoch == self.epoch => Ok(done),
-            other => Err(format!("no HaltDone: {other:?}").into()),
-        }
-    }
-
-    /// Says that the holder of the devices is gone, and waits for the answer.
-    async fn release(&mut self) -> Test {
-        self.epoch += 1;
-        let release = halt_to_plugin::Message::Release(Release {
-            device_numbers: vec![7, 8],
-            epoch: self.epoch,
-            handed_over: false,
-        });
-        self.halt_out
-            .send(&HaltToPlugin {
-                message: Some(release),
-            })
-            .await?;
-        self.halt_done().await?;
-        Ok(())
-    }
-
-    /// Halts, and gives how long `HaltDone` took and the commands that it names.
-    async fn halt(&mut self) -> Made<(Duration, Vec<String>)> {
-        self.epoch += 1;
-        let halt = halt_to_plugin::Message::Halt(Halt { epoch: self.epoch });
-        let started = Instant::now();
-        self.halt_out
-            .send(&HaltToPlugin {
-                message: Some(halt),
-            })
-            .await?;
-        let done = self.halt_done().await?;
-        let named = done.unconfirmed.into_iter().map(|stop| stop.repeat_key);
-        Ok((started.elapsed(), named.collect()))
-    }
-
-    /// Reads up to the report that `key` runs.
-    async fn runs(&mut self, key: &str) -> Test {
-        loop {
-            if let FromPlugin::ActionReport(report) = self.hear().await?
-                && report.repeat_key == key
-            {
-                match report.report {
-                    Some(Report::Running(_)) => return Ok(()),
-                    Some(Report::Output(_)) => {}
-                    other => return Err(format!("{key} did not run: {other:?}").into()),
-                }
-            }
-        }
-    }
-
-    /// Reads up to the end of `key`, and gives its output and the end.
-    async fn ended(&mut self, key: &str) -> Made<(String, End)> {
-        let mut output = Vec::new();
-        loop {
-            let FromPlugin::ActionReport(report) = self.hear().await? else {
-                continue;
-            };
-            if report.repeat_key != key {
-                continue;
-            }
-            match report.report {
-                Some(Report::Output(piece)) => {
-                    output.extend_from_slice(&Output::decode(piece.data)?.data);
-                }
-                Some(Report::Ended(end)) => {
-                    return Ok((String::from_utf8(output)?, end));
-                }
-                Some(Report::Running(_)) => {}
-                other => return Err(format!("{key}: {other:?}").into()),
-            }
-        }
-    }
-
-    /// Reads up to the word that the unit is or is not reached, and gives the output on the way.
-    async fn reach(&mut self, reachable: bool) -> Made<String> {
-        let mut output = Vec::new();
+    /// The next thing said of an action or printed by one, with its name.
+    async fn said(&mut self) -> Made<(String, Said)> {
         loop {
             match self.hear().await? {
-                FromPlugin::UnitReach(reach) if reach.reachable == reachable => {
-                    return Ok(String::from_utf8(output)?);
+                W::Report(report) => {
+                    let what = report.what.ok_or("an empty report")?;
+                    // It only says that the action came.
+                    if matches!(what, report::What::Sent(_)) {
+                        continue;
+                    }
+                    return Ok((name_of(report.key), Said::of(what)));
                 }
-                FromPlugin::ActionReport(report) => match report.report {
-                    Some(Report::Ended(end)) => {
-                        return Err(format!("an end before the reach: {end:?}").into());
-                    }
-                    Some(Report::Output(piece)) => {
-                        output.extend_from_slice(&Output::decode(piece.data)?.data);
-                    }
-                    _ => {}
-                },
+                W::Piece(piece) => return Ok((name_of(piece.key), Said::Output(piece.data))),
                 _ => {}
             }
         }
     }
 
-    /// Whether an end or a "not started" of any sending is heard for `time`.
+    /// The unit as it is registered next, whole.
+    async fn registered(&mut self, open: Vec<&str>) -> Made<link::Register> {
+        let unit = loop {
+            if let W::Register(register) = self.hear().await?
+                && register.devices.iter().any(|device| device.kind.is_some())
+            {
+                break register;
+            }
+        };
+        // No action starts before the core's mark is on the computer, so what a test does to the
+        // computer comes after that.
+        let mark = self.kept.mark.load(Ordering::SeqCst);
+        if mark_of(&unit) != mark {
+            let expected = format!("{:016x}", mark.swap_bytes());
+            let until = Instant::now() + Duration::from_secs(10);
+            while std::fs::read_to_string(&self.written).map_or(true, |m| m.trim() != expected) {
+                if Instant::now() > until {
+                    return Err("the core's mark is not written down".into());
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // The devices are away while it is written, and ready after.
+            self.reach(true).await?;
+        }
+        for name in open {
+            self.ask(name).await?;
+        }
+        Ok(unit)
+    }
+
+    async fn ask(&mut self, name: &str) -> Test {
+        self.say(W::Ask(link::Ask {
+            key: Some(key(name)?),
+            retry: 0,
+            device: COMMAND,
+            from: 0,
+        }))
+        .await
+    }
+
+    async fn start(&mut self, name: &str, script: &str) -> Test {
+        let start = Start {
+            script: script.into(),
+            ..Start::default()
+        };
+        self.act(name, action::START, start.encode_to_vec()).await
+    }
+
+    async fn signal(&mut self, name: &str, of: &str, signal: &str) -> Test {
+        let of = key(of)?;
+        let signal = Signal {
+            origin: of.origin,
+            number: of.number,
+            signal: signal.into(),
+        };
+        self.act(name, action::SIGNAL, signal.encode_to_vec()).await
+    }
+
+    /// Any action on the commands.
+    async fn act(&mut self, name: &str, action: u32, arguments: Vec<u8>) -> Test {
+        self.say(W::Act(link::Act {
+            device: COMMAND,
+            r#type: action,
+            key: Some(key(name)?),
+            retry: 0,
+            arguments,
+            epoch: self.kept.epoch.load(Ordering::SeqCst),
+            ..link::Act::default()
+        }))
+        .await
+    }
+
+    async fn cancel(&mut self, name: &str) -> Test {
+        let one = link::StopOne {
+            key: Some(key(name)?),
+            retry: 0,
+        };
+        let epoch = self.kept.epoch.load(Ordering::SeqCst);
+        self.stop_word(epoch, link::stop::What::One(one)).await
+    }
+
+    async fn forget(&mut self, name: &str) -> Test {
+        let keys = vec![key(name)?];
+        self.say(W::Settle(link::Settle { keys })).await
+    }
+
+    /// Waits for the whole answer to the stop of the latest epoch, and gives what it names.
+    async fn stop_done(&mut self) -> Made<Vec<String>> {
+        let epoch = self.kept.epoch.load(Ordering::SeqCst);
+        let mut named = Vec::new();
+        loop {
+            let said = tokio::time::timeout(Duration::from_secs(10), self.stopped.recv()).await?;
+            let said = said.ok_or("no Stopped")?;
+            if said.epoch != epoch {
+                continue;
+            }
+            named.extend(said.unsure.into_iter().map(|key| name_of(Some(key))));
+            if !said.more {
+                return Ok(named);
+            }
+        }
+    }
+
+    /// Says that the holder of the devices is gone, and waits for the answer.
+    async fn release(&mut self) -> Test {
+        let epoch = self.kept.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let release = link::StopRelease {
+            devices: vec![COMMAND, FILES],
+            handed_over: false,
+        };
+        self.stop_word(epoch, link::stop::What::Release(release))
+            .await?;
+        self.stop_done().await?;
+        Ok(())
+    }
+
+    /// Halts, and gives how long the answer took and the commands that it names.
+    async fn halt(&mut self) -> Made<(Duration, Vec<String>)> {
+        let epoch = self.kept.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let started = Instant::now();
+        let halt = link::StopAll::default();
+        self.stop_word(epoch, link::stop::What::Halt(halt)).await?;
+        let named = self.stop_done().await?;
+        Ok((started.elapsed(), named))
+    }
+
+    /// Reads up to the report that `name` runs.
+    async fn runs(&mut self, name: &str) -> Test {
+        loop {
+            let (of, said) = self.said().await?;
+            if of == name {
+                match said {
+                    Said::Running => return Ok(()),
+                    Said::Output(_) => {}
+                    other => return Err(format!("{name} did not run: {other:?}").into()),
+                }
+            }
+        }
+    }
+
+    /// Reads up to the end of `name`, and gives its output and the end.
+    async fn ended(&mut self, name: &str) -> Made<(String, link::Ended)> {
+        let mut output = Vec::new();
+        loop {
+            let (of, said) = self.said().await?;
+            if of != name {
+                continue;
+            }
+            match said {
+                Said::Output(data) => output.extend_from_slice(&data),
+                Said::Ended(end) => return Ok((String::from_utf8(output)?, end)),
+                Said::Running => {}
+                Said::NotStarted => return Err(format!("{name} never started").into()),
+            }
+        }
+    }
+
+    /// Reads up to the word that the devices are or are not reached, and gives the output on the
+    /// way.
+    async fn reach(&mut self, reachable: bool) -> Made<String> {
+        let state = match reachable {
+            true => link::DeviceState::Ready,
+            false => link::DeviceState::Away,
+        };
+        let mut output = Vec::new();
+        loop {
+            match self.hear().await? {
+                W::Register(register)
+                    if register
+                        .devices
+                        .iter()
+                        .all(|device| device.kind.is_none() && device.state() == state) =>
+                {
+                    return Ok(String::from_utf8(output)?);
+                }
+                W::Report(report) => {
+                    if let Some(report::What::Ended(end)) = report.what {
+                        return Err(format!("an end before the reach: {end:?}").into());
+                    }
+                }
+                W::Piece(piece) => output.extend_from_slice(&piece.data),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether an end or a "not started" of any action is heard for `time`.
     async fn ends_within(&mut self, time: Duration) -> bool {
         let heard = async {
             loop {
-                match self.hear().await {
-                    Ok(FromPlugin::ActionReport(report)) => {
-                        if !matches!(report.report, Some(Report::Output(_) | Report::Running(_))) {
-                            return;
-                        }
-                    }
+                match self.said().await {
+                    Ok((_, Said::Ended(_) | Said::NotStarted)) => return,
                     Ok(_) => {}
                     Err(_) => return,
                 }
             }
         };
         tokio::time::timeout(time, heard).await.is_ok()
+    }
+}
+
+/// What is said of one action.
+#[derive(Debug)]
+enum Said {
+    Running,
+    Output(Vec<u8>),
+    Ended(link::Ended),
+    NotStarted,
+}
+
+impl Said {
+    fn of(what: report::What) -> Self {
+        match what {
+            report::What::Ended(end) => Self::Ended(end),
+            report::What::NotStarted(_) => Self::NotStarted,
+            report::What::Running(_) | report::What::Sent(_) => Self::Running,
+        }
     }
 }
 
@@ -602,19 +747,37 @@ impl Computer {
         self.keep.path()
     }
 
+    /// A plugin under a core whose memory of the thing has the mark `MARK`.
     async fn core(&self) -> Made<Core> {
-        core(&self.node, &self.folder().join("token")).await
+        core(&self.node, &self.folder().join("token"), MARK).await
     }
 
-    fn mark(&self) -> Made<String> {
-        let mark = std::fs::read_to_string(self.folder().join(".adam/mark"))?;
+    /// The core's mark as it is written down on the computer.
+    fn core_mark(&self) -> Made<String> {
+        let mark = std::fs::read_to_string(self.folder().join(".adam/core-mark"))?;
         Ok(mark.trim().to_owned())
+    }
+
+    /// Waits until the computer has marked the command as let go of.
+    async fn forgotten(&self, name: &str) -> Test {
+        let folder = self
+            .folder()
+            .join(format!(".adam/commands/{name}.1/forgotten"));
+        let until = Instant::now() + Duration::from_secs(10);
+        while folder.symlink_metadata().is_err() {
+            if Instant::now() > until {
+                return Err(format!("{name} was not forgotten").into());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
     }
 
     /// Waits until the command made the file.
     async fn made(&self, name: &str) -> Test {
         let until = Instant::now() + Duration::from_secs(10);
-        while !self.folder().join(name).exists() {
+        // Made and written are two steps: one that is there may be empty still.
+        while std::fs::metadata(self.folder().join(name)).map_or(true, |file| file.len() == 0) {
             if Instant::now() > until {
                 return Err(format!("no file {name}").into());
             }
@@ -624,22 +787,151 @@ impl Computer {
     }
 }
 
-fn mark_of(unit: &RegisterUnit) -> String {
-    let mark = unit.identity.as_ref().map(|identity| identity.mark.clone());
-    String::from_utf8_lossy(&mark.unwrap_or_default()).into_owned()
-}
+const MARK: u64 = 42;
 
-fn open(key: &str) -> OpenSending {
-    OpenSending {
-        repeat_key: key.into(),
-        sending: 1,
-        r#type: "start".into(),
-        ..OpenSending::default()
-    }
+fn mark_of(register: &link::Register) -> u64 {
+    register.unit.as_ref().map_or(0, |unit| unit.mark)
 }
 
 #[tokio::test]
-async fn a_command_is_done_under_the_identity_of_the_computers_mark() -> Test {
+async fn a_computer_of_the_longest_name_is_registered_in_the_bytes_a_unit_has() -> Test {
+    let computer = Computer::new().await?;
+    let (long, other) = ("n".repeat(253), format!("{}m", "n".repeat(252)));
+    let token = computer.folder().join("token");
+    let mut owns = Vec::new();
+
+    for sandbox in [&long, &other] {
+        let mut core = core_of(&computer.node, &token, MARK, sandbox).await?;
+        let unit = core.registered(Vec::new()).await?.unit;
+        owns.push(unit.ok_or("no unit")?.own);
+    }
+
+    assert_eq!(
+        owns.iter().map(|own| own.len()).collect::<Vec<_>>(),
+        [32, 32]
+    );
+    assert_ne!(owns.first(), owns.last(), "another computer");
+    Ok(())
+}
+
+#[tokio::test]
+async fn under_a_core_that_does_not_know_the_mark_what_ran_ends_and_what_was_kept_goes() -> Test {
+    let computer = Computer::new().await?;
+    let mut before = computer.core().await?;
+    before.registered(Vec::new()).await?;
+    before.start("a-1", "echo ended").await?;
+    before.ended("a-1").await?;
+    before.start("a-2", "echo $$ >pid; exec sleep 600").await?;
+    computer.made("pid").await?;
+    let pid = std::fs::read_to_string(computer.folder().join("pid"))?;
+    drop(before);
+
+    let token = computer.folder().join("token");
+    let mut new = core(&computer.node, &token, MARK + 1).await?;
+    new.registered(Vec::new()).await?;
+
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+    let ended = stat.map_or(true, |stat| {
+        stat.rsplit(')')
+            .next()
+            .unwrap_or_default()
+            .trim_start()
+            .starts_with('Z')
+    });
+    assert!(ended, "the command of the core before runs");
+    let kept = std::fs::read_dir(computer.folder().join(".adam/commands"))?.count();
+    assert_eq!(kept, 0, "what was kept of the commands");
+    Ok(())
+}
+
+/// Whether the process with this number has ended.
+fn process_ended(pid: &str) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+    stat.map_or(true, |stat| {
+        let state = stat.rsplit(')').next().unwrap_or_default();
+        state.trim_start().starts_with('Z')
+    })
+}
+
+#[tokio::test]
+async fn a_clean_that_was_cut_short_is_done_again_for_any_core() -> Test {
+    for next in [MARK, MARK + 1] {
+        let computer = Computer::new().await?;
+        let mut before = computer.core().await?;
+        before.registered(Vec::new()).await?;
+        before.start("a-1", "echo $$ >pid; exec sleep 600").await?;
+        computer.made("pid").await?;
+        let pid = std::fs::read_to_string(computer.folder().join("pid"))?;
+        drop(before);
+        // Where a clean stops, the mark of the core is gone before anything else is.
+        std::fs::remove_file(computer.folder().join(".adam/core-mark"))?;
+
+        let token = computer.folder().join("token");
+        let mut core = core(&computer.node, &token, next).await?;
+        core.registered(Vec::new()).await?;
+
+        assert!(
+            process_ended(&pid),
+            "a command from before runs, under {next}"
+        );
+        let kept = std::fs::read_dir(computer.folder().join(".adam/commands"))?.count();
+        assert_eq!(kept, 0, "under {next}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_without_its_folder_is_ended_by_the_clean() -> Test {
+    let computer = Computer::new().await?;
+    let mut before = computer.core().await?;
+    before.registered(Vec::new()).await?;
+    let script = "trap '' TERM; rm -rf .adam/commands; echo $$ >pid; exec sleep 600";
+    before.start("a-1", script).await?;
+    computer.made("pid").await?;
+    let pid = std::fs::read_to_string(computer.folder().join("pid"))?;
+    drop(before);
+
+    let token = computer.folder().join("token");
+    let mut new = core(&computer.node, &token, MARK + 1).await?;
+    new.registered(Vec::new()).await?;
+
+    assert!(process_ended(&pid), "the command of the core before runs");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_devices_are_away_while_something_of_the_core_before_cannot_be_ended() -> Test {
+    let computer = Computer::new().await?;
+    let mut before = computer.core().await?;
+    before.registered(Vec::new()).await?;
+    drop(before);
+    computer
+        .node
+        .rules
+        .set(ERASE, Instead::Said("left a-1.1".to_owned()));
+
+    let token = computer.folder().join("token");
+    let mut new = core(&computer.node, &token, MARK + 1).await?;
+    new.reach(false).await?;
+    let (_, named) = new.halt().await?;
+    let written = computer.core_mark();
+    computer.node.rules.drop_of(ERASE);
+    new.reach(true).await?;
+
+    assert!(named.is_empty());
+    let before = MARK.swap_bytes();
+    assert_eq!(
+        written?,
+        format!("{before:016x}"),
+        "the new mark is written after the clean"
+    );
+    let mark = (MARK + 1).swap_bytes();
+    assert_eq!(computer.core_mark()?, format!("{mark:016x}"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_is_done_and_the_cores_mark_is_kept_on_the_computer() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
 
@@ -647,9 +939,13 @@ async fn a_command_is_done_under_the_identity_of_the_computers_mark() -> Test {
     core.start("a-1", "echo out; echo err >&2").await?;
     let (output, end) = core.ended("a-1").await?;
 
-    assert_eq!(mark_of(&unit), computer.mark()?);
+    assert_eq!(mark_of(&unit), 0, "a computer that has none yet");
+    assert_eq!(computer.core_mark()?, format!("{:016x}", MARK.swap_bytes()));
     assert_eq!(output, "out\nerr\n");
-    assert_eq!(end.outcome(), Outcome::Done);
+    assert_eq!(end.outcome(), link::Outcome::Done);
+    drop(core);
+    let mut again = computer.core().await?;
+    assert_eq!(mark_of(&again.registered(Vec::new()).await?), MARK);
     Ok(())
 }
 
@@ -661,22 +957,16 @@ async fn a_cancel_and_a_halt_end_commands() -> Test {
     core.start("a-1", "sleep 60").await?;
     core.runs("a-1").await?;
 
-    core.say(ToPlugin::CancelSending(CancelSending {
-        unit: "mica".into(),
-        repeat_key: "a-1".into(),
-        sending: 1,
-        halt: false,
-    }))
-    .await?;
+    core.cancel("a-1").await?;
     let (_, cancelled) = core.ended("a-1").await?;
     core.start("a-2", "sleep 60").await?;
     core.runs("a-2").await?;
     let (done, named) = core.halt().await?;
     let (_, halted) = core.ended("a-2").await?;
 
-    assert_eq!(cancelled.reason(), EndReason::Cancel);
+    assert_eq!(cancelled.why(), link::Why::Stopped);
     assert!(done < Duration::from_secs(3), "{done:?}");
-    assert_eq!(halted.reason(), EndReason::Halt);
+    assert_eq!(halted.why(), link::Why::Halt);
     assert!(!named.contains(&"a-1".to_owned()), "{named:?}");
     Ok(())
 }
@@ -695,10 +985,8 @@ async fn a_halt_reaches_more_commands_than_the_computer_runs_execs() -> Test {
     let (done, named) = core.halt().await?;
     let mut halted = 0;
     while halted < keys.len() {
-        if let FromPlugin::ActionReport(report) = core.hear().await?
-            && let Some(Report::Ended(end)) = report.report
-        {
-            assert_eq!(end.reason(), EndReason::Halt);
+        if let (_, Said::Ended(end)) = core.said().await? {
+            assert_eq!(end.why(), link::Why::Halt);
             halted += 1;
         }
     }
@@ -728,13 +1016,9 @@ async fn a_start_that_is_refused_is_a_loss_and_not_an_end() -> Test {
         core.reach(false).await?;
         computer.node.switch.set(OK);
         core.reach(true).await?;
-        let report = loop {
-            if let FromPlugin::ActionReport(report) = core.hear().await? {
-                break report.report;
-            }
-        };
+        let (_, said) = core.said().await?;
 
-        assert!(matches!(report, Some(Report::NotStarted(_))), "{report:?}");
+        assert!(matches!(said, Said::NotStarted), "{said:?}");
     }
     Ok(())
 }
@@ -761,7 +1045,7 @@ async fn a_refusal_is_a_loss(refused: u8) -> Test {
     output += &rest;
 
     assert!(output.ends_with("two\n"), "{output:?}");
-    assert_eq!(end.outcome(), Outcome::Done);
+    assert_eq!(end.outcome(), link::Outcome::Done);
     Ok(())
 }
 
@@ -780,15 +1064,13 @@ async fn a_token_that_ran_out_is_a_loss_until_its_file_holds_the_next() -> Test 
 
     let mut ran = false;
     loop {
-        if let FromPlugin::ActionReport(report) = core.hear().await? {
-            match report.report {
-                Some(Report::Ended(end)) => {
-                    assert!(ran && end.outcome() == Outcome::Done, "{end:?}");
-                    return Ok(());
-                }
-                Some(Report::NotStarted(_)) => return Ok(()),
-                _ => ran = true,
+        match core.said().await?.1 {
+            Said::Ended(end) => {
+                assert!(ran && end.outcome() == link::Outcome::Done, "{end:?}");
+                return Ok(());
             }
+            Said::NotStarted => return Ok(()),
+            _ => ran = true,
         }
     }
 }
@@ -811,7 +1093,10 @@ async fn a_halt_while_away_is_answered_and_a_later_command_runs() -> Test {
 
     assert!(done < Duration::from_secs(1), "{done:?}");
     assert_eq!(named, ["a-1"]);
-    assert_eq!((output.as_str(), end.outcome()), ("ok\n", Outcome::Done));
+    assert_eq!(
+        (output.as_str(), end.outcome()),
+        ("ok\n", link::Outcome::Done)
+    );
     Ok(())
 }
 
@@ -829,8 +1114,11 @@ async fn another_computer_is_registered_anew_and_nothing_is_said_of_the_old_work
     computer.node.switch.set(OK);
     let second = core.registered(Vec::new()).await?;
 
-    assert_ne!(mark_of(&first), mark_of(&second));
-    assert_eq!(mark_of(&second), computer.mark()?);
+    assert_eq!(
+        (mark_of(&first), mark_of(&second)),
+        (0, 0),
+        "no memory of the core"
+    );
     assert!(!core.ends_within(Duration::from_secs(3)).await);
     Ok(())
 }
@@ -839,37 +1127,52 @@ async fn another_computer_is_registered_anew_and_nothing_is_said_of_the_old_work
 async fn a_memory_that_changed_unseen_runs_nothing_and_is_registered_anew() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
-    let first = core.registered(Vec::new()).await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-0", "true").await?;
+    core.ended("a-0").await?;
 
     std::fs::remove_dir_all(computer.folder().join(".adam"))?;
     core.start("a-1", "echo x >ran").await?;
     let second = core.registered(Vec::new()).await?;
 
-    assert_ne!(mark_of(&first), mark_of(&second));
+    assert_eq!(mark_of(&second), 0, "no memory of the core");
     assert!(!computer.folder().join("ran").exists());
-    assert!(!core.ends_within(Duration::from_secs(2)).await);
     Ok(())
 }
 
+/// A core that starts again keeps nothing of the session: the part offers its unit anew and is
+/// asked about what it does not know.
 #[tokio::test]
-async fn a_unit_taken_out_is_registered_again_and_asked_about() -> Test {
+async fn a_core_that_starts_again_is_offered_the_unit_and_gets_the_one_end() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
-    let first = core.registered(Vec::new()).await?;
-
-    core.say(ToPlugin::UnitTakenOut(UnitTakenOut {
-        unit: "mica".into(),
-    }))
+    core.registered(Vec::new()).await?;
+    core.start(
+        "a-1",
+        "echo one; until [ -e go ]; do sleep 0.1; done; echo two",
+    )
     .await?;
-    let second = core.registered(vec![open("a-never")]).await?;
+    core.runs("a-1").await?;
 
-    assert_eq!(mark_of(&first), mark_of(&second));
-    loop {
-        if let FromPlugin::OpenAnswer(answer) = core.hear().await? {
-            assert!(matches!(answer.answer, Some(Answer::NotStarted(_))));
-            return Ok(());
+    core.kept.run.store(2, Ordering::SeqCst);
+    core.say(core.kept.hello()).await?;
+    core.registered(vec!["a-1", "a-ffff"]).await?;
+    let (mut running, mut never) = (false, false);
+    while !(running && never) {
+        match core.said().await? {
+            (of, Said::Running) if of == "a-1" => running = true,
+            (of, Said::NotStarted) if of == "a-ffff" => never = true,
+            (of, Said::Ended(end)) => return Err(format!("{of} ended: {end:?}").into()),
+            _ => {}
         }
     }
+    std::fs::write(computer.folder().join("go"), "")?;
+    let (output, end) = core.ended("a-1").await?;
+
+    assert!(output.ends_with("two\n"), "{output:?}");
+    assert_eq!(end.outcome(), link::Outcome::Done);
+    assert!(!core.ends_within(Duration::from_secs(2)).await);
+    Ok(())
 }
 
 #[tokio::test]
@@ -887,53 +1190,60 @@ async fn a_plugin_started_again_answers_for_a_running_command_and_follows_it() -
     drop(first);
 
     let mut second = computer.core().await?;
-    second.registered(vec![open("a-1")]).await?;
-    loop {
-        if let FromPlugin::OpenAnswer(answer) = second.hear().await? {
-            assert!(matches!(answer.answer, Some(Answer::Running(_))));
-            break;
-        }
-    }
+    second.registered(vec!["a-1"]).await?;
+    let (_, said) = second.said().await?;
+    assert!(matches!(said, Said::Running), "{said:?}");
     std::fs::write(computer.folder().join("go"), "")?;
     let (output, end) = second.ended("a-1").await?;
 
+    assert!(!second.ends_within(Duration::from_secs(2)).await);
     assert_eq!(
         (output.as_str(), end.outcome()),
-        ("one\ntwo\n", Outcome::Done)
+        ("one\ntwo\n", link::Outcome::Done)
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn output_is_sent_again_and_the_end_only_once() -> Test {
+async fn a_command_that_ended_while_no_plugin_ran_gets_its_one_end() -> Test {
+    let computer = Computer::new().await?;
+    let mut first = computer.core().await?;
+    first.registered(Vec::new()).await?;
+    first
+        .start("a-1", "until [ -e go ]; do sleep 0.1; done; echo >done")
+        .await?;
+    first.runs("a-1").await?;
+    drop(first);
+    std::fs::write(computer.folder().join("go"), "")?;
+    computer.made("done").await?;
+
+    let mut second = computer.core().await?;
+    second.registered(vec!["a-1"]).await?;
+    let (_, end) = second.ended("a-1").await?;
+
+    assert_eq!(end.outcome(), link::Outcome::Done);
+    assert!(!second.ends_within(Duration::from_secs(2)).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ask_about_an_ended_command_gets_its_one_end_again() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
     core.registered(Vec::new()).await?;
     core.start("a-1", "echo hello").await?;
-    core.ended("a-1").await?;
+    let (_, first) = core.ended("a-1").await?;
 
-    core.say(ToPlugin::FollowOutput(FollowOutput {
-        unit: "mica".into(),
-        repeat_key: "a-1".into(),
-        sending: 1,
-        from_offset: 2,
-    }))
-    .await?;
-    let again = loop {
-        if let FromPlugin::ActionReport(report) = core.hear().await?
-            && let Some(Report::Output(piece)) = report.report
-        {
-            break Output::decode(piece.data)?.data;
-        }
-    };
+    core.ask("a-1").await?;
+    let (_, again) = core.ended("a-1").await?;
 
-    assert_eq!(&again[..], b"llo\n");
+    assert_eq!(first, again);
     assert!(!core.ends_within(Duration::from_secs(2)).await);
     Ok(())
 }
 
 #[tokio::test]
-async fn an_output_asked_for_again_of_a_command_nobody_watches_ends_it_once() -> Test {
+async fn a_command_nobody_watches_that_is_asked_about_ends_once() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
     core.registered(Vec::new()).await?;
@@ -947,16 +1257,10 @@ async fn an_output_asked_for_again_of_a_command_nobody_watches_ends_it_once() ->
         .args(["-9", number])
         .status()?;
 
-    core.say(ToPlugin::FollowOutput(FollowOutput {
-        unit: "mica".into(),
-        repeat_key: "a-1".into(),
-        sending: 1,
-        from_offset: 0,
-    }))
-    .await?;
+    core.ask("a-1").await?;
     let (_, end) = core.ended("a-1").await?;
 
-    assert_eq!(end.outcome(), Outcome::Uncertain);
+    assert_eq!(end.outcome(), link::Outcome::Unspecified);
     assert!(!core.ends_within(Duration::from_secs(2)).await);
     Ok(())
 }
@@ -968,20 +1272,23 @@ async fn a_halt_of_one_body_leaves_the_commands_of_another_in_the_same_folder() 
     let mut other = computer.core().await?;
     one.registered(Vec::new()).await?;
     other.registered(Vec::new()).await?;
-    one.start("one-1", "sleep 60").await?;
-    one.runs("one-1").await?;
+    one.start("1-1", "sleep 60").await?;
+    one.runs("1-1").await?;
     other
-        .start("other-1", "until [ -e go ]; do sleep 0.1; done; echo on")
+        .start("2-1", "until [ -e go ]; do sleep 0.1; done; echo on")
         .await?;
-    other.runs("other-1").await?;
+    other.runs("2-1").await?;
 
     one.halt().await?;
-    let (_, halted) = one.ended("one-1").await?;
+    let (_, halted) = one.ended("1-1").await?;
     std::fs::write(computer.folder().join("go"), "")?;
-    let (output, end) = other.ended("other-1").await?;
+    let (output, end) = other.ended("2-1").await?;
 
-    assert_eq!(halted.reason(), EndReason::Halt);
-    assert_eq!((output.as_str(), end.outcome()), ("on\n", Outcome::Done));
+    assert_eq!(halted.why(), link::Why::Halt);
+    assert_eq!(
+        (output.as_str(), end.outcome()),
+        ("on\n", link::Outcome::Done)
+    );
     Ok(())
 }
 
@@ -996,13 +1303,12 @@ async fn left_running(computer: &Computer) -> Made<Core> {
     }
     drop(first);
     let mut second = computer.core().await?;
-    second.registered(vec![open("a-1"), open("a-2")]).await?;
+    second.registered(vec!["a-1", "a-2"]).await?;
     let mut running = 0;
     while running < 2 {
-        if let FromPlugin::OpenAnswer(answer) = second.hear().await? {
-            assert!(matches!(answer.answer, Some(Answer::Running(_))));
-            running += 1;
-        }
+        let (_, said) = second.said().await?;
+        assert!(matches!(said, Said::Running), "{said:?}");
+        running += 1;
     }
     Ok(second)
 }
@@ -1012,19 +1318,13 @@ async fn a_cancel_that_comes_to_a_plugin_started_again_stops_the_command() -> Te
     let computer = Computer::new().await?;
     let mut core = left_running(&computer).await?;
 
-    core.say(ToPlugin::CancelSending(CancelSending {
-        unit: "mica".into(),
-        repeat_key: "a-1".into(),
-        sending: 1,
-        halt: false,
-    }))
-    .await?;
+    core.cancel("a-1").await?;
     let (_, cancelled) = core.ended("a-1").await?;
     std::fs::write(computer.folder().join("go"), "")?;
     let (_, other) = core.ended("a-2").await?;
 
-    assert_eq!(cancelled.reason(), EndReason::Cancel);
-    assert_eq!(other.outcome(), Outcome::Done);
+    assert_eq!(cancelled.why(), link::Why::Stopped);
+    assert_eq!(other.outcome(), link::Outcome::Done);
     assert!(!computer.folder().join("ran-a-1").exists());
     Ok(())
 }
@@ -1037,16 +1337,14 @@ async fn a_halt_that_comes_to_a_plugin_started_again_stops_the_commands() -> Tes
     core.halt().await?;
     let mut reasons = Vec::new();
     while reasons.len() < 2 {
-        if let FromPlugin::ActionReport(report) = core.hear().await?
-            && let Some(Report::Ended(end)) = report.report
-        {
-            reasons.push(end.reason());
+        if let (_, Said::Ended(end)) = core.said().await? {
+            reasons.push(end.why());
         }
     }
     std::fs::write(computer.folder().join("go"), "")?;
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    assert_eq!(reasons, [EndReason::Halt, EndReason::Halt]);
+    assert_eq!(reasons, [link::Why::Halt, link::Why::Halt]);
     assert!(!computer.folder().join("ran-a-1").exists());
     assert!(!computer.folder().join("ran-a-2").exists());
     Ok(())
@@ -1072,39 +1370,24 @@ async fn after_a_cut_of_20_minutes_a_command_that_still_runs_is_answered_as_runn
     let began = tokio::time::Instant::now();
     while began.elapsed() < Duration::from_secs(20 * 60) {
         tokio::time::advance(Duration::from_secs(1)).await;
-        core.say(ToPlugin::Ping(Ping {
-            number: 1,
-            now_ns: 1000,
-        }))
-        .await?;
+        core.say(W::Alive(link::Alive { now_us: 1000 })).await?;
         tokio::task::yield_now().await;
     }
     tokio::time::resume();
     computer.node.switch.set(OK);
     let mut output = core.reach(true).await?;
-    core.say(ToPlugin::AskOpen(AskOpen {
-        unit: "mica".into(),
-        sendings: vec![open("a-1")],
-    }))
-    .await?;
-    let answer = loop {
-        match core.hear().await? {
-            FromPlugin::OpenAnswer(answer) => break answer.answer,
-            FromPlugin::ActionReport(report) => match report.report {
-                Some(Report::Output(piece)) => {
-                    output.push_str(std::str::from_utf8(&Output::decode(piece.data)?.data)?);
-                }
-                Some(Report::Ended(end)) => return Err(format!("ended: {end:?}").into()),
-                _ => {}
-            },
-            _ => {}
+    core.ask("a-1").await?;
+    loop {
+        match core.said().await?.1 {
+            Said::Running => break,
+            Said::Output(data) => output.push_str(std::str::from_utf8(&data)?),
+            other => return Err(format!("not running: {other:?}").into()),
         }
-    };
+    }
     std::fs::write(computer.folder().join("go"), "")?;
     let (rest, end) = core.ended("a-1").await?;
 
-    assert!(matches!(answer, Some(Answer::Running(_))), "{answer:?}");
-    assert_eq!(end.outcome(), Outcome::Done);
+    assert_eq!(end.outcome(), link::Outcome::Done);
     assert!((output + &rest).ends_with("two\n"));
     Ok(())
 }
@@ -1115,7 +1398,7 @@ const BAD_STATUS: &str = "echo 'exit x 0 0 -' >.adam/commands/a-1.1/status; slee
 const BAD_OUTPUT: &str = "rm .adam/commands/a-1.1/out; mkdir .adam/commands/a-1.1/out; sleep 30";
 
 /// Gives each end that comes, with the output before it, until all of `keys` have theirs.
-async fn ends(core: &mut Core, keys: &[&str]) -> Made<BTreeMap<String, (Vec<u8>, End)>> {
+async fn ends(core: &mut Core, keys: &[&str]) -> Made<BTreeMap<String, (Vec<u8>, link::Ended)>> {
     let mut output: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut ended = BTreeMap::new();
     let until = Instant::now() + Duration::from_secs(20);
@@ -1123,20 +1406,11 @@ async fn ends(core: &mut Core, keys: &[&str]) -> Made<BTreeMap<String, (Vec<u8>,
         if Instant::now() > until {
             return Err(format!("only {:?} ended", ended.keys()).into());
         }
-        let FromPlugin::ActionReport(report) = core.hear().await? else {
-            continue;
-        };
-        match report.report {
-            Some(Report::Output(piece)) => {
-                let data = Output::decode(piece.data)?.data;
-                output
-                    .entry(report.repeat_key)
-                    .or_default()
-                    .extend_from_slice(&data);
-            }
-            Some(Report::Ended(end)) => {
-                let said = output.remove(&report.repeat_key).unwrap_or_default();
-                ended.insert(report.repeat_key, (said, end));
+        match core.said().await? {
+            (of, Said::Output(data)) => output.entry(of).or_default().extend_from_slice(&data),
+            (of, Said::Ended(end)) => {
+                let said = output.remove(&of).unwrap_or_default();
+                ended.insert(of, (said, end));
             }
             _ => {}
         }
@@ -1156,9 +1430,16 @@ async fn a_command_that_cannot_be_read_ends_alone() -> Test {
 
         let ended = ends(&mut core, &["a-1", "b-1"]).await?;
 
-        assert_eq!(ended["a-1"].1.outcome(), Outcome::Uncertain, "{script}");
+        assert_eq!(
+            ended["a-1"].1.outcome(),
+            link::Outcome::Unspecified,
+            "{script}"
+        );
         let (output, end) = &ended["b-1"];
-        assert_eq!((&output[..], end.outcome()), (&b"on\n"[..], Outcome::Done));
+        assert_eq!(
+            (&output[..], end.outcome()),
+            (&b"on\n"[..], link::Outcome::Done)
+        );
     }
     Ok(())
 }
@@ -1173,7 +1454,7 @@ async fn a_follow_that_is_never_a_line_is_given_up() -> Test {
     core.start("a-1", "sleep 30").await?;
     let ended = ends(&mut core, &["a-1"]).await?;
 
-    assert_eq!(ended["a-1"].1.outcome(), Outcome::Uncertain);
+    assert_eq!(ended["a-1"].1.outcome(), link::Outcome::Unspecified);
     assert!(computer.node.rules.came(FOLLOW) >= 5);
     Ok(())
 }
@@ -1191,8 +1472,8 @@ async fn an_answer_far_too_long_is_an_end_the_core_gets() -> Test {
     let ended = ends(&mut core, &["a-1"]).await?;
 
     let end = &ended["a-1"].1;
-    assert_eq!(end.outcome(), Outcome::Uncertain);
-    assert!(end.message.len() < 1000, "{}", end.message.len());
+    assert_eq!(end.outcome(), link::Outcome::Unspecified);
+    assert!(end.text.len() < 1000, "{}", end.text.len());
     Ok(())
 }
 
@@ -1210,9 +1491,9 @@ async fn an_output_made_longer_than_the_most_is_sent_up_to_the_most() -> Test {
     let ended = ends(&mut core, &["a-1"]).await?;
 
     let (output, end) = &ended["a-1"];
-    assert_eq!(end.outcome(), Outcome::Done);
+    assert_eq!(end.outcome(), link::Outcome::Done);
     assert!(output.len() as u64 <= MAX_OUTPUT_BYTES, "{}", output.len());
-    let detail = StartEnd::decode(end.detail.clone())?;
+    let detail = StartEnd::decode(end.detail.as_slice())?;
     assert_eq!(detail.output_bytes, MAX_OUTPUT_BYTES);
     Ok(())
 }
@@ -1246,12 +1527,12 @@ async fn a_halt_reaches_a_command_that_ended_uncertain_and_runs_on() -> Test {
             .args(["-9", supervisor.split(' ').next().unwrap_or_default()])
             .status()?;
         let ended = ends(&mut core, &["a-1"]).await?;
-        assert_eq!(ended["a-1"].1.outcome(), Outcome::Uncertain);
+        assert_eq!(ended["a-1"].1.outcome(), link::Outcome::Unspecified);
         if restarted {
             drop(core);
             core = computer.core().await?;
-            core.registered(vec![open("a-1")]).await?;
-            while !matches!(core.hear().await?, FromPlugin::OpenAnswer(_)) {}
+            core.registered(vec!["a-1"]).await?;
+            core.said().await?;
         }
 
         let (_, named) = core.halt().await?;
@@ -1270,31 +1551,23 @@ async fn a_halt_names_a_signal_that_has_begun_until_the_core_lets_go_of_it() -> 
     let mut core = computer.core().await?;
     core.registered(Vec::new()).await?;
     computer.node.rules.set(SIGNAL, Instead::Held);
-    for (key, start_key) in [("s-1", "a-1"), ("s-2", "a-2")] {
-        let signal = Signal {
-            start_key: start_key.into(),
-            signal: "TERM".into(),
-        };
-        core.act(key, "signal", signal.encode_to_vec()).await?;
+    for (name, of) in [("5-1", "a-1"), ("5-2", "a-2")] {
+        core.signal(name, of, "TERM").await?;
     }
     while computer.node.rules.came(SIGNAL) < 2 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
     let (_, both) = core.halt().await?;
-    core.say(ToPlugin::ForgetActions(ForgetActions {
-        unit: "mica".into(),
-        repeat_keys: vec!["s-1".into()],
-    }))
-    .await?;
-    while !matches!(core.hear().await?, FromPlugin::ActionsForgotten(_)) {}
+    core.forget("5-1").await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let (_, one) = core.halt().await?;
     computer.node.rules.drop_of(SIGNAL);
-    ends(&mut core, &["s-2"]).await?;
+    ends(&mut core, &["5-2"]).await?;
     let (_, none) = core.halt().await?;
 
-    assert_eq!(both, ["s-1", "s-2"]);
-    assert_eq!(one, ["s-2"]);
+    assert_eq!(both, ["5-1", "5-2"]);
+    assert_eq!(one, ["5-2"]);
     assert_eq!(none, Vec::<String>::new());
     Ok(())
 }
@@ -1315,7 +1588,7 @@ async fn a_halt_that_the_computer_cannot_take_is_answered_with_the_commands() ->
     computer.node.rules.drop_of(STOP);
     core.halt().await?;
     let (_, end) = core.ended("a-1").await?;
-    assert_eq!(end.reason(), EndReason::Halt);
+    assert_eq!(end.why(), link::Why::Halt);
     Ok(())
 }
 
@@ -1357,15 +1630,14 @@ async fn a_release_keeps_what_has_not_started_from_starting_and_leaves_what_runs
     let mut not_started = false;
     let mut output = None;
     while !not_started || output.is_none() {
-        if let FromPlugin::ActionReport(report) = core.hear().await? {
-            match (report.repeat_key.as_str(), report.report) {
-                ("a-2", Some(Report::NotStarted(_))) => not_started = true,
-                ("a-1", Some(Report::Ended(end))) => output = Some(end.outcome()),
-                _ => {}
-            }
+        let (of, said) = core.said().await?;
+        match (of.as_str(), said) {
+            ("a-2", Said::NotStarted) => not_started = true,
+            ("a-1", Said::Ended(end)) => output = Some(end.outcome()),
+            _ => {}
         }
     }
-    assert_eq!(output, Some(Outcome::Done));
+    assert_eq!(output, Some(link::Outcome::Done));
     assert!(!computer.folder().join("ran").exists());
     Ok(())
 }
@@ -1385,8 +1657,8 @@ async fn a_command_halted_before_its_start_mark_is_cancelled() -> Test {
 
     let end = &ended["a-1"].1;
     assert_eq!(
-        (end.outcome(), end.reason()),
-        (Outcome::Cancelled, EndReason::Halt)
+        (end.outcome(), end.why()),
+        (link::Outcome::Stopped, link::Why::Halt)
     );
     assert!(!computer.folder().join("ran").exists());
     Ok(())
@@ -1408,8 +1680,13 @@ async fn what_became_of_a_lost_start_is_told_after_the_word_that_the_computer_is
     let mut back = false;
     loop {
         match core.hear().await? {
-            FromPlugin::UnitReach(reach) => back = reach.reachable,
-            FromPlugin::ActionReport(report) => {
+            W::Register(register) => {
+                back = register
+                    .devices
+                    .iter()
+                    .all(|device| device.state() == link::DeviceState::Ready);
+            }
+            W::Report(report) => {
                 assert!(back, "{report:?}");
                 return Ok(());
             }
@@ -1418,24 +1695,25 @@ async fn what_became_of_a_lost_start_is_told_after_the_word_that_the_computer_is
     }
 }
 
-fn erase(key_prefix: &str) -> ToPlugin {
-    ToPlugin::EraseActions(EraseActions {
-        unit: "mica".into(),
-        key_prefix: key_prefix.into(),
-    })
+/// Says that the conversation of the origin is forgotten, of the unit as it was registered.
+async fn erase(core: &mut Core, unit: &link::Register, origin: u64) -> Test {
+    let unit = unit.unit.as_ref().ok_or("no unit")?.number;
+    core.say(W::Erase(link::Erase { unit, origin })).await
 }
 
-/// What the plugin says up to the word that `key_prefix` is erased, but for what is said of `but`.
-async fn until_erased(core: &mut Core, key_prefix: &str, but: &str) -> Made<Vec<FromPlugin>> {
+/// What the plugin says of actions up to the word that the origin is erased, but for what is said
+/// of `but`.
+async fn until_erased(core: &mut Core, origin: u64, but: &str) -> Made<Vec<W>> {
     let mut before = Vec::new();
     loop {
         match core.hear().await? {
-            FromPlugin::ActionsErased(erased) => {
-                assert_eq!((&*erased.unit, &*erased.key_prefix), ("mica", key_prefix));
+            W::Erased(erased) => {
+                assert_eq!(erased.origin, origin);
                 return Ok(before);
             }
-            FromPlugin::ActionReport(report) if report.repeat_key == but => {}
-            other => before.push(other),
+            W::Report(report) if name_of(report.key) != but => before.push(W::Report(report)),
+            W::Piece(piece) if name_of(piece.key) != but => before.push(W::Piece(piece)),
+            _ => {}
         }
     }
 }
@@ -1445,8 +1723,8 @@ async fn nothing_is_said_of_a_forgotten_conversation_and_a_halt_names_it_until_i
 {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
-    core.registered(Vec::new()).await?;
-    for key in ["old-1", "new-1"] {
+    let unit = core.registered(Vec::new()).await?;
+    for key in ["d-1", "e-1"] {
         core.start(key, "trap '' TERM; while echo; do sleep 0.05; done")
             .await?;
         core.runs(key).await?;
@@ -1455,7 +1733,7 @@ async fn nothing_is_said_of_a_forgotten_conversation_and_a_halt_names_it_until_i
     computer.node.rules.set(STOP, Instead::Held);
 
     let followed = computer.node.rules.came(FOLLOW);
-    core.say(erase("old-")).await?;
+    erase(&mut core, &unit, 0xd).await?;
     // The other is followed anew, by itself.
     while computer.node.rules.came(ERASE) == 0 || computer.node.rules.came(FOLLOW) == followed {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1464,13 +1742,13 @@ async fn nothing_is_said_of_a_forgotten_conversation_and_a_halt_names_it_until_i
     // What was on its way when the plugin heard of it.
     while core.from.try_recv().is_ok() {}
     computer.node.rules.drop_of(ERASE);
-    let before = until_erased(&mut core, "old-", "new-1").await?;
+    let before = until_erased(&mut core, 0xd, "e-1").await?;
     let (_, then) = core.halt().await?;
 
-    assert_eq!(named, ["new-1", "old-1"]);
+    assert_eq!(named, ["d-1", "e-1"]);
     assert!(before.is_empty(), "{before:?}");
-    assert_eq!(then, ["new-1"]);
-    assert!(!computer.folder().join(".adam/commands/old-1.1").exists());
+    assert_eq!(then, ["e-1"]);
+    assert!(!computer.folder().join(".adam/commands/d-1.1").exists());
     computer.node.rules.drop_of(STOP);
     Ok(())
 }
@@ -1479,49 +1757,38 @@ async fn nothing_is_said_of_a_forgotten_conversation_and_a_halt_names_it_until_i
 async fn a_conversation_is_erased_once_its_files_are_done_and_the_computer_answers() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
-    core.registered(Vec::new()).await?;
+    let unit = core.registered(Vec::new()).await?;
+    // The clean at the start runs the same script.
+    let cleans = computer.node.rules.came(ERASE);
     computer.node.rules.set(SIGNAL, Instead::Held);
-    let signal = Signal {
-        start_key: "old-1".into(),
-        signal: "TERM".into(),
-    };
-    core.act("old-2", "signal", signal.encode_to_vec()).await?;
+    core.signal("d-2", "d-1", "TERM").await?;
     while computer.node.rules.came(SIGNAL) == 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    core.say(erase("old-")).await?;
+    erase(&mut core, &unit, 0xd).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(computer.node.rules.came(ERASE), 0);
+    assert_eq!(computer.node.rules.came(ERASE), cleans);
     computer.node.rules.set(ERASE, Instead::Lost);
     computer.node.rules.drop_of(SIGNAL);
     core.reach(false).await?;
     computer.node.rules.drop_of(ERASE);
 
-    until_erased(&mut core, "old-", "").await?;
+    until_erased(&mut core, 0xd, "").await?;
     Ok(())
 }
 
 #[tokio::test]
-async fn ends_that_the_core_lets_go_of_are_answered_as_forgotten() -> Test {
+async fn an_end_that_the_core_lets_go_of_is_marked_as_forgotten() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
     core.registered(Vec::new()).await?;
     core.start("a-1", "true").await?;
     core.ended("a-1").await?;
 
-    core.say(ToPlugin::ForgetActions(ForgetActions {
-        unit: "mica".into(),
-        repeat_keys: vec!["a-1".into()],
-    }))
-    .await?;
+    core.forget("a-1").await?;
 
-    loop {
-        if let FromPlugin::ActionsForgotten(forgotten) = core.hear().await? {
-            assert_eq!(forgotten.repeat_keys, ["a-1"]);
-            return Ok(());
-        }
-    }
+    computer.forgotten("a-1").await
 }
 
 /// Whether the process whose number the command wrote into `file` runs.
@@ -1541,24 +1808,6 @@ async fn stopped(computer: &Computer, file: &str) -> Test {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     Ok(())
-}
-
-fn cancel(key: &str) -> ToPlugin {
-    ToPlugin::CancelSending(CancelSending {
-        unit: "mica".into(),
-        repeat_key: key.into(),
-        sending: 1,
-        halt: false,
-    })
-}
-
-fn follow_output(key: &str) -> ToPlugin {
-    ToPlugin::FollowOutput(FollowOutput {
-        unit: "mica".into(),
-        repeat_key: key.into(),
-        sending: 1,
-        from_offset: 0,
-    })
 }
 
 async fn a_halt_stops_beside(first: &str) -> Test {
@@ -1604,9 +1853,9 @@ async fn cancels_that_meet_pipes_hold_up_no_later_cancel() -> Test {
     computer.made("b").await?;
 
     for n in 0..3 {
-        core.say(cancel(&format!("a-{n}"))).await?;
+        core.cancel(&format!("a-{n}")).await?;
     }
-    core.say(cancel("b-1")).await?;
+    core.cancel("b-1").await?;
 
     stopped(&computer, "b").await?;
     for file in ["a0", "a1", "a2"] {
@@ -1637,7 +1886,7 @@ async fn a_pipe_for_the_output_of_an_ended_command_holds_up_no_other() -> Test {
             .success()
     );
 
-    core.say(follow_output("a-1")).await?;
+    core.ask("a-1").await?;
     tokio::time::sleep(Duration::from_millis(500)).await;
     std::fs::write(computer.folder().join("go"), "")?;
 
@@ -1657,7 +1906,7 @@ async fn a_question_without_an_answer_holds_up_no_other_command() -> Test {
     core.runs("b-1").await?;
 
     computer.node.rules.set(ASK, Instead::Held);
-    core.say(follow_output("a-1")).await?;
+    core.ask("a-1").await?;
     tokio::time::sleep(Duration::from_millis(500)).await;
     std::fs::write(computer.folder().join("go"), "")?;
 
@@ -1709,7 +1958,7 @@ async fn stands_for(file: &str, kind: &str) -> Test {
         format!("f={path}; mkdir -p \"${{f%/*}}\"; rm -rf \"$f\"; {kind}; echo $$ >a; sleep 60");
     core.start("a-1", &script).await?;
     computer.made("a").await?;
-    core.say(follow_output("a-1")).await?;
+    core.ask("a-1").await?;
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // Without them the end of no command can be told.
@@ -1718,7 +1967,7 @@ async fn stands_for(file: &str, kind: &str) -> Test {
         std::fs::write(computer.folder().join("go"), "")?;
         tokio::time::timeout(Duration::from_secs(8), core.ended("b-1")).await??;
     }
-    core.say(cancel("c-1")).await?;
+    core.cancel("c-1").await?;
     stopped(&computer, "c").await?;
     tokio::time::timeout(Duration::from_secs(3), core.halt()).await??;
     for name in ["a", "b", "d"] {
@@ -1790,15 +2039,18 @@ async fn a_halt_that_cannot_signal_a_command_is_still_answered() -> Test {
         if removed {
             let mut first = computer.core().await?;
             first.registered(Vec::new()).await?;
-            first.start("a-1", "echo $$ >a; sleep 60").await?;
+            // With no environment, nothing tells the processes to be the command's.
+            first
+                .start("a-1", "echo $$ >a; exec env -i sleep 60")
+                .await?;
             first.runs("a-1").await?;
             computer.made("a").await?;
             drop(first);
             std::fs::remove_dir_all(computer.folder().join(".adam"))?;
         }
         let mut core = computer.core().await?;
-        core.registered(vec![open("a-1")]).await?;
-        while !matches!(core.hear().await?, FromPlugin::OpenAnswer(_)) {}
+        core.registered(vec!["a-1"]).await?;
+        core.said().await?;
         core.start("b-1", "echo $$ >b; sleep 60").await?;
         core.runs("b-1").await?;
         computer.made("b").await?;
@@ -1829,14 +2081,10 @@ async fn what_an_ended_command_left_is_stopped_by_a_halt_and_left_by_a_cancel() 
             .await?;
         core.ended("a-1").await?;
         match how {
-            "cancel" => core.say(cancel("a-1")).await?,
+            "cancel" => core.cancel("a-1").await?,
             "forget and halt" => {
-                core.say(ToPlugin::ForgetActions(ForgetActions {
-                    unit: "mica".into(),
-                    repeat_keys: vec!["a-1".into()],
-                }))
-                .await?;
-                while !matches!(core.hear().await?, FromPlugin::ActionsForgotten(_)) {}
+                core.forget("a-1").await?;
+                computer.forgotten("a-1").await?;
             }
             _ => {}
         }
@@ -1890,7 +2138,7 @@ async fn a_supervisor_that_ended_and_was_not_collected_leaves_an_uncertain_comma
 
     let end = tokio::time::timeout(Duration::from_secs(30), core.ended("a-1")).await??;
 
-    assert_eq!(end.1.outcome(), Outcome::Uncertain);
+    assert_eq!(end.1.outcome(), link::Outcome::Unspecified);
     core.halt().await?;
     ended.wait()?;
     Ok(())

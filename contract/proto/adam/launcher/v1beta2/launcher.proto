@@ -431,7 +431,7 @@ message BoxForgotten {
 // that is kept of each, outputs and notes, also of those that were forgotten before. No box opens under
 // such a key from then on: it counts as used. Answered by BoxesErased.
 message EraseBoxes {
-  // The 13 characters that every key of one conversation begins with.
+  // What every key of one conversation begins with: 1 to 16 of a-z and 0-9, and "-".
   string key_prefix = 1;
 }
 

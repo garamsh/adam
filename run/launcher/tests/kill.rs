@@ -464,3 +464,103 @@ fn a_launcher_that_dies_at_any_write_is_taken_over() {
     });
     assert_eq!(missed, NOT_PASSED);
 }
+
+/// Lets the launcher open a command, kills the box's supervisor at `point`, and returns the state of
+/// the box and how often the command ran. None: the supervisor never came there.
+fn supervisor_dies_at(point: &str) -> Option<(wire::box_state::State, usize)> {
+    use wire::launcher_to_sandbox::Message as Told;
+    use wire::sandbox_to_launcher::Request as Ask;
+
+    let body = Body::new();
+    // The box has its record and no supervisor yet, so this is where its stop file is put.
+    body.arm("box-name.after");
+    let mut launcher = Launcher::new(&body.path());
+    assert!(body.ask_all(&mut launcher, "one", &mut false).is_err());
+    let at = Layout::of(body.path());
+    let record = at.boxes().join(KEY).join("1");
+    fs::write(record.join("stop-at"), format!("{point} 1\n")).expect("armed");
+    fs::remove_file(body.path().join("stop/launcher/stop-at")).expect("disarmed");
+    let pid = Pid::from_raw(i32::try_from(launcher.child.id()).expect("a pid"));
+    kill(pid, Signal::SIGCONT).expect("goes on");
+
+    let mut boxes = launcher
+        .connect(&at.door().join("boxes.sock"))
+        .unwrap_or_else(|_| panic!("the launcher stopped"));
+    let mut id = 0;
+    let mut look = |boxes: &mut Peer, launcher: &mut Launcher| {
+        id += 1;
+        let name = name(KEY);
+        boxes.send(
+            &wire::SandboxToLauncher {
+                id,
+                request: Some(Ask::LookAtBox(wire::LookAtBox { name })),
+            },
+            &[],
+        );
+        loop {
+            let Ok(told) = boxes.receive::<wire::LauncherToSandbox>(launcher) else {
+                panic!("the launcher stopped");
+            };
+            if told.id == id {
+                let Some(Told::BoxState(state)) = told.message else {
+                    panic!("{:?}", told.message);
+                };
+                return state.state.expect("a state");
+            }
+        }
+    };
+
+    let record = adam_box::Record::at(record);
+    let until = Instant::now() + PATIENCE;
+    let mut passed = false;
+    loop {
+        // The supervisor is the first process of its box, which no signal from there stops: it
+        // says where it waits.
+        if at.boxes().join(KEY).join("1/stopped-at").exists() {
+            let supervisor = record.supervisor().expect("looked").expect("a supervisor");
+            let supervisor = Pid::from_raw(supervisor.as_raw_nonzero().get());
+            kill(supervisor, Signal::SIGKILL).expect("killed");
+            break;
+        }
+        // Only read: to ask the launcher would settle a box that is still to start.
+        let state = record.state().expect("the state");
+        // An end is written before the point after it says that it waits there, so it tells that the
+        // point was passed by only once the supervisor is gone.
+        if matches!(state.status, adam_box::Status::Ended { .. })
+            && record.supervisor().expect("looked").is_none()
+        {
+            passed = true;
+            break;
+        }
+        assert!(Instant::now() < until, "{point}: {state:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let state = loop {
+        let state = look(&mut boxes, &mut launcher);
+        if matches!(
+            state,
+            wire::box_state::State::Ended(_) | wire::box_state::State::NotStarted(_)
+        ) {
+            break state;
+        }
+        assert!(Instant::now() < until, "{point}: {state:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let ran = fs::read_to_string(at.made().join("ran")).unwrap_or_default();
+    (!passed).then(|| (state, ran.lines().count()))
+}
+
+#[test]
+fn a_command_whose_supervisor_dies_at_any_write_runs_at_most_once_and_is_not_misreported() {
+    // A refusal is written only for a box that is refused.
+    let points = include_str!("../../box/stop-points")
+        .lines()
+        .filter(|p| p.starts_with("supervisor-") && !p.starts_with("supervisor-refusal"));
+    for point in points {
+        let (state, ran) = supervisor_dies_at(point).expect("passed by");
+        assert!(ran <= 1, "{point}: it ran twice");
+        if matches!(state, wire::box_state::State::NotStarted(_)) {
+            assert_eq!(ran, 0, "{point}: {state:?}");
+        }
+    }
+}

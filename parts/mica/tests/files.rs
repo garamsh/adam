@@ -12,11 +12,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use adam_contract::files::v1beta1::write::From as Before;
-use adam_contract::files::v1beta1::{EntryType, FailureReason, List, Read, Remove, Search, Write};
-use adam_mica::api::{Endpoint, Exec, NodeApi};
-use adam_mica::files::{Error as FileError, MAX_CONTENT_BYTES};
-use adam_mica::{Computer, ConnectError, Settings};
+use adam_mica_link::api::{Endpoint, Exec, NodeApi};
+use adam_mica_link::files::{Error as FileError, MAX_CONTENT_BYTES};
+use adam_mica_link::{Computer, ConnectError, Settings};
+use adam_sdk::kinds::messages::files::write::From as Before;
+use adam_sdk::kinds::messages::files::{
+    EntryType, FailureReason, List, Read, Remove, Search, Write, WriteEnd,
+};
+use bytes::Bytes;
 use scratch::Scratch;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -49,21 +52,32 @@ async fn unit() -> Result<Unit, Box<dyn Error>> {
     })
 }
 
+/// A change and its content as one call.
+trait WriteChange {
+    async fn write_change(&self, key: &str, change: (Write, Bytes)) -> Result<WriteEnd, FileError>;
+}
+
+impl WriteChange for Computer {
+    async fn write_change(&self, key: &str, change: (Write, Bytes)) -> Result<WriteEnd, FileError> {
+        self.write(key, &change.0, change.1).await
+    }
+}
+
 fn digest(content: &[u8]) -> Vec<u8> {
     Sha256::digest(content).to_vec()
 }
 
-fn write(path: &str, from: Before, content: &str) -> Write {
-    Write {
+fn write(path: &str, from: Before, content: &str) -> (Write, Bytes) {
+    let change = Write {
         path: path.into(),
-        to: digest(content.as_bytes()).into(),
-        content: content.to_owned().into_bytes().into(),
+        to: digest(content.as_bytes()),
         from: Some(from),
-    }
+    };
+    (change, content.to_owned().into_bytes().into())
 }
 
 fn from(content: &str) -> Before {
-    Before::Digest(digest(content.as_bytes()).into())
+    Before::Digest(digest(content.as_bytes()))
 }
 
 fn reason<T: std::fmt::Debug>(result: Result<T, FileError>) -> FailureReason {
@@ -78,10 +92,10 @@ async fn a_new_file_is_made_once_and_overwrites_nothing() -> Test {
     let unit = unit().await?;
     let new = write("deep/new", Before::Absent(true), "one\n");
 
-    let first = unit.computer.write("k-1", &new).await?;
-    let again = unit.computer.write("k-1", &new).await?;
+    let first = unit.computer.write("k-1", &new.0, new.1.clone()).await?;
+    let again = unit.computer.write("k-1", &new.0, new.1.clone()).await?;
     let other = write("deep/new", Before::Absent(true), "two\n");
-    let refused = unit.computer.write("k-2", &other).await;
+    let refused = unit.computer.write("k-2", &other.0, other.1.clone()).await;
 
     assert!(!first.was_there);
     assert!(again.was_there);
@@ -98,7 +112,7 @@ async fn a_new_file_is_not_put_into_a_folder_of_its_name() -> Test {
 
     let refused = unit
         .computer
-        .write("k-1", &write("taken", Before::Absent(true), "x"))
+        .write_change("k-1", write("taken", Before::Absent(true), "x"))
         .await;
 
     assert_eq!(reason(refused), FailureReason::WrongType);
@@ -117,15 +131,26 @@ async fn a_file_changes_only_from_the_content_that_was_seen() -> Test {
     ] {
         std::fs::write(&file, before)?;
         let change = write("file", from(before), after);
-        assert!(!unit.computer.write("k-1", &change).await?.was_there);
-        assert!(unit.computer.write("k-1", &change).await?.was_there);
+        assert!(
+            !unit
+                .computer
+                .write("k-1", &change.0, change.1.clone())
+                .await?
+                .was_there
+        );
+        assert!(
+            unit.computer
+                .write("k-1", &change.0, change.1.clone())
+                .await?
+                .was_there
+        );
         assert_eq!(std::fs::read(&file)?, after.as_bytes());
     }
 
     std::fs::write(&file, "someone else's")?;
     let refused = unit
         .computer
-        .write("k-2", &write("file", from("a"), "b"))
+        .write_change("k-2", write("file", from("a"), "b"))
         .await;
 
     assert_eq!(reason(refused), FailureReason::OtherContent);
@@ -175,13 +200,13 @@ async fn a_path_through_a_link_is_refused_with_where_it_leads() -> Test {
             .await
             .map(drop),
         unit.computer
-            .write("k-1", &write(&path, from("x"), "y"))
+            .write_change("k-1", write(&path, from("x"), "y"))
             .await
             .map(drop),
         unit.computer
             .remove(&Remove {
                 path: path.clone(),
-                digest: digest(b"x").into(),
+                digest: digest(b"x"),
             })
             .await
             .map(drop),
@@ -219,9 +244,9 @@ async fn a_read_gives_the_part_wanted_and_the_digest_of_the_whole() -> Test {
         })
         .await;
 
-    assert_eq!(&part.content[..], b"3456");
-    assert_eq!(part.size, 10);
-    assert_eq!(part.digest[..], digest(b"0123456789")[..]);
+    assert_eq!(&part.1[..], b"3456");
+    assert_eq!(part.0.size, 10);
+    assert_eq!(part.0.digest, digest(b"0123456789"));
     assert_eq!(reason(missing), FailureReason::NotFound);
     Ok(())
 }
@@ -233,7 +258,7 @@ async fn a_file_is_removed_only_with_the_digest_that_was_seen() -> Test {
     std::fs::write(&file, "kept")?;
     let remove = |content: &str| Remove {
         path: "-f it's".into(),
-        digest: digest(content.as_bytes()).into(),
+        digest: digest(content.as_bytes()),
     };
 
     let refused = unit.computer.remove(&remove("seen")).await;
@@ -291,16 +316,19 @@ async fn arguments_that_break_the_rules_do_nothing() -> Test {
     let unit = unit().await?;
     let climbing = write("a/../b", Before::Absent(true), "x");
     let mut lying = write("b", Before::Absent(true), "x");
-    lying.to = digest(b"y").into();
+    lying.0.to = digest(b"y");
     let mut large = write("b", Before::Absent(true), "x");
-    large.content = vec![0; MAX_CONTENT_BYTES as usize + 1].into();
+    large.1 = vec![0; MAX_CONTENT_BYTES as usize + 1].into();
 
     for refused in [&climbing, &lying] {
-        let result = unit.computer.write("k-1", refused).await;
+        let result = unit
+            .computer
+            .write("k-1", &refused.0, refused.1.clone())
+            .await;
         assert!(matches!(result, Err(FileError::Invalid(_))), "{result:?}");
     }
     assert_eq!(
-        reason(unit.computer.write("k-1", &large).await),
+        reason(unit.computer.write("k-1", &large.0, large.1.clone()).await),
         FailureReason::TooLarge
     );
     assert!(!unit.folder.join("b").exists());
@@ -324,7 +352,7 @@ async fn a_new_file_is_refused_where_its_name_is_a_link() -> Test {
     ] {
         let refused = unit
             .computer
-            .write("k-1", &write(name, Before::Absent(true), content))
+            .write_change("k-1", write(name, Before::Absent(true), content))
             .await;
         let Err(FileError::Failed(failure)) = refused else {
             unreachable!("a link was passed: {refused:?}");
@@ -389,7 +417,7 @@ async fn a_removal_that_cannot_look_at_the_file_does_not_say_it_is_gone() -> Tes
 fn removal(path: &str, content: &str) -> Remove {
     Remove {
         path: path.into(),
-        digest: digest(content.as_bytes()).into(),
+        digest: digest(content.as_bytes()),
     }
 }
 
@@ -403,7 +431,10 @@ async fn a_change_of_many_lines_ends_soon() -> Test {
 
     let change = write("file", from(&before), &after);
     let started = Instant::now();
-    let changed = unit.computer.write("k-1", &change).await?;
+    let changed = unit
+        .computer
+        .write("k-1", &change.0, change.1.clone())
+        .await?;
 
     assert!(!changed.was_there);
     assert!(started.elapsed() < Duration::from_secs(30));
@@ -419,7 +450,10 @@ async fn a_change_too_large_to_carry_is_refused_and_not_sent() -> Test {
     std::fs::write(unit.folder.join("file"), &before)?;
 
     let change = write("file", from(&before), &after);
-    let changed = unit.computer.write("k-1", &change).await;
+    let changed = unit
+        .computer
+        .write("k-1", &change.0, change.1.clone())
+        .await;
 
     assert_eq!(reason(changed), FailureReason::TooLarge);
     assert_eq!(std::fs::read_to_string(unit.folder.join("file"))?, before);
@@ -442,11 +476,11 @@ async fn a_file_over_the_bound_is_read_in_part_and_not_changed() -> Test {
         .await?;
     let changed = unit
         .computer
-        .write("k-1", &write("large", from(&content), "b"))
+        .write_change("k-1", write("large", from(&content), "b"))
         .await;
 
-    assert_eq!(read.content.len() as u64, MAX_CONTENT_BYTES);
-    assert_eq!(read.size, MAX_CONTENT_BYTES + 5);
+    assert_eq!(read.1.len() as u64, MAX_CONTENT_BYTES);
+    assert_eq!(read.0.size, MAX_CONTENT_BYTES + 5);
     assert_eq!(reason(changed), FailureReason::TooLarge);
     assert_eq!(std::fs::read_to_string(unit.folder.join("large"))?, content);
     Ok(())
@@ -478,7 +512,7 @@ async fn a_key_that_is_no_file_name_makes_nothing() -> Test {
 
     let written = unit
         .computer
-        .write("../k", &write("file", Before::Absent(true), "x"))
+        .write_change("../k", write("file", Before::Absent(true), "x"))
         .await;
     let forgotten = unit.computer.forget_write("../k").await;
 
@@ -497,7 +531,7 @@ async fn what_an_interrupted_write_left_is_noted_and_forgotten() -> Test {
 
     let stopped = unit
         .computer
-        .write("k-1", &write("closed/file", Before::Absent(true), "x"))
+        .write_change("k-1", write("closed/file", Before::Absent(true), "x"))
         .await;
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755))?;
     assert!(stopped.is_err());
@@ -583,6 +617,7 @@ async fn answering(answer: &'static str) -> Result<(NodeApi, Arc<AtomicUsize>), 
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })?;
     Ok((api, asked))
 }
@@ -637,6 +672,7 @@ async fn a_read_may_take_longer_than_one_wait() -> Test {
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })?;
 
     let mut content = Vec::new();
@@ -683,14 +719,14 @@ async fn a_path_outside_the_given_folder_is_refused() -> Test {
         assert_eq!(reason(computer.read(&read).await), FailureReason::NoRight);
         let new = write(path, Before::Absent(true), "new");
         assert_eq!(
-            reason(computer.write("k-1", &new).await),
+            reason(computer.write("k-1", &new.0, new.1.clone()).await),
             FailureReason::NoRight
         );
     }
     // In the folder, however it is named, and a `..` is still not a path.
     let inside = format!("{}/a", given.display());
     computer
-        .write("k-2", &write(&inside, Before::Absent(true), "x"))
+        .write_change("k-2", write(&inside, Before::Absent(true), "x"))
         .await?;
     let odd = Read {
         path: "x/../a".into(),
@@ -727,12 +763,12 @@ async fn a_link_in_the_given_folder_is_judged_by_where_it_leads() -> Test {
     );
     let change = write("out/file", from("old"), "new");
     assert_eq!(
-        reason(computer.write("k-1", &change).await),
+        reason(computer.write("k-1", &change.0, change.1.clone()).await),
         FailureReason::NoRight
     );
     let new = write("out/new", Before::Absent(true), "new");
     assert_eq!(
-        reason(computer.write("k-2", &new).await),
+        reason(computer.write("k-2", &new.0, new.1.clone()).await),
         FailureReason::NoRight
     );
     let removal = removal("out/file", "old");
@@ -809,8 +845,8 @@ async fn a_file_that_changes_during_a_read_is_read_again() -> Test {
         std::fs::read_to_string(unit.folder.join("file.changes"))?,
         "0"
     );
-    assert_eq!(end.content, &b"bbbbbbbb"[..]);
-    assert_eq!(end.digest, digest(b"bbbbbbbb"));
+    assert_eq!(end.1, &b"bbbbbbbb"[..]);
+    assert_eq!(end.0.digest, digest(b"bbbbbbbb"));
     Ok(())
 }
 
@@ -849,7 +885,7 @@ async fn a_file_that_an_exec_cannot_read_is_read_twice_over_the_node_api() -> Te
     std::fs::write(unit.folder.join("file.changes"), "1")?;
     let changed = unit.computer.read(&read).await?;
 
-    assert_eq!(still.content, &b"aaaaaaaa"[..]);
-    assert_eq!(changed.content, &b"bbbbbbbb"[..]);
+    assert_eq!(still.1, &b"aaaaaaaa"[..]);
+    assert_eq!(changed.1, &b"bbbbbbbb"[..]);
     Ok(())
 }

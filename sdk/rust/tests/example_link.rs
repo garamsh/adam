@@ -1,6 +1,8 @@
 //! The example part, not changed, against a core that speaks the Link contract, played by hand over
 //! its two sockets.
 
+#[path = "shared/ends.rs"]
+mod ends;
 mod link_core;
 #[path = "example/part.rs"]
 mod part;
@@ -13,7 +15,7 @@ use adam_link as wire;
 use adam_link::word::Word as W;
 use adam_sdk::connection::{Connection, Event, Program, Unsure};
 use adam_sdk::device::{Guard, Kind, Limits, Offer, Unit};
-use adam_sdk::end::{End, Why};
+use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::kinds::command;
 use adam_sdk::kinds::files;
 use adam_sdk::link::Link;
@@ -805,5 +807,92 @@ async fn an_answer_to_a_hello_said_again_is_not_a_new_core() -> Result<(), Faile
     core.sure.say(act(1, "print")).await?;
     let running = core.sure.report().await?;
     assert!(matches!(running, wire::report::What::Running(_)));
+    Ok(())
+}
+
+/// What a part says of one action: its end, or that it did not start.
+#[derive(Clone, Copy)]
+enum Said {
+    Ended(Outcome, Why),
+    NotStarted(Why),
+}
+
+#[tokio::test]
+async fn every_outcome_and_reason_of_an_end_is_said_in_its_own_form() -> Result<(), Failed> {
+    let mut says = Vec::new();
+    let mut wanted = Vec::new();
+    for (outcome, said) in ends::OUTCOMES {
+        for (why, reason) in ends::ENDED {
+            says.push(Said::Ended(outcome, why));
+            wanted.push((Some(said), reason));
+        }
+    }
+    for (why, reason) in ends::NOT_STARTED {
+        says.push(Said::NotStarted(why));
+        wanted.push((None, reason));
+    }
+
+    let (end, mut core) = link()?;
+    tokio::spawn(async move {
+        let program = Program {
+            name: "disk".to_owned(),
+            version: "0".to_owned(),
+        };
+        let gives = vec![Kind::common(files::KIND).map_err(|error| error.to_string())?];
+        let mut connection = Connection::open(end, program, gives).await?;
+        let reporter = connection.reporter();
+        let disk = Offer {
+            number: 1,
+            name: "disk".to_owned(),
+            kind: files::KIND.to_owned(),
+            ..Offer::default()
+        };
+        connection
+            .register(Unit {
+                name: "desk".to_owned(),
+                devices: vec![disk],
+                ..Unit::default()
+            })
+            .await?;
+        let mut says = says.into_iter();
+        loop {
+            if let Event::Act(action) = connection.next().await? {
+                match says.next() {
+                    Some(Said::Ended(outcome, why)) => {
+                        let end = End::new(outcome, why, "");
+                        reporter.ended(&action.sending, end).await?;
+                    }
+                    Some(Said::NotStarted(why)) => {
+                        reporter
+                            .not_started(&action.sending, why, String::new())
+                            .await?;
+                    }
+                    None => return Err("more actions than there are ends".into()),
+                }
+            }
+        }
+        #[expect(unreachable_code, reason = "it names the error of the loop")]
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    });
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    for (number, want) in (1..).zip(wanted) {
+        core.sure
+            .say(W::Act(wire::Act {
+                device: 1,
+                r#type: 1,
+                key: key(number),
+                retry: 1,
+                epoch: 1,
+                ..wire::Act::default()
+            }))
+            .await?;
+        let heard = match timeout(Duration::from_secs(5), core.sure.report()).await?? {
+            wire::report::What::Ended(ended) => (Some(ended.outcome()), ended.why()),
+            wire::report::What::NotStarted(nothing) => (None, nothing.why()),
+            other => return Err(format!("not an end: {other:?}").into()),
+        };
+        assert_eq!(heard, want, "action {number}");
+    }
     Ok(())
 }

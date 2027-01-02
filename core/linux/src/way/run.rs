@@ -1,23 +1,27 @@
 //! The loop: one thread that gives the deciding part the words, the news of the disk and the time, and carries out
 //! what it says, in its order. `Alive` comes from this loop, so a loop that hangs says none.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use adam_contract::body::v1beta1::Spec;
+use adam_contract::core::v1beta1::ProcessEnd;
 use adam_core_decide::{
     ActionId, Core, Event, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record,
     Settings, Taken, Ticket,
 };
 use adam_link::Reach;
+use prost::Message as _;
 use tokio::sync::{oneshot, watch};
 
-use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
+use super::queue::{Configure, Forget, Inbox, Input, Local, NotForgotten, Outbox, Refused};
 use super::socket::{self, PartSockets};
-use crate::store::{Found, Keep, Room, Store, StoreError};
+use crate::parts::log;
+use crate::store::{Asked, Forgetting, Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
 const TICK: Duration = Duration::from_millis(20);
@@ -113,9 +117,55 @@ pub struct Remote {
     links: Arc<AtomicU32>,
     configured: watch::Receiver<Option<Configured>>,
     last_event: watch::Receiver<u64>,
+    /// When the launcher was last heard. None: there is none, or it is gone.
+    launcher: Arc<Mutex<Option<Instant>>>,
+    /// How each part has run, by its name.
+    parts: Arc<Mutex<BTreeMap<String, Ran>>>,
 }
 
+/// How a part has run since the core started.
+#[derive(Clone, Debug, Default)]
+pub struct Ran {
+    /// It has a session.
+    pub is_running: bool,
+    /// How often a way to it was made.
+    pub starts: u32,
+    /// How its last process ended, where one did and none was started since.
+    pub end: Option<ProcessEnd>,
+    /// Why it was ended or could not start last, in one sentence of the core or the launcher.
+    pub reason: String,
+}
+
+/// A launcher from which nothing came for this long does not answer.
+const LAUNCHER_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
+
 impl Remote {
+    /// Notes that the launcher was heard now, or with `false` that it is gone.
+    pub fn launcher_heard(&self, is_there: bool) {
+        let mut heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
+        *heard = is_there.then(Instant::now);
+    }
+
+    /// Whether the launcher answers.
+    #[must_use]
+    pub fn launcher_answers(&self) -> bool {
+        let heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.is_some_and(|at| at.elapsed() < LAUNCHER_ANSWERS_WITHIN)
+    }
+
+    /// Changes what is known of how the part of this name has run.
+    pub(crate) fn part_ran(&self, part: &str, change: impl FnOnce(&mut Ran)) {
+        let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        change(parts.entry(part.to_owned()).or_default());
+    }
+
+    /// How the part of this name has run.
+    #[must_use]
+    pub fn ran(&self, part: &str) -> Ran {
+        let parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        parts.get(part).cloned().unwrap_or_default()
+    }
+
     fn open(&self, part: Part) -> (LinkId, Arc<Outbox>) {
         let link = self.links.fetch_add(1, Ordering::Relaxed);
         let out = Arc::new(Outbox::default());
@@ -228,10 +278,47 @@ impl Remote {
         is_answered
     }
 
+    /// Forgets the conversation of a brain, unless the call with this key did before. `asked` is the brain as the
+    /// call names it, and `named` the one of the spec in force that is meant by it, if there is one. The answer
+    /// is the units that have not deleted what they kept of it, once the core's disk holds nothing of it and
+    /// every unit that is reached has answered, or after 10 s. No answer: the loop ends.
+    pub fn forget(
+        &self,
+        key: String,
+        asked: String,
+        named: Option<String>,
+    ) -> oneshot::Receiver<Result<Vec<String>, NotForgotten>> {
+        let (answer, is_answered) = oneshot::channel();
+        let forget = Forget {
+            key,
+            asked,
+            named,
+            answer,
+        };
+        self.inbox.put(false, Input::Forget(forget));
+        is_answered
+    }
+
     /// Ends the loop.
     pub fn end(&self) {
         self.inbox.put(true, Input::End);
     }
+}
+
+/// How long a call that forgets waits for the units that are reached.
+const FORGET_WAITS: Duration = Duration::from_secs(10);
+
+/// A call that forgets and is not answered.
+struct Waiting {
+    key: String,
+    asked: String,
+    /// The brain that is meant.
+    brain: String,
+    /// Of what it takes out of use.
+    origin: u64,
+    /// None: the write that takes it out of use is not done.
+    until: Option<Instant>,
+    answers: Vec<oneshot::Sender<Result<Vec<String>, NotForgotten>>>,
 }
 
 /// The deciding part with its store and its ways.
@@ -256,8 +343,14 @@ pub struct Run {
     sessions: BTreeMap<LinkId, u32>,
     /// The ways that were closed and are not told yet.
     closed: Vec<LinkId>,
+    /// The names of the parts by their ways, for the log.
+    names: BTreeMap<LinkId, String>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
+    /// The calls that wait until what they forget is gone.
+    forgetting: Vec<Waiting>,
+    /// Something that is out of use may be left on the disk.
+    is_wiping: bool,
 }
 
 /// However the loop ends, no way stays open and nobody waits for it.
@@ -279,7 +372,12 @@ impl Run {
         folder: &Path,
         kinds: impl FnOnce(Option<&[u8]>) -> Result<Vec<Kind>, String>,
     ) -> Result<Self, StoreError> {
-        let (store, records) = Store::open(folder, Room::default())?;
+        let (mut store, records) = Store::open(folder, Room::default())?;
+        // What a core that died on the way left of forgotten conversations goes now.
+        match store.wipe() {
+            Ok(()) | Err(StoreError::Full) => {}
+            Err(broken) => return Err(broken),
+        }
         let stored = store.spec()?;
         let kinds =
             kinds(stored.as_ref().map(|(_, spec)| spec.as_slice())).map_err(StoreError::Broken)?;
@@ -287,6 +385,9 @@ impl Run {
             revision,
             spec: spec.into(),
         });
+        let spec = stored
+            .as_ref()
+            .and_then(|stored| Spec::decode(&*stored.spec).ok());
         let (configured, is_configured) = watch::channel(stored);
         let (last_event, is_last_event) = watch::channel(store.last_event()?);
         let started = Instant::now();
@@ -299,12 +400,18 @@ impl Run {
             readers: MOST_PARTS,
         };
         let now = now(started);
-        let core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        let mut core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        // The core may have ended between the spec and what follows from it.
+        if let Some(spec) = &spec {
+            core.keep_parts(&named(spec));
+        }
         let remote = Remote {
             inbox: Arc::new(Inbox::default()),
             links: Arc::new(AtomicU32::new(1)),
             configured: is_configured,
             last_event: is_last_event,
+            launcher: Arc::default(),
+            parts: Arc::default(),
         };
         Ok(Self {
             core,
@@ -321,7 +428,10 @@ impl Run {
             happened: Vec::new(),
             sessions: BTreeMap::new(),
             closed: Vec::new(),
+            names: BTreeMap::new(),
             broken: None,
+            forgetting: Vec::new(),
+            is_wiping: false,
         })
     }
 
@@ -349,11 +459,17 @@ impl Run {
                 return Err(broken);
             }
             self.tell_ways(&mut seen);
+            self.answer_forgetting()?;
             if !self.ended && Instant::now() >= tick_at {
                 self.hear_what_waits();
                 self.core.tick(now(self.started));
                 self.gather();
                 tick_at = Instant::now() + TICK;
+            }
+            // What a forgotten conversation left goes a part at a time, and what came meanwhile is heard between.
+            if self.is_wiping && !self.ended {
+                self.wipe()?;
+                self.hear_what_waits();
             }
             if !self.todo.is_empty() {
                 // A halt that came while the disk was busy does not wait for the writes that are left.
@@ -370,7 +486,11 @@ impl Run {
             if self.ended {
                 return Ok(());
             }
-            if let Some(input) = self.remote.inbox.take(tick_at, false) {
+            let until = match self.is_wiping {
+                true => Instant::now(),
+                false => tick_at,
+            };
+            if let Some(input) = self.remote.inbox.take(until, false) {
                 self.handle(input);
             }
         }
@@ -401,13 +521,33 @@ impl Run {
         match input {
             Input::Open { link, part, out } => {
                 self.out.insert(link, out);
-                self.core.opened(link, part);
+                // Asked for before a spec that drops the part, it can come after it.
+                if self.is_dropped(&part.name) {
+                    self.close(link);
+                } else {
+                    self.remote.part_ran(&part.name, |ran| {
+                        ran.starts += 1;
+                        ran.end = None;
+                        ran.reason.clear();
+                    });
+                    self.names.insert(link, part.name.clone());
+                    self.core.opened(link, part);
+                }
             }
             Input::Heard { link, said } => {
                 if self.out.contains_key(&link)
                     && let Some(word) = said.read()
                 {
+                    let before = self.core.session(link);
                     self.core.heard(link, word, now(self.started));
+                    // Said here: a spec that drops the part can be heard before the ways are told of.
+                    let session = self.core.session(link);
+                    if session != 0
+                        && session != before
+                        && let Some(name) = self.names.get(&link)
+                    {
+                        log(&format!("{name} is attached"));
+                    }
                 }
             }
             Input::Closed { link } => self.close(link),
@@ -443,6 +583,7 @@ impl Run {
                 // Who asked may have gone.
                 None => drop(done.send(false)),
             },
+            Input::Forget(forget) => self.forget(forget),
             Input::End => self.ended = true,
         }
         self.gather();
@@ -461,6 +602,7 @@ impl Run {
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
                     self.core.set_kinds(asked.kinds);
+                    self.take_out(&asked.spec);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
                     }
@@ -481,11 +623,193 @@ impl Run {
         let _ = asked.answer.send(done);
     }
 
+    /// A spec is in force and does not name `part`.
+    fn is_dropped(&self, part: &str) -> bool {
+        let configured = self.configured.borrow();
+        let spec = configured
+            .as_ref()
+            .and_then(|it| Spec::decode(&*it.spec).ok());
+        spec.is_some_and(|spec| !named(&spec).contains(part))
+    }
+
+    /// Takes out what is of parts that `spec` does not name.
+    fn take_out(&mut self, spec: &[u8]) {
+        let Ok(spec) = Spec::decode(spec) else {
+            return;
+        };
+        let named = named(&spec);
+        let dropped: Vec<LinkId> = (self.out.keys().copied())
+            .filter(|link| {
+                let part = self.core.part(*link);
+                part.is_some_and(|part| !named.contains(part))
+            })
+            .collect();
+        // Nothing more is heard of a part that is taken out.
+        for link in dropped {
+            self.close(link);
+        }
+        self.core.keep_parts(&named);
+    }
+
     /// Wakes who waits for an event, when there is one more.
     fn tell_events(&self) -> Result<(), StoreError> {
         let last = self.store.last_event()?;
         self.last_event
             .send_if_modified(|told| std::mem::replace(told, last) != last);
+        Ok(())
+    }
+
+    fn forget(&mut self, forget: Forget) {
+        let Forget {
+            key,
+            asked,
+            named,
+            answer,
+        } = forget;
+        // The same call, whose write is not done yet.
+        if let Some(waiting) = self.forgetting.iter_mut().find(|one| one.key == key) {
+            if waiting.asked == asked {
+                waiting.answers.push(answer);
+            } else {
+                let _ = answer.send(Err(NotForgotten::OtherBrain));
+            }
+            return;
+        }
+        match self.begin_forgetting(&key, &asked, named) {
+            Ok((brain, origin, is_wiped)) => {
+                self.forgetting.push(Waiting {
+                    key,
+                    asked,
+                    brain,
+                    origin,
+                    until: is_wiped.then(|| Instant::now() + FORGET_WAITS),
+                    answers: vec![answer],
+                });
+                // Also where an earlier one found no room, so that who waits for it is answered.
+                self.is_wiping = true;
+            }
+            // Who asked may have gone.
+            Err(why) => drop(answer.send(Err(why))),
+        }
+    }
+
+    /// The brain that is meant, the origin of what the call takes out of use, and whether nothing of it is on the
+    /// disk already.
+    fn begin_forgetting(
+        &mut self,
+        key: &str,
+        asked: &str,
+        named: Option<String>,
+    ) -> Result<(String, u64, bool), NotForgotten> {
+        // One that the spec has left out can still have a conversation.
+        let brain = if self.core.kept_of(asked).is_some() {
+            Some(asked.to_owned())
+        } else {
+            named
+        };
+        match self.store.forget_asked(key, asked) {
+            Ok(Asked::New) => {}
+            Ok(Asked::OtherBrain) => return Err(NotForgotten::OtherBrain),
+            Ok(Asked::Before { origin, is_wiped }) => {
+                let brain = brain.unwrap_or_else(|| asked.to_owned());
+                return Ok((brain, origin, is_wiped));
+            }
+            Err(broken) => {
+                self.broken = Some(broken);
+                return Err(NotForgotten::Full);
+            }
+        }
+        // The disk refused the write that takes it out of use, which the core tries again: to forget once more
+        // would leave what the first one took out under no call.
+        if let Some((named, origin)) = self.store.expected_of(key) {
+            if named != asked {
+                return Err(NotForgotten::OtherBrain);
+            }
+            let brain = brain.unwrap_or_else(|| asked.to_owned());
+            return Ok((brain, origin, false));
+        }
+        let brain = brain.ok_or(NotForgotten::NoBrain)?;
+        let mut call = Forgetting {
+            key: key.to_owned(),
+            asked: asked.to_owned(),
+            brain,
+            origin: 0,
+            last_input: 0,
+        };
+        let Some((origin, last_input)) = self.core.kept_of(&call.brain) else {
+            let noted = self.store.nothing_to_forget(&call);
+            self.held(noted)?;
+            return Ok((call.brain, 0, true));
+        };
+        call.origin = origin;
+        call.last_input = last_input;
+        let brain = call.brain.clone();
+        self.store.expect_forget(call);
+        // It is there: its origin was just read.
+        let _ = self.core.forget(&brain);
+        Ok((brain, origin, false))
+    }
+
+    /// A full disk is the caller's to hear; anything else ends the loop.
+    fn held(&mut self, done: Result<(), StoreError>) -> Result<(), NotForgotten> {
+        done.map_err(|error| {
+            if !matches!(error, StoreError::Full) {
+                self.broken = Some(error);
+            }
+            NotForgotten::Full
+        })
+    }
+
+    /// Deletes some of what is left on the disk of conversations that are out of use.
+    fn wipe(&mut self) -> Result<(), StoreError> {
+        match self.store.wipe_some() {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                self.is_wiping = false;
+                // A call whose record is not written yet waits on.
+                for waiting in &mut self.forgetting {
+                    if waiting.until.is_none() && self.store.expected_of(&waiting.key).is_none() {
+                        waiting.until = Some(Instant::now() + FORGET_WAITS);
+                    }
+                }
+                self.tell_events()
+            }
+            // The same call, or the next start, goes on with it.
+            Err(StoreError::Full) => {
+                self.is_wiping = false;
+                let store = &self.store;
+                refuse(&mut self.forgetting, |waiting| {
+                    waiting.until.is_none() || store.is_expected(&waiting.brain)
+                });
+                Ok(())
+            }
+            Err(broken) => Err(broken),
+        }
+    }
+
+    /// Answers the calls whose conversation is gone everywhere that is reached, and those that waited long enough.
+    fn answer_forgetting(&mut self) -> Result<(), StoreError> {
+        let mut still = Vec::new();
+        for waiting in std::mem::take(&mut self.forgetting) {
+            // What an earlier call took out of the same brain is gone from the disk first.
+            let Some(until) = waiting
+                .until
+                .filter(|_| !self.store.is_expected(&waiting.brain))
+            else {
+                still.push(waiting);
+                continue;
+            };
+            let left = self.store.units_left(waiting.origin)?;
+            // One that is not reached cannot answer.
+            if Instant::now() < until && left.iter().any(|unit| self.core.is_reached(unit)) {
+                still.push(waiting);
+                continue;
+            }
+            for answer in waiting.answers {
+                let _ = answer.send(Ok(left.clone()));
+            }
+        }
+        self.forgetting = still;
         Ok(())
     }
 
@@ -503,6 +827,9 @@ impl Run {
     fn close(&mut self, link: LinkId) {
         if let Some(out) = self.out.remove(&link) {
             out.close();
+            if let Some(name) = self.names.get(&link) {
+                self.remote.part_ran(name, |ran| ran.is_running = false);
+            }
             self.core.closed(link);
             self.closed.push(link);
         }
@@ -519,6 +846,9 @@ impl Run {
             if self.sessions.get(&link).copied().unwrap_or(0) != session {
                 self.sessions.insert(link, session);
                 let up = session != 0;
+                if let Some(name) = self.names.get(&link) {
+                    self.remote.part_ran(name, |ran| ran.is_running = up);
+                }
                 seen(Seen::Session { link, up });
             }
         }
@@ -595,6 +925,7 @@ impl Run {
                             self.tell_events()?;
                             self.core.written(ticket);
                             self.tell(ticket, true);
+                            self.is_wiping |= forgets(&record).is_some();
                         }
                         Err(StoreError::Full) => {
                             // The deciding part gives up a resume and what the host says; all else that is waited
@@ -605,6 +936,10 @@ impl Run {
                                 _ => false,
                             } {
                                 self.tell(ticket, false);
+                            }
+                            // The core writes it again; whoever waits is not kept until then.
+                            if let Some(origin) = forgets(&record) {
+                                refuse(&mut self.forgetting, |waiting| waiting.origin == origin);
                             }
                             self.core.not_written(ticket, record);
                         }
@@ -622,7 +957,22 @@ impl Run {
                     unsure,
                     unsure_devices,
                 }),
-                Out::Lost { link, why } => seen(Seen::Lost { link, why }),
+                Out::Lost { link, why } => {
+                    if let Some(name) = self.names.get(&link) {
+                        log(&format!("{name} is detached: {}", reason(&why)));
+                        self.remote.part_ran(name, |ran| {
+                            ran.is_running = false;
+                            // A way that the core closes says nothing of why it did.
+                            if why != Lost::Closed {
+                                ran.reason = reason(&why).to_string();
+                            }
+                        });
+                    }
+                    if why == Lost::Closed {
+                        self.names.remove(&link);
+                    }
+                    seen(Seen::Lost { link, why });
+                }
             }
         }
         self.tell_happened()
@@ -641,6 +991,27 @@ impl Run {
             Err(StoreError::Full) => Ok(()),
             Err(broken) => Err(broken),
         }
+    }
+}
+
+/// Answers those of the calls `of_these` that there is no room to forget.
+fn refuse(forgetting: &mut Vec<Waiting>, of_these: impl Fn(&Waiting) -> bool) {
+    forgetting.retain_mut(|waiting| {
+        if !of_these(waiting) {
+            return true;
+        }
+        for answer in waiting.answers.drain(..) {
+            let _ = answer.send(Err(NotForgotten::Full));
+        }
+        false
+    });
+}
+
+/// The origin of what this record takes out of use.
+fn forgets(record: &Record) -> Option<u64> {
+    match record {
+        Record::Forget { erasure, .. } | Record::Erase(erasure) => Some(erasure.origin),
+        _ => None,
     }
 }
 
@@ -669,4 +1040,23 @@ fn size(event: &Event) -> usize {
         Event::Ended { ended, .. } => ended.detail.len(),
         _ => 0,
     }
+}
+
+/// Why a session is over, for the log. A sentence that may be the part's own is left out: it can hold what was said.
+fn reason(why: &Lost) -> &'static str {
+    match why {
+        Lost::Silent => "nothing was heard of it",
+        Lost::NoAnswer => "it did not answer in time",
+        Lost::Broken(_) => "the contract was broken",
+        Lost::Left => "it left or began anew",
+        Lost::DoesNotFit(_) => "what it uses does not fit",
+        Lost::Forgotten => "what it remembered is forgotten",
+        Lost::NewKinds => "the kinds of the body are others now",
+        Lost::Closed => "its way is closed",
+    }
+}
+
+/// The names of the parts of `spec`.
+fn named(spec: &Spec) -> BTreeSet<&str> {
+    spec.plugins.iter().map(|one| one.name.as_str()).collect()
 }

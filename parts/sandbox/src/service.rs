@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use adam_contract::launcher::v1beta2 as wire;
 use adam_sdk::connection::{Action, Connection, Event, Piece, Reporter, Sending, Unsure};
-use adam_sdk::device::{Limits, Offer, Reach, State, Unit};
+use adam_sdk::device::{Limits, Mark, Offer, Reach, State, Unit};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::{Key, Origin};
 use adam_sdk::kinds::files::{self, Act, Reason};
@@ -77,7 +77,12 @@ struct Part {
     unit: Option<wire::Unit>,
     files: Option<Arc<Files>>,
     registered: bool,
-    /// What ran before this process was started is being ended, or has been.
+    /// The mark of the core that the launcher keeps for the memory of commands, 0 for none.
+    mark: u64,
+    /// The launcher had a mark when this process came: a process before this one was given
+    /// actions, and the core may ask about them.
+    took_over: bool,
+    /// What ran before this process was started is being ended or has been, where it had to be.
     clearing: bool,
     writing: HashMap<Name, Writing>,
     told: mpsc::UnboundedSender<Told>,
@@ -114,6 +119,8 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
         unit: None,
         files: None,
         registered: false,
+        mark: 0,
+        took_over: false,
         clearing: false,
         writing: HashMap::new(),
         told,
@@ -185,6 +192,30 @@ async fn signal_all(boxes: &Boxes, commands: &Commands, names: HashSet<Name>, wh
         });
     }
     all.join_all().await;
+}
+
+/// Has the launcher stop every box that runs, and returns when none runs.
+async fn end_all(boxes: &Boxes) {
+    let mut signalled = HashSet::new();
+    loop {
+        let Some(known) = known(boxes).await else {
+            boxes.wait().await;
+            sleep(CLEAR_LOOK).await;
+            continue;
+        };
+        let runs = known.into_iter().filter(|(_, state)| rank(Some(state)) < 3);
+        let runs: Vec<Name> = runs.map(|(name, _)| name).collect();
+        if runs.is_empty() {
+            return;
+        }
+        for name in runs {
+            let request = stop_request(&name, Stopping::Cancel);
+            if !signalled.contains(&name) && boxes.ask(request).await.is_ok() {
+                signalled.insert(name);
+            }
+        }
+        sleep(CLEAR_LOOK).await;
+    }
 }
 
 /// Keeps that an action is to stop. One that was only to be let go is now to be stopped.
@@ -358,8 +389,10 @@ impl Part {
     }
 
     /// Takes the unit the launcher named.
-    fn keep(&mut self, unit: wire::Unit) -> Result<(), Error> {
+    fn keep(&mut self, mut unit: wire::Unit) -> Result<(), Error> {
         check(&unit)?;
+        // It changes as this part has it kept, and says nothing of which unit this is.
+        let mark = std::mem::take(&mut unit.memory_mark);
         match &self.unit {
             Some(before) if *before != unit => {
                 let message = "has another unit now, which takes a new start of this part";
@@ -367,6 +400,7 @@ impl Part {
             }
             Some(_) => {}
             None => {
+                (self.mark, self.took_over) = (mark, mark != 0);
                 let outputs = Root {
                     path: unit.outputs.clone(),
                     writable: false,
@@ -381,7 +415,11 @@ impl Part {
             }
         }
         if !self.registered {
-            self.clear();
+            if self.mark == 0 {
+                self.clear();
+            } else if !std::mem::replace(&mut self.clearing, true) {
+                let _ = self.told.send(Told::Cleared);
+            }
             return Ok(());
         }
         self.reach(State::Ready);
@@ -394,34 +432,15 @@ impl Part {
         Ok(())
     }
 
-    /// Ends what runs of a process before this one. The part registers with no mark of the core,
-    /// which promises that nothing from before goes on.
+    /// Ends what runs of a process before this one. Without a mark of the core the part promises
+    /// that nothing from before goes on.
     fn clear(&mut self) {
         if std::mem::replace(&mut self.clearing, true) {
             return;
         }
         let (boxes, told) = (self.boxes.clone(), self.told.clone());
         self.tasks.spawn(async move {
-            let mut signalled = HashSet::new();
-            loop {
-                let Some(known) = known(&boxes).await else {
-                    boxes.wait().await;
-                    sleep(CLEAR_LOOK).await;
-                    continue;
-                };
-                let runs = known.into_iter().filter(|(_, state)| rank(Some(state)) < 3);
-                let runs: Vec<Name> = runs.map(|(name, _)| name).collect();
-                if runs.is_empty() {
-                    break;
-                }
-                for name in runs {
-                    let request = stop_request(&name, Stopping::Cancel);
-                    if !signalled.contains(&name) && boxes.ask(request).await.is_ok() {
-                        signalled.insert(name);
-                    }
-                }
-                sleep(CLEAR_LOOK).await;
-            }
+            end_all(&boxes).await;
             let _ = told.send(Told::Cleared);
         });
     }
@@ -462,10 +481,10 @@ impl Part {
         ];
         let unit = Unit {
             name: self.settings.unit.clone(),
-            own: identity.own,
-            // The core's mark of this part's memory is kept by nobody yet, so a new process has
-            // none.
-            mark: None,
+            own: identity.own.into_bytes(),
+            mark: Some(self.mark)
+                .filter(|mark| *mark != 0)
+                .and_then(|mark| Mark::from_bytes(&mark.to_le_bytes()).ok()),
             reach: Reach::InBox,
             devices,
         };
@@ -514,10 +533,11 @@ impl Part {
             Event::Piece(piece) => self.piece(piece),
             Event::Ask {
                 sending,
+                device,
                 action,
                 output_from,
-                ..
-            } => self.ask(sending, &action, output_from),
+            } => self.ask(sending, device, &action, output_from),
+            Event::Registered { mark, .. } => self.keep_mark(&mark),
             Event::Forget { unit, keys } => self.forget(unit, keys),
             Event::Erase { unit, origin } => self.erase(unit, origin),
             _ => {}
@@ -579,10 +599,13 @@ impl Part {
     /// Answers what the core asks about a sending, and sends the output of a command again. The
     /// core waits for an answer, and hears of all that has not ended that it goes on, begun or
     /// not: the contract has no other word for that. This process remembers all it was given, so
-    /// one that it does not know did not come.
-    fn ask(&mut self, sending: Sending, action: &str, from: u64) {
+    /// one that it does not know did not come, unless a process before it may have been given it.
+    fn ask(&mut self, sending: Sending, device: u32, action: &str, from: u64) {
         let name = Name::of(&sending);
         let commands = self.commands.clone();
+        if self.took_over && !self.given(&name) {
+            return self.take_over(sending, device, from);
+        }
         let detail = match locked(&commands).get_mut(&name) {
             Some(command) => {
                 command.from = Some(from);
@@ -617,6 +640,107 @@ impl Part {
         self.tasks.spawn(async move {
             // A report that cannot be sent means that the core is lost, which ends the part.
             let _ = reporter.running(&sending, detail).await;
+        });
+    }
+
+    /// Whether this process has an action that has not ended.
+    fn given(&self, name: &Name) -> bool {
+        let work = locked(&self.work);
+        locked(&self.commands).contains_key(name)
+            || self.writing.contains_key(name)
+            || work.waiting.contains_key(name)
+            || work.doing.contains_key(name)
+    }
+
+    /// Answers about a sending that a process before this one may have been given. Of a command
+    /// the launcher keeps the box, and it is followed again. Of anything else nothing is kept.
+    fn take_over(&mut self, sending: Sending, device: u32, from: u64) {
+        let unknown = || {
+            let message = "this part was started again and cannot tell what became of it";
+            End::new(Outcome::Unknown, Why::Unspecified, message)
+        };
+        if device != COMMAND {
+            return self.report_end(sending, unknown());
+        }
+        let name = Name::of(&sending);
+        let mut command = Command::new(sending.key().clone());
+        command.from = Some(from);
+        let runner = self.runner();
+        // Held until the command is there for the task to find.
+        let mut commands = locked(&self.commands);
+        let follow = {
+            let name = name.clone();
+            async move {
+                let mut known = loop {
+                    runner.boxes.wait().await;
+                    match known(&runner.boxes).await {
+                        Some(known) => break known,
+                        None => sleep(CLEAR_LOOK).await,
+                    }
+                };
+                let Some(state) = known.remove(&name) else {
+                    return runner.done(&name, &sending, Some(unknown())).await;
+                };
+                let waits = rank(Some(&state)) == 1;
+                let stop = match locked(&runner.commands).get_mut(&name) {
+                    Some(command) => {
+                        if rank(Some(&state)) > rank(command.state.as_ref()) {
+                            command.state = Some(state);
+                        }
+                        command.stop
+                    }
+                    None => return,
+                };
+                // The core waits for an answer, and a box that waits may wait for long.
+                if waits {
+                    let _ = runner.reporter.running(&sending, Bytes::new()).await;
+                }
+                // One that came before the box was known.
+                if let Some(why @ (Stopping::Cancel | Stopping::Halt)) = stop {
+                    signal_all(&runner.boxes, &runner.commands, [name.clone()].into(), why).await;
+                }
+                runner.watch(&name, &sending).await;
+            }
+        };
+        command.task = Some(self.tasks.spawn(follow));
+        commands.insert(name, command);
+    }
+
+    /// Has the launcher keep the mark that the core gave. No command is opened and no file is
+    /// touched until it has. With another mark than was kept, the core knows nothing of what
+    /// runs, which is ended first.
+    fn keep_mark(&mut self, mark: &Mark) {
+        let Ok(mark) = <[u8; 8]>::try_from(mark.as_bytes()) else {
+            return;
+        };
+        let mark = u64::from_le_bytes(mark);
+        let before = std::mem::replace(&mut self.mark, mark);
+        if before == mark {
+            return;
+        }
+        if before != 0 {
+            self.took_over = false;
+        }
+        let (opened, next) = oneshot::channel::<()>();
+        let last_opened = std::mem::replace(&mut self.opened, next);
+        let (changed, next) = oneshot::channel::<()>();
+        let last_changed = self.changed.replace(next);
+        let boxes = self.boxes.clone();
+        self.tasks.spawn(async move {
+            if before != 0 {
+                end_all(&boxes).await;
+            }
+            let keep = wire::sandbox_to_launcher::Request::KeepMark(wire::KeepMark { mark });
+            // A launcher that refuses keeps none, and the next process then ends what runs.
+            while boxes.ask(keep.clone()).await.is_err() {
+                boxes.wait().await;
+                sleep(CLEAR_LOOK).await;
+            }
+            let _ = last_opened.await;
+            if let Some(last) = last_changed {
+                let _ = last.await;
+            }
+            drop((opened, changed));
         });
     }
 

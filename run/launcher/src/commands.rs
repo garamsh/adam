@@ -23,8 +23,8 @@ const DROPPED: &str = ".dropped-";
 const ERASED: &str = ".erased-";
 /// The file with the core's mark of this memory. No key is spelled so.
 const MEMORY_MARK: &str = ".memory-mark";
-/// How much all keys of one conversation have in common: 12 characters and `-`.
-const PREFIX: usize = 13;
+/// Most characters before the `-` that all keys of one conversation have in common: the 16 of a core's number.
+const MOST_ID: usize = 16;
 /// The most bytes of the text of an entry, which is about what a symbolic link holds.
 const MOST_KEPT: usize = 4000;
 
@@ -104,8 +104,21 @@ impl BoxName {
 /// The part of a box's state that is over for good.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Over {
-    Ended { h: End, d: u64, w: String },
-    NotStarted { n: Cause, r: String, w: String },
+    // The names are short, so that the usual entry fits in the link itself.
+    #[serde(rename = "e")]
+    Ended {
+        h: End,
+        d: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        w: String,
+    },
+    #[serde(rename = "n")]
+    NotStarted {
+        n: Cause,
+        r: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        w: String,
+    },
 }
 
 /// All that stays of a forgotten action: its name is refused and a late question about one of its
@@ -225,7 +238,8 @@ impl Commands {
     /// Whether the key belongs to a conversation whose boxes were deleted.
     #[must_use]
     pub fn is_erased(&self, key: &str) -> bool {
-        key.get(..PREFIX)
+        key.split_inclusive('-')
+            .next()
             .is_some_and(|prefix| self.at.boxes().join(format!("{ERASED}{prefix}")).exists())
     }
 
@@ -435,7 +449,7 @@ impl Commands {
     /// prefix. Returns the boxes that may have processes, for the caller to end.
     pub fn mark_erased(&self, prefix: &str) -> Result<Vec<BoxName>, CommandError> {
         let conversation = prefix.strip_suffix('-').is_some_and(|id| {
-            id.len() == PREFIX - 1
+            (1..=MOST_ID).contains(&id.len())
                 && id
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())

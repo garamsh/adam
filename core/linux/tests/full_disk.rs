@@ -10,11 +10,12 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
+use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{Host, Spec};
-use adam_contract::text::v1beta1::Say;
+use adam_contract::text::v1beta2::Say;
 use adam_core_decide::{ActionId, Event, Opened, Record};
-use adam_core_linux::store::{Keep, Room, Store, StoreError};
-use adam_link::{Act, Message as _};
+use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
+use adam_link::{Act, Ended, Message as _, Outcome};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_FULL_DISK";
 const MOST_ACTIONS: u64 = 4_000;
@@ -62,6 +63,14 @@ fn is_full(done: Result<(), StoreError>) -> bool {
 }
 
 /// Not a test of its own: the run inside the small filesystem.
+fn halted() -> Record {
+    Record::Halted {
+        number: 1,
+        by: "host".to_owned(),
+        reason: String::new(),
+    }
+}
+
 #[test]
 #[ignore = "run by what_must_not_be_lost_gets_into_a_full_disk"]
 fn on_a_small_filesystem() {
@@ -89,14 +98,14 @@ fn on_a_small_filesystem() {
         store.write(&Record::Settled(id(number))).unwrap();
     }
     store.write(&Record::Stopped(id(taken - 1))).unwrap();
-    store.write(&Record::Halted(1)).unwrap();
+    store.write(&halted()).unwrap();
     assert!(is_full(store.write(&opened(MOST_ACTIONS))));
 
     // Everything that was taken is there after a start on the full disk, and the refused one is not.
     drop(store);
     fill(&folder.join("after"));
     let (mut store, read) = Store::open(&body, room()).unwrap();
-    assert_eq!(read[..2], [Record::Halted(1), Record::Resumed(0)]);
+    assert_eq!(read[..2], [halted(), Record::Resumed(0)]);
     let opened_numbers: Vec<u64> = read
         .iter()
         .filter_map(|record| match record {
@@ -132,7 +141,7 @@ fn ends_do_not_take_the_room_of_stops() {
         number += 1;
     }
     assert!(body.join("reserve-stops").exists());
-    store.write(&Record::Halted(1)).unwrap();
+    store.write(&halted()).unwrap();
 }
 
 /// Events that wait take none of the room that is set aside: a halt and a stop get in without them.
@@ -161,7 +170,7 @@ fn events_that_wait_keep_no_record_out() {
         .collect();
     assert!(!store.write_with(&Record::Settled(id(1)), &events).unwrap());
     assert!(!store.write_with(&Record::Stopped(id(2)), &events).unwrap());
-    assert!(!store.write_with(&Record::Halted(1), &events).unwrap());
+    assert!(!store.write_with(&halted(), &events).unwrap());
 }
 
 fn on_a_filesystem_of(size: &str, test: &str) {
@@ -231,6 +240,35 @@ fn no_room_for_what_is_said() {
     let (mut store, read) = Store::open(&body, room()).unwrap();
     assert!(!read.contains(&says), "the action went without its text");
     assert!(store.write_with(&says, &[sent]).unwrap());
+
+    // It is done, and there is no room for what was said as a whole.
+    let done = Event::Ended {
+        by: "mind".into(),
+        id: id(1),
+        ended: Ended {
+            outcome: Outcome::Done.into(),
+            ..Ended::default()
+        },
+    };
+    std::fs::write(folder.join("slack"), vec![1; 300_000]).unwrap();
+    fill(&folder.join("filler"));
+    std::fs::remove_file(folder.join("slack")).unwrap();
+    let let_go = Record::Settled(id(1));
+    assert!(is_full(
+        store
+            .write_with(&let_go, std::slice::from_ref(&done))
+            .map(|_| ())
+    ));
+    drop(store);
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    let (mut store, read) = Store::open(&body, room()).unwrap();
+    assert!(read.contains(&says), "let go before it was said");
+    assert!(store.write_with(&let_go, &[done]).unwrap());
+    let Found::Kept(events) = store.events(0, 100).unwrap() else {
+        panic!("the events are gone");
+    };
+    let is_said = |data: &Option<Data>| matches!(data, Some(Data::Said(_)));
+    assert!(events.iter().any(|event| is_said(&event.data)));
 }
 
 #[test]

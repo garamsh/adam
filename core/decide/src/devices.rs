@@ -116,6 +116,24 @@ impl Device {
     }
 }
 
+/// A device as the body shows it to who runs it.
+pub struct Shown<'a> {
+    /// The core's number, which lives for one run.
+    pub number: u32,
+    /// Its name in the unit.
+    pub name: &'a str,
+    pub kind: &'a adam_link::Kind,
+    /// The digest of the kind's package, where the kind is known.
+    pub digest: Option<[u8; 32]>,
+    pub values: &'a [u8],
+    pub limits: &'a Limits,
+    /// Names of the action types that cannot be taken back here, beyond what the kind says.
+    pub more_lasting: Vec<&'a str>,
+    pub epoch: u32,
+    /// An action on it is not refused for its being away.
+    pub reachable: bool,
+}
+
 /// How many bytes the words about these devices have.
 pub fn said(devices: &[Says]) -> usize {
     devices.iter().map(adam_link::Message::encoded_len).sum()
@@ -133,6 +151,31 @@ impl Core {
         self.devices
             .iter()
             .map(|(number, device)| (*number, device.unit.as_str(), device.name.as_str()))
+    }
+
+    /// Each unit that is registered, by its name, with its devices.
+    pub fn units(&self) -> impl Iterator<Item = (&str, Vec<Shown<'_>>)> {
+        self.units.keys().map(|unit| {
+            let of_unit = self.devices.iter().filter(|(_, d)| d.unit == *unit);
+            let shown = of_unit.map(|(number, device)| Shown {
+                number: *number,
+                name: &device.name,
+                kind: &device.kind,
+                digest: device.rules.as_ref().map(|rules| rules.digest),
+                values: &device.values,
+                limits: &device.limits,
+                more_lasting: device.rules.as_ref().map_or_else(Vec::new, |rules| {
+                    let numbers = device.limits.lasting.iter();
+                    let known = numbers.filter_map(|number| rules.actions.get(number));
+                    known.map(|action| action.rule.name.as_str()).collect()
+                }),
+                epoch: device.epoch,
+                reachable: device.number != 0
+                    && device.freeing.is_none()
+                    && matches!(device.state, DeviceState::Ready | DeviceState::Taken),
+            });
+            (unit.as_str(), shown.collect())
+        })
     }
 
     pub(crate) fn restore_unit(
@@ -271,7 +314,7 @@ impl Core {
                 "the kinds of the body are others now",
                 0,
             );
-            self.lost(link, crate::Lost::Left);
+            self.lost(link, crate::Lost::NewKinds);
         }
     }
 
@@ -459,6 +502,42 @@ impl Core {
         }
         self.send_waiting(&name);
         Ok(())
+    }
+
+    /// The spec names these parts and no other. The units of any other are taken out, and who uses them is told.
+    /// What another one remembers stays, as with [`Core::retire`]. Its way has to be closed before.
+    pub fn keep_parts(&mut self, named: &BTreeSet<&str>) {
+        self.parts = named.iter().map(|name| (*name).into()).collect();
+        let units = self.units.iter();
+        let gone: Vec<String> = units
+            .filter(|(_, of)| !named.contains(of.part.as_str()))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &gone {
+            let own = self.devices.iter().filter(|(_, of)| of.unit == *name);
+            let numbers: Vec<u32> = own.map(|(number, _)| *number).collect();
+            for number in &numbers {
+                if let Some(device) = self.devices.get_mut(number) {
+                    device.state = DeviceState::Gone;
+                }
+            }
+            self.tell(name);
+            self.units.remove(name);
+            for number in numbers {
+                self.close_pools_of(None, Some(number));
+                self.devices.remove(&number);
+                self.device_gone(name, number);
+            }
+            self.write(Record::Forgotten(name.clone()), Then::Nothing);
+        }
+        if !gone.is_empty() {
+            self.assign_holders();
+        }
+        let retired = self.memories.keys();
+        let retired = retired.filter(|part| !named.contains(part.as_str()));
+        for part in retired.cloned().collect::<Vec<_>>() {
+            self.retire(&part);
+        }
     }
 
     /// Forgets what is away until this batch has room: first devices of the unit that this session has not named,

@@ -2,7 +2,7 @@
 
 Governs how the contracts hold for bodies and brains that come later, and how they change.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Built are the contracts in `contract/proto/`, the conformance suites with their fakes, and what the table of [what was tried](#what-was-tried-and-what-is-not-carried-yet) names.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Built are the contracts in `contract/proto/`, the suites of the Link contract, and what the table of [what was tried](#what-was-tried-and-what-is-not-carried-yet) names.
 
 ## Current decisions
 
@@ -31,20 +31,20 @@ These rows are what the design intends with [the Link contract](link.md). The ne
 
 #### What was tried, and what is not carried yet
 
-Each row was walked through against the fields in `contract/proto/` at `d362f0cef450f2e686491346ed561a32eb33b7e7` and against the core, from the registration to the end of the connection. What is not carried can be added later without breaking a peer, since [a side sends what a later release added only when the other named it](#how-the-contracts-change).
+Each row was walked through against the fields in `contract/proto/` at `d362f0cef450f2e686491346ed561a32eb33b7e7` and against the core, from the registration to the end of the connection. The programs, tests and suites that the table names are those of v0.1.0, which are in the tree at `13501e0f844262c684f08c532ea78e7392464239` and, but for `tests/bot`, gone since. What is not carried can be added later without breaking a peer, since [a side sends what a later release added only when the other named it](#how-the-contracts-change).
 
 | To attach | Tried by | Not carried yet |
 |---|---|---|
-| MICA computer | `command` and `files`, by `parts/mica/tests` against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
+| MICA computer | `command` and `files`, by the tests of the MICA connection against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
 | PC sandbox | `tests/bot` | nothing |
 | Phone, a browser of its own | nothing | `touch` and `elements` |
 | A person's own PC | `command` and `files` in the PC sandbox | [`contained`](core.md#lasting-actions) |
 | Another VM or cloud sandbox | nothing | a key for a connection that speaks a protocol other than HTTP. An agent on a Unix socket of the machine can hold one |
-| Robot arm | a simulated arm, attached by a host, in `tests/arm` | a device file, such as a serial port, in the box of a plugin; a range of a field whose ends are not whole numbers |
+| Robot arm | a simulated arm, attached by a host | a device file, such as a serial port, in the box of a plugin; a range of a field whose ends are not whole numbers |
 | Humanoid | nothing | parts of one unit that several brains hold; one device of a unit registered without new numbers for the others |
-| Control model | a scripted brain that sends chunks, in `tests/arm` | a device file, such as that of a graphics card, in the box of a plugin |
+| Control model | a scripted brain that sends chunks to that arm | a device file, such as that of a graphics card, in the box of a plugin |
 | LLM behind an API | the LLM brain against a fake API, in `tests/bot` | nothing |
-| Realtime voice model | the voice brain with fake sound, in `tests/voice`: against a fake API in CI, and against the [real one](voice.md#how-it-is-tried) by hand | which of the tokens used were sound |
+| Realtime voice model | the voice brain with fake sound: against a fake API in CI, and against the real one by hand | which of the tokens used were sound |
 | A brain that grows and learns while it runs | the state and the list of devices, by the brains above | a kind that the brain learns while it runs: it names its kinds once, in its first message |
 | Several brains, fast and slow | two brains with a seat each, and the hand over by the spec, by the conformance suite of seats | `propose`, watching a device that another brain holds, the hand over by the holder, a text of a brain without the route of `host` |
 | A person's camera | nothing | the kind |

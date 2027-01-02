@@ -5,20 +5,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{
-    ActionEnded, ActionSent, Event, HaltState, InputTaken, Said, Spec, SpecChanged, UnitState,
+    ActionEnded, ActionSent, BodyHalted, Event, HaltState, HostCancel, HostSaid, Input as Taken,
+    InputTaken, LateAnswer, NotStarted, Said, Spec, SpecChanged, UnitState, input, late_answer,
 };
 use adam_contract::core::v1beta1::{
     ActionContent, Device, End, EndReason, KindVersion, Outcome, Trust,
 };
-use adam_contract::plugin::v1beta1::{
-    BodyHalted, HostCancel, HostSaid, Input as Taken, LateAnswer, NotStarted, input, late_answer,
-};
-use adam_contract::text::v1beta1::{Heard, Say};
+use adam_contract::text::v1beta2::{Heard, Say};
 use adam_core_decide::{ActionId, Event as Happened, Input, InputWhat, Record};
 use adam_link::{Message as _, Why, report};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-use super::StoreError;
+use super::{StoreError, forget};
 
 /// The largest event kept without a spec that says another, in bytes of all together.
 const MAX_BYTES: u64 = 1 << 30;
@@ -50,18 +48,29 @@ pub enum Found {
 
 pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
     match record {
-        Record::Halted(number) | Record::Resumed(number) => {
-            let (halted, resumed): (i64, i64) =
-                tx.query_row("SELECT halted, resumed FROM body", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
-            let is_halt = matches!(record, Record::Halted(_));
+        Record::Halted { number, .. } | Record::Resumed(number) => {
+            let (halted, resumed, mut by, mut reason): (i64, i64, String, String) = tx.query_row(
+                "SELECT halted, resumed, halted_by, reason FROM body",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+            let is_halt = matches!(record, Record::Halted { .. });
             let before = if is_halt { halted } else { resumed };
             // Given again after a full disk: it happened once.
             if number.cast_signed() <= before {
                 return Ok(());
             }
+            if let Record::Halted {
+                by: said_by,
+                reason: said_why,
+                ..
+            } = record
+            {
+                (by, reason) = (said_by.clone(), said_why.clone());
+            }
             let halt = HaltState {
+                by,
+                reason,
                 halted: is_halt,
                 number: halted.cast_unsigned().max(*number),
                 ..HaltState::default()
@@ -169,6 +178,16 @@ fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
 /// The events of what happened to actions.
 pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), StoreError> {
     for one in all {
+        // It can come after its conversation was forgotten, and holds what was said or done in it.
+        let id = match one {
+            Happened::Sent { act, .. } => act.key.map(ActionId::from),
+            Happened::Ended { id, .. } | Happened::NotStarted { id, .. } => Some(*id),
+        };
+        if let Some(id) = id
+            && forget::is_forgotten(tx, id.origin)?
+        {
+            continue;
+        }
         match one {
             Happened::Sent {
                 by,
@@ -202,7 +221,6 @@ pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), Sto
                     } else {
                         act.arguments.clone().into()
                     },
-                    observation: 0,
                 };
                 let sent = ActionSent {
                     brain: by.clone(),
@@ -257,6 +275,13 @@ pub(super) fn says(tx: &Connection, event: &Happened, id: ActionId) -> Result<bo
     };
     let is_it = act.key.is_some_and(|key| ActionId::from(key) == id);
     Ok(is_it && r#type == "say" && unit.split('/').next() == speaker(tx)?.as_deref())
+}
+
+/// Whether the action `id` says something to the owner that is not there as a whole yet.
+pub(super) fn is_being_said(tx: &Connection, id: ActionId) -> Result<bool, StoreError> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM speech WHERE origin = ?1 AND number = ?2)";
+    let of = (id.origin.cast_signed(), id.number.cast_signed());
+    Ok(tx.query_row(sql, of, |row| row.get(0))?)
 }
 
 /// The part whose devices take what is said to the owner.
@@ -320,7 +345,7 @@ fn action_ended(
 }
 
 /// The key as the body contract writes it.
-fn repeat_key(id: ActionId) -> String {
+pub(crate) fn repeat_key(id: ActionId) -> String {
     format!("{:016x}-{}", id.origin, id.number)
 }
 
@@ -385,7 +410,12 @@ fn known(tx: &Transaction<'_>, unit: &str) -> Result<bool, StoreError> {
 }
 
 /// Writes one event and lets go of the oldest that are past what is kept. The newest is always kept.
-fn add(tx: &Transaction<'_>, source: &str, name: &str, data: Data) -> Result<(), StoreError> {
+pub(super) fn add(
+    tx: &Transaction<'_>,
+    source: &str,
+    name: &str,
+    data: Data,
+) -> Result<(), StoreError> {
     let ns = now_ns();
     let event = Event {
         source: source.to_owned(),

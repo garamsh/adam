@@ -6,7 +6,7 @@ use adam_sdk::kinds::files::Reason;
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 
-use super::{Files, Refused, Root, Stop};
+use super::{Files, Refused, Root, Stop, stop};
 
 /// Opens a folder to walk through it, which takes no right to read it.
 const WALK: OFlags = OFlags::PATH.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
@@ -84,10 +84,12 @@ pub(super) fn step(folder: &Folder, name: &str, make: bool) -> Result<Folder, St
     loop {
         let info = match look(folder, name) {
             Err(stop) if stop.is_missing() && make => {
+                stop::at("folder.before");
                 match fs::mkdirat(folder, name, Mode::from_raw_mode(0o777)) {
                     Ok(()) | Err(Errno::EXIST) => folder.sync()?,
                     Err(errno) => return Err(errno.into()),
                 }
+                stop::at("folder.after");
                 continue;
             }
             looked => looked?,
@@ -123,6 +125,7 @@ impl Place<'_> {
     /// Opens the folder that holds the last part, or with `whole` the place itself. With `make` it
     /// makes the folders that are not there.
     pub(super) fn open(&self, whole: bool, make: bool) -> Result<Folder, Stop> {
+        stop::watch(std::path::Path::new(&self.root.path));
         let mut folder = Folder {
             fd: fs::open(self.root.path.as_str(), WALK, Mode::empty())?,
             path: self.root.path.clone(),
