@@ -1,13 +1,17 @@
 # alive <command folder>: whether the supervisor that wrote its number there still lives. Process
-# numbers are used again, so its start time and the boot id count too.
+# numbers are used again, so its start time and the boot id count too. One that has ended and that
+# nobody has collected does not live: it keeps its number where the first process of the computer
+# collects none.
 alive() {
     read -r pid started boot <<END
 $(first "$1/supervisor")
 END
     case $pid in "" | *[!0-9]*) return 1 ;; esac
     read -r now </proc/sys/kernel/random/boot_id
-    [ "$boot" = "$now" ] &&
-        [ "$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20)" = "$started" ]
+    [ "$boot" = "$now" ] || return 1
+    stat=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null)
+    case $stat in "" | [ZXx]*) return 1 ;; esac
+    [ "$(echo "$stat" | cut -d' ' -f20)" = "$started" ]
 }
 
 # running <command folder>: group_runs for the group `pgid` names there. It does not ask the
