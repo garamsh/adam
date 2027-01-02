@@ -3,18 +3,26 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Whether the samples level off: the mean of the last quarter is at most a fifth above that of the
 /// second. The first quarter is left out as the start.
 pub fn levels_off(samples: &[u64]) -> bool {
+    quarters(samples).is_some_and(|(early, late)| late <= early + early / 5)
+}
+
+/// The means of the second and of the last quarter, `None` for fewer than four samples.
+pub fn quarters(samples: &[u64]) -> Option<(u64, u64)> {
     let quarter = samples.len() / 4;
     if quarter == 0 {
-        return false;
+        return None;
     }
     let mean = |part: &[u64]| part.iter().sum::<u64>() / part.len() as u64;
-    let early = mean(&samples[quarter..2 * quarter]);
-    mean(&samples[samples.len() - quarter..]) <= early + early / 5
+    Some((
+        mean(&samples[quarter..2 * quarter]),
+        mean(&samples[samples.len() - quarter..]),
+    ))
 }
 
 /// The resident memory in KiB and the open files of one process.
@@ -46,19 +54,26 @@ pub fn describe(pid: i32) -> String {
     parts.join(" ")
 }
 
-/// The bytes of the files below `folder`. One that goes away while it is looked at counts nothing.
-pub fn disk(folder: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(folder) else {
+/// The bytes of one inode on the disk.
+const INODE: u64 = 256;
+
+/// What `path` and all below it take on the disk: the blocks of each entry and its inode, so that
+/// also what has no content counts. One that goes away while it is looked at counts nothing.
+pub fn disk(path: &Path) -> u64 {
+    let Ok(of) = fs::symlink_metadata(path) else {
         return 0;
     };
-    entries
+    let own = of.blocks() * 512 + INODE;
+    if !of.is_dir() {
+        return own;
+    }
+    let below: u64 = fs::read_dir(path)
+        .into_iter()
         .flatten()
-        .map(|entry| match entry.metadata() {
-            Ok(of) if of.is_dir() => disk(&entry.path()),
-            Ok(of) if of.is_file() => of.len(),
-            _ => 0,
-        })
-        .sum()
+        .flatten()
+        .map(|entry| disk(&entry.path()))
+        .sum();
+    own + below
 }
 
 #[cfg(test)]
@@ -86,6 +101,18 @@ mod tests {
         steady[0] = 10;
 
         assert!(levels_off(&steady));
+    }
+
+    #[test]
+    fn a_link_without_a_block_of_its_own_takes_room() {
+        let folder = std::env::temp_dir().join(format!("adam-disk-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let before = disk(&folder);
+
+        std::os::unix::fs::symlink("kept", folder.join("entry")).unwrap();
+
+        assert!(disk(&folder) >= before + INODE);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

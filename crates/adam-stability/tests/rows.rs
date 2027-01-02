@@ -41,14 +41,21 @@ on_one_body!(
     a_plugin_hangs,
     the_core_hangs,
     halt,
-    the_models_api_fails,
-    a_long_run
+    the_models_api_fails
 );
+
+#[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
+async fn a_long_run() -> Row {
+    let mut body = started(Setup::ShortKeep)?;
+    let row = in_time(rows::a_long_run(&mut body)).await;
+    rows::explained(&mut body, row).await
+}
 
 /// Fails a row that takes far longer than it can, so that the run goes on and says what it saw.
 async fn in_time(row: impl Future<Output = Row>) -> Row {
-    // The long run of the full form takes three days.
-    let limit = times(Duration::from_secs(600), Duration::from_secs(80 * 3600));
+    // A row of the full form fits one job of CI, which has 6 h.
+    let limit = times(Duration::from_secs(600), Duration::from_secs(6 * 3600));
     match timeout(limit, row).await {
         Ok(row) => row,
         Err(_) => Err(format!("the row did not end within {limit:?}").into()),

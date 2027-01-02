@@ -62,11 +62,17 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 | The model's API fails | the fake API gives 429, 500, 529, a stream cut in the middle and no answer | the work goes on when the API is back, and no action was sent from a cut answer |
 | The network is cut | the link to the computer is cut for 5 s, 60 s and 10 min during a command | the command went on, its end and all of its output arrive after the cut, and it did not run twice. `uncertain` counts as a failure here, since the computer never stopped |
 | Disk full | the body's disk is filled, then freed | nothing that was accepted is lost, the ends of the running commands neither; new input is refused, `halt` works, and the work goes on without help when there is room |
-| Long run | 72 h of the script, with an idle body stopped and started every hour | memory, open files and disk use level off, and no process is left over |
+| [Long run](#the-long-run) | 4 h of the script, with an idle body stopped and started every hour and finished commands and calls kept for 30 min | memory, open files, disk use, what the launcher keeps of commands and the core's journal level off, and no process is left over |
 | A real bot | one cluster bot for 7 days with a real model | no person had to restart it, and no work was lost |
 
 - 300 kills of one target with no failure mean that its true rate is under 1% with 95% confidence (3 / 300). Random moments miss a short gap between two writes; the row "at each write" is there for those.
 - CI runs each test in a short form for every pull request that touches code. The full numbers are run on the commit that is released.
+
+### The long run
+
+- **Why hours are enough.** The body is started again every hour, so memory and open files show between two starts what they would show in any longer run. What adds up is what stays on the disk, and that stops growing once the oldest of it is older than the time for which things are kept.
+- **Why that time is set.** It is 7 days by default, which no run on a hosted runner reaches. The row makes it 30 min and runs for eight times as long, so that the deleting is part of what passes: without it what is kept grows to the end.
+- **What levels off means.** The mean of the last quarter of the samples is at most a fifth above that of the second. The disk is counted as the blocks and inodes it takes, since most of what is kept has no content.
 
 ## Rationale
 

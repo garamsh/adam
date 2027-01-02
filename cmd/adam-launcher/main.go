@@ -63,6 +63,7 @@ func run(args []string) (err error) {
 	named := map[int]bool{}
 	maxBoxes := flags.Int("max-boxes", launcher.DefaultMaxBoxes, "how many commands (`count`) run at the same time")
 	maxOutput := flags.Int64("max-output", launcher.DefaultMaxOutput, "from how many `bytes` of output of commands that are not forgotten on no new one starts")
+	keptFor := flags.Int64("keep-for", int64(launcher.DefaultKeptFor/time.Second), "for how many `seconds` the name and the output of a forgotten command are kept")
 	wrappers := flags.String("wrappers", "", "`folder` that has one for each plugin container; the launcher then starts plugins through the wrappers of a Pod, and no box")
 	var tools box.Tools
 	flags.StringVar(&tools.Bubblewrap, "bwrap", "", "`path` of bubblewrap, where it is in no folder of the system")
@@ -79,8 +80,8 @@ func run(args []string) (err error) {
 	if *folder == "" || flags.NArg() > 0 {
 		return errors.New("it takes --dir and other flags alone, and --dir has to be there")
 	}
-	if *maxBoxes < 1 || *maxOutput < 1 {
-		return errors.New("--max-boxes and --max-output are 1 or more")
+	if *maxBoxes < 1 || *maxOutput < 1 || *keptFor < 1 {
+		return errors.New("--max-boxes, --max-output and --keep-for are 1 or more")
 	}
 	named[*parent] = true
 	closeUnnamed(came, named)
@@ -116,7 +117,8 @@ func run(args []string) (err error) {
 	}
 	defer closeGateway()
 	service, err := launcher.NewService(ctx, launcher.Config{
-		Gateway: gateway, Folder: body, Secrets: secrets, Maker: maker, Parent: commandLine, MaxBoxes: *maxBoxes, MaxOutput: *maxOutput, Log: log,
+		Gateway: gateway, Folder: body, Secrets: secrets, Maker: maker, Parent: commandLine, MaxBoxes: *maxBoxes, MaxOutput: *maxOutput,
+		KeptFor: time.Duration(*keptFor) * time.Second, Log: log,
 	})
 	if err != nil {
 		return err

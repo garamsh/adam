@@ -15,6 +15,7 @@ pub mod spec;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use prost::Message;
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
@@ -173,12 +174,17 @@ pub struct Effects {
     pub started: Vec<Started>,
 }
 
+/// For how long the key of a host's call stands for it, when nothing else is said.
+pub const KEYS_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 /// How a journal is opened.
 pub struct Options {
     /// Bytes set aside for ends.
     pub reserve_bytes: u64,
     /// Bytes set aside for halts and cancels alone.
     pub stop_reserve_bytes: u64,
+    /// For how long the key of a host's call stands for it.
+    pub keys_kept: Duration,
     /// Told of each write. `None`: the body's `stop/core/stop-at` file says where to stop.
     #[cfg(feature = "stop-points")]
     pub stops: Option<Box<dyn Stops>>,
@@ -189,6 +195,7 @@ impl Default for Options {
         Self {
             reserve_bytes: 32 * 1024 * 1024,
             stop_reserve_bytes: 4 * 1024 * 1024,
+            keys_kept: KEYS_KEPT,
             #[cfg(feature = "stop-points")]
             stops: None,
         }
@@ -264,6 +271,8 @@ pub struct Journal {
     points: Points,
     /// Whether something new was refused for want of room, and no room was seen since.
     refused: bool,
+    /// `Options::keys_kept` in nanoseconds.
+    keys_kept_ns: i64,
     /// The sendings that a connection said run, since it last registered their unit.
     answered: BTreeSet<(String, RepeatKey, u32)>,
     /// How far the outputs that flow got, as far as it was told. Not on the disk, since none goes on
@@ -330,6 +339,7 @@ impl Journal {
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
             points,
             refused: false,
+            keys_kept_ns: i64::try_from(options.keys_kept.as_nanos()).unwrap_or(i64::MAX),
             answered: BTreeSet::new(),
             reached: BTreeMap::new(),
         };

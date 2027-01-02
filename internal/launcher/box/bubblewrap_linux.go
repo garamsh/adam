@@ -398,7 +398,7 @@ func Memory(content []byte) (*os.File, error) {
 
 // Kill ends a box at once with all its processes, also when its supervisor does not answer.
 func (r Record) Kill() error {
-	pid, err := r.supervisor()
+	pid, err := r.Supervisor()
 	if err != nil || pid == 0 {
 		return err
 	}
@@ -411,7 +411,7 @@ func (r Record) Kill() error {
 	}
 	defer unix.Close(fd)
 	// The number may have gone to another process before it was opened.
-	if again, err := r.supervisor(); err != nil || again != pid {
+	if again, err := r.Supervisor(); err != nil || again != pid {
 		return err
 	}
 	if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {

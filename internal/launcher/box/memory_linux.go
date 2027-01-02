@@ -22,7 +22,7 @@ type memory struct {
 
 // watchMemory returns nil when the supervisor does not run or the box has no control group of its own.
 func (r Record) watchMemory() *memory {
-	pid, err := r.supervisor()
+	pid, err := r.Supervisor()
 	if err != nil || pid == 0 {
 		return nil
 	}
