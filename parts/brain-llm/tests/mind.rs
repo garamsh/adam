@@ -71,6 +71,8 @@ impl World {
                 max_time: Duration::ZERO,
                 max_command: Duration::ZERO,
                 results_folder: String::new(),
+                programs: Vec::new(),
+                visible_tools: Vec::new(),
                 price: [1_000_000; 4],
                 parts_wait: Duration::from_secs(10),
             },
@@ -239,6 +241,7 @@ impl World {
                             outcome: Outcome::Done,
                             text: String::new(),
                             detail: detail.to_vec(),
+                            trusted: false,
                         };
                         self.sent.push(intent.key.clone());
                         self.done.insert(intent.key.clone(), news.clone());
@@ -254,6 +257,7 @@ impl World {
                             outcome: Outcome::Stopped,
                             text: "cancelled".to_owned(),
                             detail: Vec::new(),
+                            trusted: false,
                         };
                         self.done.insert(key.clone(), news.clone());
                         events.push_back(Event::Acted { key, news });

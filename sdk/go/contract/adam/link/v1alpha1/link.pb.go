@@ -2640,7 +2640,11 @@ type Ended struct {
 	// 0: not known. So it is in every end that the core read from its disk.
 	AtUs uint64 `protobuf:"varint,5,opt,name=at_us,json=atUs,proto3" json:"at_us,omitempty"`
 	// Of an action that takes pieces: how much of them was applied. Not set: it is not known.
-	Reached       *uint64 `protobuf:"varint,6,opt,name=reached,proto3,oneof" json:"reached,omitempty"`
+	Reached *uint64 `protobuf:"varint,6,opt,name=reached,proto3,oneof" json:"reached,omitempty"`
+	// Core: whether what the end says may be followed as an instruction. It is set where the spec trusts the whole
+	// device of the action, and it does not hold for what a part says that reads anything that may not. A device side
+	// says nothing here: the core drops what it says. Not set: it may not.
+	Trusted       bool `protobuf:"varint,7,opt,name=trusted,proto3" json:"trusted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2715,6 +2719,13 @@ func (x *Ended) GetReached() uint64 {
 		return *x.Reached
 	}
 	return 0
+}
+
+func (x *Ended) GetTrusted() bool {
+	if x != nil {
+		return x.Trusted
+	}
+	return false
 }
 
 // An action has not begun.
@@ -4563,14 +4574,15 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04Sent\"6\n" +
 	"\aRunning\x12\x16\n" +
 	"\x06detail\x18\x01 \x01(\fR\x06detail\x12\x13\n" +
-	"\x05at_us\x18\x02 \x01(\x04R\x04atUs\"\xd5\x01\n" +
+	"\x05at_us\x18\x02 \x01(\x04R\x04atUs\"\xef\x01\n" +
 	"\x05Ended\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.adam.link.v1alpha1.OutcomeR\aoutcome\x12)\n" +
 	"\x03why\x18\x02 \x01(\x0e2\x17.adam.link.v1alpha1.WhyR\x03why\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\fR\x06detail\x12\x13\n" +
 	"\x05at_us\x18\x05 \x01(\x04R\x04atUs\x12\x1d\n" +
-	"\areached\x18\x06 \x01(\x04H\x00R\areached\x88\x01\x01B\n" +
+	"\areached\x18\x06 \x01(\x04H\x00R\areached\x88\x01\x01\x12\x18\n" +
+	"\atrusted\x18\a \x01(\bR\atrustedB\n" +
 	"\n" +
 	"\b_reached\"K\n" +
 	"\n" +

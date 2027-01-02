@@ -46,7 +46,7 @@ COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alp
 	speaker/v1alpha1 text/v1beta1 tools/v1alpha1
 # The same kinds in their forms of the Link contract, whose packages are in the crate adam-kinds.
 LINK_KINDS := command/v1beta2 files/v1beta2 keyboard/v1alpha2 microphone/v1alpha2 monitor/v1alpha2 pointer/v1alpha2 \
-	speaker/v1alpha2 text/v1beta2 tools/v1alpha2
+	speaker/v1alpha2 text/v1beta2 tools/v1alpha2 skills/v1alpha1
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked
@@ -316,6 +316,7 @@ package: fetch-sluice
 	$(call program,parts/brain-llm,adam-brain-llm,adam-brain-llm,adam-brain-llm)
 	$(call program,parts/mica,adam-mica-link,adam-mica-link,adam-mica)
 	$(call program,parts/tools,adam-tools,adam-tools,adam-tools)
+	$(call program,parts/skills,adam-skills,adam-skills,adam-skills)
 	$(call program,parts/sandbox,adam-sandbox,adam-sandbox,adam-sandbox)
 	$(call program,parts/host,adam-host,adam-host,adam-host)
 	cp target/sluice/sluice $(STAGE)/libexec/adam/
@@ -373,7 +374,7 @@ package-check:
 
 # What a body in a cluster starts (packaging/deploy/pod.yaml, and the programs that a spec names): the packages and
 # the image have to hold each.
-BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools adam-sandbox adam-host
+BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools adam-skills adam-sandbox adam-host
 
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
 STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \

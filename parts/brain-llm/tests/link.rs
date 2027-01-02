@@ -9,6 +9,7 @@ use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, Said};
 use adam_brain_llm::provider::{Call, Reply, Stop, Usage};
 use adam_brain_llm::{given, serve};
 use adam_contract::text::v1beta1::{Attachment, Heard, Say};
+use adam_kinds::skills;
 use adam_kinds::tools::{Tool, ToolList};
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
@@ -266,6 +267,8 @@ fn two_calls() -> Vec<(u64, Vec<u8>)> {
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
         results_folder: String::new(),
+        programs: Vec::new(),
+        visible_tools: Vec::new(),
         price: [0; 4],
         parts_wait: Duration::from_secs(10),
     });
@@ -475,6 +478,8 @@ async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
         results_folder: String::new(),
+        programs: Vec::new(),
+        visible_tools: Vec::new(),
         price: [0; 4],
         parts_wait: Duration::from_secs(10),
     });
@@ -564,4 +569,77 @@ async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
 #[tokio::test]
 async fn asks_the_model_once_a_halt_that_it_started_in_is_over() -> Result<(), Failed> {
     against(halted_then_resumed).await
+}
+
+/// A source of skills of the device `number`, and its list with one skill of the id `id`.
+fn source(number: u32, name: &str, kind: &str) -> wire::Device {
+    wire::Device {
+        number,
+        name: name.to_owned(),
+        kind: Some(wire::Kind {
+            name: kind.to_owned(),
+            ..wire::Kind::default()
+        }),
+        state: wire::DeviceState::Ready.into(),
+        epoch: 1,
+        ..wire::Device::default()
+    }
+}
+
+fn list(device: u32, id: &str, trusted: bool) -> W {
+    let list = skills::SkillList {
+        skills: vec![skills::Skill {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            summary: "For it.".to_owned(),
+            from: "folder".to_owned(),
+        }],
+        ..skills::SkillList::default()
+    };
+    W::Event(wire::Event {
+        device,
+        stream: skills::stream::SKILLS,
+        sequence: 1,
+        at_us: 1000,
+        trusted,
+        data: list.encode_to_vec(),
+        ..wire::Event::default()
+    })
+}
+
+async fn two_sources(core: &mut Socket) -> Result<(), Failed> {
+    start(core).await?;
+    let kind = skills::KIND.name;
+    core.say(W::Register(wire::Register {
+        devices: vec![
+            source(9, "ours.skills", kind),
+            source(10, "theirs.skills", kind),
+        ],
+        ..wire::Register::default()
+    }))
+    .await?;
+    core.say(list(9, "kept", true)).await?;
+    core.say(list(10, "dropped", false)).await?;
+    let heard = Heard {
+        text: "go".to_owned(),
+        ..Heard::default()
+    };
+    core.say(input(1, wire::input::What::Said(heard.encode_to_vec())))
+        .await?;
+    let prefix = |word: &W| match word {
+        W::Keep(keep) => String::from_utf8_lossy(&keep.data).contains("\"Prefix\""),
+        _ => false,
+    };
+    let W::Keep(keep) = core.keeps_until(prefix).await? else {
+        return Err("no start".into());
+    };
+    let start = String::from_utf8_lossy(&keep.data).into_owned();
+    assert!(start.contains("ours__kept"), "{start}");
+    assert!(!start.contains("dropped"), "{start}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_skills_of_a_trusted_source_are_named() -> Result<(), Failed> {
+    against(two_sources).await
 }

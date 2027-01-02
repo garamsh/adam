@@ -14,6 +14,7 @@ pub mod command;
 pub mod core;
 pub mod device;
 pub mod files;
+pub mod skills;
 pub mod tools;
 pub mod user;
 

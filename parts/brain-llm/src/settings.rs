@@ -134,17 +134,19 @@ pub fn given(part: Part) -> Result<Given, SettingsError> {
         };
         map.end()?;
     }
-    // The address of the model's API is read where the API is set up.
-    let address = settings.left.remove("base_url");
+    // The address of the model's API is read where the API is set up, and the names where the mind is.
+    let named: Vec<(String, Value)> = ["base_url", "programs", "visible_tools"]
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), settings.left.remove(name)?.clone())))
+        .collect();
     // How long the brain waits for its parts is read where it is set up. 0: not said.
     let parts_wait = settings.number::<u32>("parts_wait_ms")?;
     settings.end()?;
-    let address = address.map(|address| ("base_url".to_owned(), address.clone()));
     let parts_wait = (parts_wait > 0).then(|| {
         let ms = Value::Number(f64::from(parts_wait));
         ("parts_wait_ms".to_owned(), ms)
     });
-    let rest = address.into_iter().chain(parts_wait);
+    let rest = named.into_iter().chain(parts_wait);
     Ok(Given {
         plugin: part.name,
         settings: rest.collect(),

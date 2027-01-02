@@ -175,6 +175,31 @@ pub mod pointer {
     }
 }
 
+/// The kind `skills`: texts that say how a piece of work is done.
+pub mod skills {
+    pub use crate::generated::adam::skills::v1alpha1::*;
+
+    /// The kind.
+    pub const KIND: crate::Common = crate::Common {
+        name: "adam.garam.sh/skills/v1alpha1",
+        minor: 0,
+        digest: crate::digests::SKILLS,
+        package: include_bytes!("../packages/skills.v1alpha1.binpb"),
+    };
+
+    /// Numbers of the action types (`Act.type`).
+    pub mod action {
+        /// The action `read`.
+        pub const READ: u32 = 1;
+    }
+
+    /// Numbers of the streams (`Event.stream`).
+    pub mod stream {
+        /// The stream `skills`.
+        pub const SKILLS: u32 = 1;
+    }
+}
+
 /// The kind `speaker`: where a brain makes sound.
 pub mod speaker {
     pub use crate::generated::adam::speaker::v1alpha2::*;
@@ -239,13 +264,14 @@ pub mod tools {
 }
 
 /// Each common kind.
-pub const ALL: [Common; 9] = [
+pub const ALL: [Common; 10] = [
     command::KIND,
     files::KIND,
     keyboard::KIND,
     microphone::KIND,
     monitor::KIND,
     pointer::KIND,
+    skills::KIND,
     speaker::KIND,
     text::KIND,
     tools::KIND,

@@ -30,6 +30,8 @@ pub fn config() -> Config {
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
         results_folder: String::new(),
+        programs: Vec::new(),
+        visible_tools: Vec::new(),
         price: [0; 4],
         parts_wait: Duration::from_secs(10),
     }
@@ -135,6 +137,10 @@ impl Driver {
     }
     /// Starts a new mind from what is written so far.
     pub fn restart(&mut self, config: Config) {
+        self.restart_with(config, devices());
+    }
+    /// Starts again on a body that has `there`.
+    pub fn restart_with(&mut self, config: Config, there: Vec<Dev>) {
         let records: Vec<(u64, Vec<u8>)> = (self.log.iter())
             .filter_map(|effect| match effect {
                 Effect::Write { number, data, .. } => Some((*number, data.clone())),
@@ -150,7 +156,7 @@ impl Driver {
             self.ev(Event::Record { number, data });
         }
         self.ev(Event::CaughtUp);
-        self.ev(Event::Devices(devices()));
+        self.ev(Event::Devices(there));
     }
     pub fn words(&mut self, n: u64, t: &str) {
         self.ev(Event::Input {
@@ -204,6 +210,7 @@ impl Driver {
                 outcome,
                 text: String::new(),
                 detail,
+                trusted: false,
             },
         })
     }

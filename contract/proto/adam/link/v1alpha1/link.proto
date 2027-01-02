@@ -508,6 +508,10 @@ message Ended {
   uint64 at_us = 5;
   // Of an action that takes pieces: how much of them was applied. Not set: it is not known.
   optional uint64 reached = 6;
+  // Core: whether what the end says may be followed as an instruction. It is set where the spec trusts the whole
+  // device of the action, and it does not hold for what a part says that reads anything that may not. A device side
+  // says nothing here: the core drops what it says. Not set: it may not.
+  bool trusted = 7;
 }
 
 // An action has not begun.
