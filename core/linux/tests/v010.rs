@@ -38,6 +38,7 @@ async fn the_client_of_v0_1_0_talks_to_the_core() {
     let brain = Plugin {
         name: "llm".to_owned(),
         key: "model".to_owned(),
+        remembers: true,
         ..Plugin::default()
     };
     let spec = Spec {
