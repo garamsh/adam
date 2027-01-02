@@ -117,6 +117,27 @@ pub struct Limits {
     pub must_rearm: bool,
     pub max_open_actions: u32,
     pub max_ahead: u64,
+    /// From a stop or a lost session it is in its safe state within this time. 0: it has nothing
+    /// that moves. Said over the Link contract alone, as the two below are.
+    pub safe_within_ms: u64,
+    /// When the program that gives it dies or hangs, it is in its safe state within this time, by
+    /// something that needs neither. 0: nothing does that, or nobody knows; an action that needs a
+    /// guard is then not started.
+    pub dead_within_ms: u64,
+    /// What does that.
+    pub guard: Option<Guard>,
+}
+
+/// What makes a device safe when the program that gives it is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guard {
+    /// The device itself, when it hears nothing for a time. Said only when the time was read back
+    /// from the device in this session.
+    DeviceTimeout,
+    /// A circuit that takes the enable line away when the pulses of the program end.
+    EnableCircuit,
+    /// The watchdog of the chip that the program runs on, whose reset leaves the outputs safe.
+    ChipWatchdog,
 }
 
 impl Limits {
@@ -136,6 +157,7 @@ impl Limits {
             must_rearm: limits.must_rearm,
             max_open_actions: limits.max_open_actions,
             max_ahead: limits.max_ahead,
+            ..Self::default()
         }
     }
 }

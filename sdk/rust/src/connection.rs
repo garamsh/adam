@@ -845,9 +845,27 @@ impl Connection {
     ///
     /// When the core is lost.
     pub async fn stopped(&mut self, epoch: u64, unsure: Unsure) -> Result<(), SessionError> {
+        self.stopped_unsure_of(epoch, unsure, &[]).await
+    }
+
+    /// As [`Connection::stopped`], and names the devices that did not confirm that they are still,
+    /// with an action or without one. Only the Link contract can say that.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, or a device is named to a core of today's contract.
+    pub async fn stopped_unsure_of(
+        &mut self,
+        epoch: u64,
+        unsure: Unsure,
+        devices: &[u32],
+    ) -> Result<(), SessionError> {
         match &mut self.0 {
-            Carried::Present(present) => present.stopped(epoch, unsure).await,
-            Carried::Words(words) => words.stopped(epoch, unsure).await,
+            Carried::Present(present) if devices.is_empty() => present.stopped(epoch, unsure).await,
+            Carried::Present(_) => Err(SessionError::Misuse(
+                "the contract of today cannot name a device that did not confirm",
+            )),
+            Carried::Words(words) => words.stopped(epoch, unsure, devices).await,
         }
     }
 

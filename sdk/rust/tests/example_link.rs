@@ -11,6 +11,9 @@ use std::time::Duration;
 use adam_contract::command::v1beta1::Start;
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
+use adam_sdk::connection::{Connection, Event, Program, Unsure};
+use adam_sdk::device::{Guard, Kind, Limits, Offer, Unit};
+use adam_sdk::kinds::command;
 use adam_sdk::link::Link;
 use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -231,5 +234,76 @@ async fn a_new_session_stops_what_ran_and_offers_the_unit_again() -> Result<(), 
         return Err("no end".into());
     };
     assert_eq!(ended.why(), wire::Why::SenderGone);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_guard_and_a_device_that_did_not_confirm_are_said() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let part = tokio::spawn(async move {
+        let program = Program {
+            name: "arm".to_owned(),
+            version: "0".to_owned(),
+        };
+        let kind = Kind::common(command::KIND).map_err(|error| error.to_string())?;
+        let mut connection = Connection::open(end, program, vec![kind]).await?;
+        connection
+            .register(Unit {
+                devices: vec![Offer {
+                    number: 1,
+                    name: "shell".to_owned(),
+                    kind: command::KIND.to_owned(),
+                    limits: Limits {
+                        dead_within_ms: 20,
+                        guard: Some(Guard::ChipWatchdog),
+                        ..Limits::default()
+                    },
+                    ..Offer::default()
+                }],
+                ..Unit::default()
+            })
+            .await?;
+        loop {
+            if let Event::Halt { epoch } = connection.next().await? {
+                connection
+                    .stopped_unsure_of(epoch, Unsure::default(), &[1])
+                    .await?;
+            }
+        }
+        #[expect(unreachable_code, reason = "it names the error of the loop")]
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    });
+
+    let W::Hello(_) = core.sure.hear().await? else {
+        return Err("no hello".into());
+    };
+    core.sure
+        .say(W::Hello(wire::Hello {
+            versions: vec![1],
+            max_word: 1 << 20,
+            lost_after_ms: 60_000,
+            ..wire::Hello::default()
+        }))
+        .await?;
+    let W::Register(register) = core.sure.hear().await? else {
+        return Err("no unit".into());
+    };
+    let limits = register.devices.first().and_then(|d| d.limits.as_ref());
+    let limits = limits.ok_or("no limits")?;
+    assert_eq!(
+        (limits.dead_within_ms, limits.guard()),
+        (20, wire::Guard::ChipWatchdog)
+    );
+    core.urgent
+        .say(W::Stop(wire::Stop {
+            what: None,
+            epoch: 2,
+        }))
+        .await?;
+    let W::Stopped(stopped) = core.urgent.hear().await? else {
+        return Err("no stopped".into());
+    };
+    assert_eq!(stopped.unsure_devices, [1]);
+    part.abort();
     Ok(())
 }

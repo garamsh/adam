@@ -20,7 +20,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use super::{Action, Event, Piece, Program, Sending, Unsure};
-use crate::device::{Kind, Mark, Observation, Reach, Seen, State, Unit};
+use crate::device::{Guard, Kind, Mark, Observation, Reach, Seen, State, Unit};
 use crate::end::{End, Outcome, Why};
 use crate::key::{Key, Origin};
 use crate::moment::Moment;
@@ -37,6 +37,7 @@ const HELLO_EVERY: Duration = Duration::from_secs(1);
 const WELCOME_WITHIN: Duration = Duration::from_secs(30);
 /// Most keys that one `Stopped` names.
 const MOST_UNSURE: usize = 8;
+const MOST_UNSURE_DEVICES: usize = 64;
 /// The room of a device that says none: actions that the core has not settled.
 const OPEN_WHERE_NOT_SAID: u32 = 64;
 
@@ -725,7 +726,11 @@ impl Connection {
                         max_arguments: MAX_WORD / 2,
                         must_rearm: offer.limits.must_rearm,
                         lasting,
-                        ..wire::Limits::default()
+                        safe_within_ms: u32::try_from(offer.limits.safe_within_ms)
+                            .unwrap_or(u32::MAX),
+                        dead_within_ms: u32::try_from(offer.limits.dead_within_ms)
+                            .unwrap_or(u32::MAX),
+                        guard: guard(offer.limits.guard).into(),
                     }),
                     generation,
                     state: wire::DeviceState::Ready.into(),
@@ -1117,12 +1122,21 @@ impl Connection {
         Ok(())
     }
 
-    pub(super) async fn stopped(&mut self, epoch: u64, unsure: Unsure) -> Result<(), SessionError> {
+    pub(super) async fn stopped(
+        &mut self,
+        epoch: u64,
+        unsure: Unsure,
+        devices: &[u32],
+    ) -> Result<(), SessionError> {
         let mut keys = Vec::with_capacity(unsure.actions.len());
         for (action, _) in &unsure.actions {
             keys.push(wire_key(id(action)?));
         }
         let epoch = u32::try_from(epoch).map_err(|_| SessionError::Misuse("an epoch not heard"))?;
+        if devices.len() > MOST_UNSURE_DEVICES {
+            return Err(SessionError::Misuse("too many devices to name"));
+        }
+        let mut unsure_devices = devices.to_vec();
         let mut rest = keys.as_slice();
         loop {
             let (part, after) = rest.split_at(rest.len().min(MOST_UNSURE));
@@ -1131,7 +1145,8 @@ impl Connection {
                 epoch,
                 unsure: part.to_vec(),
                 more: !rest.is_empty(),
-                unsure_devices: Vec::new(),
+                // With the first one.
+                unsure_devices: std::mem::take(&mut unsure_devices),
             };
             self.reporter.say_urgent(W::Stopped(stopped)).await?;
             if rest.is_empty() {
@@ -1158,6 +1173,15 @@ impl Connection {
         };
         // An error says that the core is gone, and so that nobody waits for the word.
         let _ = timeout(Duration::from_secs(1), self.reporter.say(W::Bye(bye))).await;
+    }
+}
+
+fn guard(guard: Option<Guard>) -> wire::Guard {
+    match guard {
+        None => wire::Guard::Unspecified,
+        Some(Guard::DeviceTimeout) => wire::Guard::DeviceTimeout,
+        Some(Guard::EnableCircuit) => wire::Guard::EnableCircuit,
+        Some(Guard::ChipWatchdog) => wire::Guard::ChipWatchdog,
     }
 }
 
