@@ -37,6 +37,7 @@ pub fn part(name: &str) -> Part {
         away_after_ms: 20_000,
         shares_memory: false,
         asks_to_register: false,
+        reach: adam_link::Reach::Unspecified,
         remembers: false,
         may_halt: false,
         unguarded: Vec::new(),

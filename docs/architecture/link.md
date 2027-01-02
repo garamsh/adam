@@ -76,6 +76,7 @@ The rest are additions. A side sends one only when the other named it.
 
 - Where the spec says so of a part, the core asks who runs it before it registers a unit of that part. Until the answer the unit is there for nobody. Without one in 10 s it is refused.
 - It is asked in each session anew. A unit does not change where it acts (`Unit.reach`) within a session.
+- **The wider of what the spec and the unit say counts** as where it acts, and a unit that says nothing counts as the widest. So neither makes it narrower than the other says.
 
 ### A part that remembers
 

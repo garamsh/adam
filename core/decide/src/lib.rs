@@ -221,6 +221,8 @@ pub struct Part {
     pub remembers: bool,
     /// Who runs the core is asked before a unit of it is registered ([`Out::MayRegister`]).
     pub asks_to_register: bool,
+    /// Where its units act, at least. A unit that says less acts here all the same. Unspecified: as the unit says.
+    pub reach: Reach,
     /// It may halt the body.
     pub may_halt: bool,
     /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
