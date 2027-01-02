@@ -1,4 +1,13 @@
 settle.after
 settle.before
+supervisor-command.after
+supervisor-end.after
+supervisor-end.before
+supervisor-output.after
+supervisor-output.before
+supervisor-refusal.after
+supervisor-refusal.before
+supervisor-start-mark.after
+supervisor-start-mark.before
 why.after
 why.before

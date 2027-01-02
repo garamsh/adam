@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use adam_conformance_link::check::Check;
-use adam_conformance_link::fake::{device, user};
+use adam_conformance_link::fake::{core, device, user};
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::suite;
 
@@ -136,5 +136,38 @@ fn each_fault_of_a_using_side_is_caught_by_the_check_of_its_rule() {
         .map(|(name, broken)| (*name, user_rule(*broken)))
         .collect();
     let passed = not_caught("user", &suite::user::CHECKS, &faults);
+    assert!(passed.is_empty(), "not caught: {passed:?}");
+}
+
+/// The rule that each fault of the core breaks.
+fn core_rule(broken: core::Broken) -> &'static str {
+    use core::Broken;
+    match broken {
+        Broken::NoHello => "a_part_is_answered",
+        Broken::TellsNoDevices => "a_device_is_told_to_its_user",
+        Broken::Silent => "the_core_is_heard_of",
+        Broken::NeverSettles => "an_action_goes_there_and_back",
+        Broken::ActsTwice => "an_action_sent_again_goes_once",
+        Broken::SaysDone => "what_a_lost_device_did_is_unknown",
+        Broken::SlowStop => "a_stop_goes_before_what_waits",
+        Broken::WaitsForReader => "a_stop_passes_a_part_that_reads_nothing",
+        Broken::CutsAll => "a_part_over_a_limit_is_cut_off_alone",
+        Broken::CountsOn => "a_limit_is_counted_anew_in_a_new_session",
+    }
+}
+
+#[test]
+fn the_fake_core_passes_every_check() {
+    let failed = failed("core", &suite::core::CHECKS);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn each_fault_of_a_core_is_caught_by_the_check_of_its_rule() {
+    let faults: Vec<_> = core::Broken::ALL
+        .iter()
+        .map(|(name, broken)| (*name, core_rule(*broken)))
+        .collect();
+    let passed = not_caught("core", &suite::core::CHECKS, &faults);
     assert!(passed.is_empty(), "not caught: {passed:?}");
 }

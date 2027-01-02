@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+adam-core-decide = { version = "0.0.0", path = "../../../core/decide" }
 adam-link = { version = "0.0.0", path = "../../../contract/link" }
 command-fds = "0.3.4"
 prost = { version = "0.14.6", features = ["derive"] }

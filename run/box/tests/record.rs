@@ -84,10 +84,10 @@ fn a_signal_of_a_box_without_a_reader_keeps_only_its_reason()
 -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
     let record = made(folder.path())?;
-    record.signal(Signal::SIGTERM, Duration::ZERO, "cancel")?;
+    record.signal(Signal::SIGTERM as i32, Duration::ZERO, "cancel")?;
     assert_eq!(record.state()?.why, "cancel");
     assert!(matches!(
-        record.signal(Signal::SIGTERM, Duration::ZERO, &"x".repeat(101)),
+        record.signal(Signal::SIGTERM as i32, Duration::ZERO, &"x".repeat(101)),
         Err(RecordError::LongReason(101))
     ));
     Ok(())

@@ -18,9 +18,11 @@ use crate::connection::{self, Program, key};
 use crate::device::{Device, Kind, Observation, Seen, State, Use};
 use crate::end::{End, Read, Why};
 use crate::key::{Key, Keys};
-use crate::link::Link;
+use crate::link::{Link, Way};
 use crate::moment::Moment;
 use crate::session::{self, Outbox, Session, SessionError};
+
+mod words;
 
 /// Most bytes of one part of a state.
 const STATE_PART: usize = 8 << 20;
@@ -236,18 +238,6 @@ pub enum Cause {
     Other,
 }
 
-/// What a call of a model cost.
-#[derive(Clone, Debug, Default)]
-#[expect(missing_docs, reason = "each is the contract's field of the same name")]
-pub struct ModelUse {
-    pub model: String,
-    pub input_tokens: u64,
-    pub cache_write_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub output_tokens: u64,
-    pub call: String,
-}
-
 /// What the core says to a brain.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -272,6 +262,11 @@ pub enum Told {
         number: u64,
         /// Its content.
         data: Vec<u8>,
+    },
+    /// Over the Link contract, right before [`Told::CaughtUp`]: the number of the next record.
+    Ready {
+        /// The number of the next record.
+        next_record: u64,
     },
     /// All that was kept has been sent; now the brain takes up its open calls.
     CaughtUp,
@@ -328,9 +323,204 @@ pub enum Told {
     },
 }
 
-/// A brain's way to the core.
+/// A brain's way to the core, over either contract.
+///
+/// Over [`Link::words`], what differs from a link of the present contract:
+///
+/// - The state and the devices come first, then [`Told::Ready`] where [`Told::Start`] would be,
+///   and [`Told::CaughtUp`].
+/// - An action's name comes from [`Brain::key`].
+/// - A halt is heard as [`Told::Halt`] beside the devices that are [`State::Halted`];
+///   [`Told::Release`] is not said, and the devices say what the brain holds.
+/// - [`Brain::next`] fails with [`SessionError::CoreLost`] when the core is silent or begins anew.
+/// - The core takes the brain for lost when [`Brain::next`] is not waited on: a brain waits on it
+///   beside whatever else it waits on, such as the answer of a model.
 #[derive(Debug)]
-pub struct Brain {
+pub struct Brain(Carried);
+
+#[derive(Debug)]
+enum Carried {
+    Present(Box<Present>),
+    Words(Box<words::Brain>),
+}
+
+impl Brain {
+    /// Says hello and waits for the welcome. `uses` are the kinds the part reads or acts on.
+    ///
+    /// # Errors
+    ///
+    /// When the core does not take the part.
+    pub async fn open(link: Link, program: Program, uses: Vec<Use>) -> Result<Self, SessionError> {
+        Ok(Self(match link.0 {
+            Way::Words(main, urgent) => Carried::Words(Box::new(
+                words::Brain::open(main, urgent, program, &uses).await?,
+            )),
+            way @ Way::Present(_) => {
+                Carried::Present(Box::new(Present::open(Link(way), program, uses).await?))
+            }
+        }))
+    }
+
+    /// The present moment on the body's clock.
+    pub fn now(&self) -> Moment {
+        match &self.0 {
+            Carried::Present(brain) => brain.now(),
+            Carried::Words(brain) => brain.now(),
+        }
+    }
+
+    /// The next thing the core says, a halt before all else. A call after a [`Told::Halt`] or a
+    /// [`Told::Release`] first tells the core that nothing from before it is sent any more. A call
+    /// that is dropped before it ends loses nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost or broke the contract.
+    pub async fn next(&mut self) -> Result<Told, SessionError> {
+        match &mut self.0 {
+            Carried::Present(brain) => brain.next().await,
+            Carried::Words(brain) => brain.next().await,
+        }
+    }
+
+    /// A name that no action has had, for a new one. The brain writes it down before it sends the
+    /// action under it. After a new start it sends or asks under the names that it wrote down
+    /// before it takes a new one, which keeps them from being given out again.
+    ///
+    /// # Errors
+    ///
+    /// Before [`Told::Ready`], and over the present contract, whose names come from
+    /// [`Told::Start`].
+    pub fn key(&self) -> Result<Key, SessionError> {
+        match &self.0 {
+            Carried::Present(_) => Err(SessionError::Misuse(
+                "the names of this link come from Told::Start",
+            )),
+            Carried::Words(brain) => brain.key(),
+        }
+    }
+
+    /// Asks for an action.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost or the action is too large.
+    pub async fn send(&self, request: Request) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => brain.send(request).await,
+            Carried::Words(brain) => brain.send(request),
+        }
+    }
+
+    /// Asks that an action stop.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn cancel(&self, key: &Key) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => brain.cancel(key).await,
+            Carried::Words(brain) => brain.cancel(key),
+        }
+    }
+
+    /// Asks what became of an action; its output comes again from `output_from` when it runs.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn ask(&self, key: &Key, output_from: u64) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => brain.ask(key, output_from).await,
+            Carried::Words(brain) => brain.ask(key, output_from),
+        }
+    }
+
+    /// Writes a record of any size. `held` are the inputs that it holds and `settled` the keys of
+    /// actions it is done with, at most 256 of each over the Link contract. A [`Told::Stored`] or
+    /// a [`Told::NotStored`] answers; no other write is sent before.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn write_record(
+        &self,
+        number: u64,
+        data: &[u8],
+        held: &[u64],
+        settled: &[Key],
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => brain.write_record(number, data, held, settled).await,
+            Carried::Words(brain) => brain.keep(number, false, data, held, settled),
+        }
+    }
+
+    /// Writes a snapshot of any size that stands for all records up to `up_to`.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn write_snapshot(&self, up_to: u64, data: &[u8]) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => brain.write_snapshot(up_to, data).await,
+            Carried::Words(brain) => brain.keep(up_to, true, data, &[], &[]),
+        }
+    }
+
+    /// Sends one piece of the output that flows to the action under `key`, at most 1 MiB.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost or the piece is too large.
+    pub async fn send_piece(
+        &self,
+        key: &Key,
+        position: u64,
+        next_position: u64,
+        data: Bytes,
+        last: bool,
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => {
+                brain
+                    .send_piece(key, position, next_position, data, last)
+                    .await
+            }
+            Carried::Words(brain) => brain.send_piece(key, position, next_position, data, last),
+        }
+    }
+
+    /// Says what the brain is doing, once after [`Told::CaughtUp`] and then with each change.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn report(
+        &self,
+        activity: Activity,
+        message: &str,
+        no_work: bool,
+        cause: Option<Cause>,
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Carried::Present(brain) => brain.report(activity, message, no_work, cause).await,
+            Carried::Words(brain) => brain.report(activity, message, no_work, cause),
+        }
+    }
+
+    /// Sends what waits, for at most a second, and closes the link.
+    pub async fn close(self) {
+        match self.0 {
+            Carried::Present(brain) => brain.close().await,
+            Carried::Words(brain) => brain.close().await,
+        }
+    }
+}
+
+/// A brain's way over the present contract.
+#[derive(Debug)]
+struct Present {
     session: Session,
     outbox: Outbox,
     /// The parts of a snapshot or a record that have come; nothing else comes in between.
@@ -342,7 +532,7 @@ pub struct Brain {
     stopping: Option<u64>,
 }
 
-impl Brain {
+impl Present {
     /// Says hello and waits for the welcome. `uses` are the kinds the part reads or acts on.
     ///
     /// # Errors
@@ -736,25 +926,6 @@ impl Brain {
             cause: cause.into(),
         }))
         .await
-    }
-
-    /// Says what a call of a model cost, after the record with its answer is stored.
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn model_used(&self, cost: ModelUse) -> Result<(), SessionError> {
-        let cost = core_wire::ModelUse {
-            model: cost.model,
-            input_tokens: cost.input_tokens,
-            cache_write_tokens: cost.cache_write_tokens,
-            cache_read_tokens: cost.cache_read_tokens,
-            output_tokens: cost.output_tokens,
-            call: cost.call,
-        };
-        let report = wire::ModelUseReport { r#use: Some(cost) };
-        self.say(plugin_to_core::Message::ModelUseReport(report))
-            .await
     }
 
     /// Sends what waits, for at most a second, and closes the link.
