@@ -63,6 +63,7 @@ fn where_one_part_names_what_it_uses_the_others_use_only_what_they_name() {
     spec.host = Some(Host {
         to: "talk".to_owned(),
         trusted_sources: vec!["person".to_owned()],
+        from: "body".to_owned(),
     });
     let body = read(&spec.encode_to_vec()).unwrap();
     assert_eq!(body.talks.as_deref(), Some("talk"));
@@ -106,6 +107,20 @@ fn what_does_not_join_is_refused_with_both_names() {
     assert!(why.contains("names the part itself"), "{why}");
     assert!(
         why.contains("host.to is not said: write `think` or `talk`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn what_is_said_is_taken_from_a_part_of_the_spec() {
+    let mut spec = spec(vec![plugin("think", "model", &[])]);
+    spec.host = Some(Host {
+        from: "screen".to_owned(),
+        ..Host::default()
+    });
+    let why = refused(&spec);
+    assert!(
+        why.contains("host.from names `screen`, which is no plugin"),
         "{why}"
     );
 }

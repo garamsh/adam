@@ -10,13 +10,15 @@ use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
 use adam_contract::body::v1beta1::event::Data;
+use adam_contract::body::v1beta1::{Host, Spec};
 use adam_contract::core::v1beta1::{EndReason, Outcome as ContractOutcome};
+use adam_contract::text::v1beta1::Say;
 use adam_core_decide::{
     ActionId, Core, End, Erasure, Event, Input, InputKey, InputWhat, Kind, Memory, Now, Opened,
     Record, Settings, State,
 };
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
-use adam_link::{Act, Ended, Outcome, Report, Why, report};
+use adam_link::{Act, Ended, Message as _, NotStarted, Outcome, Report, Why, report};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
 
@@ -619,13 +621,144 @@ fn an_erasure_keeps_no_end_of_its_origin() {
     assert!(read.contains(&Record::Erase(erasure)), "{read:?}");
 }
 
+/// A body where `llm` speaks to the owner over the part `desk`.
+fn speaking(folder: &std::path::Path) -> Store {
+    let (mut store, _) = Store::open(folder, room()).unwrap();
+    let spec = Spec {
+        host: Some(Host {
+            from: "desk".to_owned(),
+            ..Host::default()
+        }),
+        ..Spec::default()
+    };
+    let keep = Keep::default();
+    store.set_spec(1, &spec.encode_to_vec(), keep).unwrap();
+    for unit in ["desk", "arm"] {
+        let kind = adam_link::Kind {
+            name: "never.seen/limb/v1".to_owned(),
+            ..adam_link::Kind::default()
+        };
+        let unit = Record::Unit {
+            unit: unit.to_owned(),
+            mark: 1,
+            devices: vec![("left".to_owned(), kind)],
+        };
+        written(&mut store, &[unit]);
+    }
+    store
+}
+
+fn says(number: u64, unit: &str, arguments: Vec<u8>) -> Event {
+    Event::Sent {
+        by: "llm".to_owned(),
+        unit: unit.to_owned(),
+        device: "left".to_owned(),
+        // The action that says is known by its name, whatever kind has it.
+        r#type: "say".to_owned(),
+        act: Act {
+            r#type: 1,
+            key: Some(of_llm(number).into()),
+            arguments,
+            ..Act::default()
+        },
+    }
+}
+
+fn hi() -> Vec<u8> {
+    Say {
+        text: "hi".to_owned(),
+        ..Say::default()
+    }
+    .encode_to_vec()
+}
+
+fn over(number: u64, outcome: Outcome) -> Event {
+    Event::Ended {
+        by: "llm".to_owned(),
+        id: of_llm(number),
+        ended: Ended {
+            outcome: outcome.into(),
+            ..Ended::default()
+        },
+    }
+}
+
+/// The texts that the events hold, each with its key.
+fn said(store: &Store) -> Vec<(String, String)> {
+    let Found::Kept(events) = store.events(0, 100).unwrap() else {
+        panic!("the events are gone");
+    };
+    let said = events.into_iter().filter_map(|event| match event.data {
+        Some(Data::Said(said)) => Some((said.repeat_key, said.say.unwrap().text)),
+        _ => None,
+    });
+    said.collect()
+}
+
+#[test]
+fn what_is_said_to_the_owner_is_there_once_it_is_done() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = speaking(folder.path());
+    // Done, stopped, never started, no text, and on a part that the owner does not hear.
+    let sends = [
+        says(1, "desk", hi()),
+        says(2, "desk", hi()),
+        says(3, "desk", hi()),
+        says(4, "desk", vec![0xff]),
+        says(5, "arm", hi()),
+    ];
+    store.happened(&sends).unwrap();
+    assert_eq!(said(&store), []);
+    let never = Event::NotStarted {
+        by: "llm".to_owned(),
+        id: of_llm(3),
+        why: NotStarted::default(),
+    };
+    let ends = [
+        over(1, Outcome::Done),
+        over(2, Outcome::Stopped),
+        never,
+        over(4, Outcome::Done),
+        over(5, Outcome::Done),
+    ];
+    store.happened(&ends).unwrap();
+    // The same end again says nothing more.
+    store.happened(&[over(1, Outcome::Done)]).unwrap();
+    let first = (format!("{:016x}-1", of_llm(1).origin), "hi".to_owned());
+    assert_eq!(said(&store), [first]);
+}
+
+#[test]
+fn a_kill_between_a_saying_and_its_end_neither_loses_it_nor_says_it_twice() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = speaking(folder.path());
+    store
+        .write_with(&sent(1), &[says(1, "desk", hi())])
+        .unwrap();
+    drop(store);
+
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    assert_eq!(said(&store), []);
+    // The end is written, and the core is gone before it could tell of it beside.
+    store.write(&Record::Ended(done(1))).unwrap();
+    drop(store);
+
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    assert_eq!(said(&store).len(), 1);
+    // Both come again, together and alone.
+    store
+        .write_with(&Record::Ended(done(1)), &[over(1, Outcome::Done)])
+        .unwrap();
+    store.happened(&[over(1, Outcome::Done)]).unwrap();
+    assert_eq!(said(&store).len(), 1);
+}
+
 /// The events of an action are written with the record that goes with them.
 #[test]
 fn an_action_has_its_events() {
     let folder = tempfile::tempdir().unwrap();
     let (mut store, _) = Store::open(folder.path(), room()).unwrap();
     let limb = Kind::parse(&package::limb()).unwrap();
-    store.know_kinds(std::slice::from_ref(&limb));
     let kind = adam_link::Kind {
         name: limb.name.clone(),
         ..adam_link::Kind::default()

@@ -355,6 +355,8 @@ impl Lamp {
                 }
             }
         }
+        // The time of now: a part that waited in a write does not go on with the time from before it.
+        let now = Instant::now();
         let done: Vec<_> = self
             .actions
             .iter()
