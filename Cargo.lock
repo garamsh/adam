@@ -134,12 +134,16 @@ dependencies = [
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
  "adam-sdk",
  "bytes",
  "libc",
+ "prost-types",
  "rustix",
  "sha2",
  "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
