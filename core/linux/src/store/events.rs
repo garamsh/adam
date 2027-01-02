@@ -50,18 +50,29 @@ pub enum Found {
 
 pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
     match record {
-        Record::Halted(number) | Record::Resumed(number) => {
-            let (halted, resumed): (i64, i64) =
-                tx.query_row("SELECT halted, resumed FROM body", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
-            let is_halt = matches!(record, Record::Halted(_));
+        Record::Halted { number, .. } | Record::Resumed(number) => {
+            let (halted, resumed, mut by, mut reason): (i64, i64, String, String) = tx.query_row(
+                "SELECT halted, resumed, halted_by, reason FROM body",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+            let is_halt = matches!(record, Record::Halted { .. });
             let before = if is_halt { halted } else { resumed };
             // Given again after a full disk: it happened once.
             if number.cast_signed() <= before {
                 return Ok(());
             }
+            if let Record::Halted {
+                by: said_by,
+                reason: said_why,
+                ..
+            } = record
+            {
+                (by, reason) = (said_by.clone(), said_why.clone());
+            }
             let halt = HaltState {
+                by,
+                reason,
                 halted: is_halt,
                 number: halted.cast_unsigned().max(*number),
                 ..HaltState::default()
@@ -337,7 +348,7 @@ fn action_ended(
 }
 
 /// The key as the body contract writes it.
-fn repeat_key(id: ActionId) -> String {
+pub(crate) fn repeat_key(id: ActionId) -> String {
     format!("{:016x}-{}", id.origin, id.number)
 }
 

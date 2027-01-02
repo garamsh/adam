@@ -7,6 +7,7 @@
 mod package;
 
 use std::io::{BufRead as _, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use adam_contract::body::v1beta1::event::Data;
@@ -19,6 +20,7 @@ use adam_core_decide::{
 };
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
 use adam_link::{Act, Ended, Message as _, NotStarted, Outcome, Report, Why, report};
+use rusqlite::config::DbConfig;
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
 
@@ -101,7 +103,7 @@ fn what_is_read_again_makes_the_state_that_the_written_records_make() {
                 5 => Record::Settled(id(next(9))),
                 6 => {
                     halts += 1;
-                    Record::Halted(halts)
+                    halt(halts)
                 }
                 7 => Record::Resumed(halts),
                 _ => Record::Forgotten(["arm", "arm/eye"][usize::from(next(2) == 1)].to_owned()),
@@ -158,15 +160,84 @@ fn actions_are_read_in_the_order_in_which_they_were_opened() {
     assert_eq!(read, [opened(2, 0), opened(5, 1)]);
 }
 
+fn halt(number: u64) -> Record {
+    Record::Halted {
+        number,
+        by: "host".to_owned(),
+        reason: format!("halt {number}"),
+    }
+}
+
 #[test]
 fn a_halt_that_is_given_again_does_not_take_back_a_later_one() {
     let folder = tempfile::tempdir().unwrap();
     let (mut store, _) = Store::open(folder.path(), room()).unwrap();
-    store.write(&Record::Halted(2)).unwrap();
-    store.write(&Record::Halted(1)).unwrap();
+    store.write(&halt(2)).unwrap();
+    store.write(&halt(1)).unwrap();
     drop(store);
     let (_, read) = Store::open(folder.path(), room()).unwrap();
-    assert_eq!(read, [Record::Halted(2), Record::Resumed(0)]);
+    assert_eq!(read, [halt(2), Record::Resumed(0)]);
+}
+
+/// The tables of the layout with the number 2. A change of them is a new number and a file of its own, and from
+/// v0.2.0 on a way from each older one in `Store::open`.
+const LAYOUT: (i64, &str) = (2, include_str!("store/layout2.sql"));
+
+fn database(folder: &Path) -> rusqlite::Connection {
+    rusqlite::Connection::open(folder.join("core.db")).unwrap()
+}
+
+#[test]
+fn a_store_of_another_layout_is_refused_and_left_as_it_is() {
+    // The one of v0.2.0-dev.1, and one of a later version.
+    for other in [1, LAYOUT.0 + 1] {
+        let folder = tempfile::tempdir().unwrap();
+        drop(Store::open(folder.path(), room()).unwrap());
+        let db = database(folder.path());
+        // The number is left in the log, as a core that was killed leaves what it wrote last.
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .unwrap();
+        db.pragma_update(None, "user_version", other).unwrap();
+        drop(db);
+        let files = || {
+            ["core.db", "core.db-wal"].map(|name| std::fs::read(folder.path().join(name)).unwrap())
+        };
+        let before = files();
+        assert!(!before[1].is_empty());
+
+        let Err(refused) = Store::open(folder.path(), room()) else {
+            panic!("the store of layout {other} is opened");
+        };
+        assert!(matches!(refused, StoreError::OtherLayout { found, .. } if found == other));
+        let said = refused.to_string();
+        assert!(said.contains("new folder"), "{said}");
+        assert_eq!(files(), before);
+    }
+}
+
+#[test]
+fn the_tables_are_those_of_the_number_of_their_layout() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Store::open(folder.path(), room()).unwrap());
+    let db = database(folder.path());
+    let number: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let sql = "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name";
+    let mut all = db.prepare(sql).unwrap();
+    let all = all.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    // Comments and the way it is laid out are no change.
+    let all: String = all
+        .map(|sql| {
+            let lines = sql.as_ref().unwrap().lines();
+            let words: Vec<&str> = lines
+                .map(|line| line.split("--").next().unwrap_or_default())
+                .flat_map(str::split_whitespace)
+                .collect();
+            words.join(" ") + "\n"
+        })
+        .collect();
+    assert_eq!((number, all.as_str()), LAYOUT);
 }
 
 #[test]
@@ -245,7 +316,7 @@ fn only_the_oldest_events_are_let_go_of() {
     };
     store.set_spec(1, b"a spec", keep).unwrap();
     for number in 1..=20 {
-        store.write(&Record::Halted(number)).unwrap();
+        store.write(&halt(number)).unwrap();
         store.write(&Record::Resumed(number)).unwrap();
     }
     assert_eq!(store.last_event().unwrap(), 41);
