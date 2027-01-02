@@ -197,9 +197,11 @@ format:
 
 test: test-rust test-go
 
+# The crates whose tests run. ci.yml splits them between two jobs.
+RUST_TESTS = --workspace
 test-rust:
 	$(count_rust)
-	cargo test --workspace --locked
+	cargo test $(RUST_TESTS) --locked
 
 # Go tests run the suites of tests/conformance, and a real sluice.
 test-go: build-conformance fetch-sluice
