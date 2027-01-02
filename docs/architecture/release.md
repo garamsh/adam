@@ -2,7 +2,7 @@
 
 Governs what a release of Adam holds, how it is packed and where it is put.
 
-The packages and archives are built and installed in CI, and a tag publishes them with the image. No release has been made yet, only pre-releases.
+The packages and archives are built and installed in CI, and a tag publishes them with the image. The first release is v0.1.0.
 
 ## Current decisions
 
