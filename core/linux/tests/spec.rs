@@ -32,6 +32,14 @@ fn refused(spec: &Spec) -> String {
 }
 
 #[test]
+fn an_internet_that_is_shut_is_not_dropped() {
+    let mut spec = spec(vec![plugin("llm", "model", &[])]);
+    assert!(!read(&spec.encode_to_vec()).unwrap().internet_limited);
+    spec.internet_limited = true;
+    assert!(read(&spec.encode_to_vec()).unwrap().internet_limited);
+}
+
+#[test]
 fn one_brain_says_nothing_about_joining() {
     let spec = spec(vec![plugin("llm", "model", &[]), plugin("desk", "", &[])]);
     let body = read(&spec.encode_to_vec()).unwrap();
