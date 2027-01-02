@@ -46,6 +46,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-conformance-link"
+version = "0.0.0"
+dependencies = [
+ "adam-link",
+ "command-fds",
+ "prost",
+ "protox",
+ "rustix",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "adam-contract"
 version = "0.0.0"
 dependencies = [

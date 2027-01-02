@@ -8,6 +8,7 @@ members = [
     "sdk/rust",
     "tests/arm",
     "tests/conformance",
+    "tests/conformance/link",
     "tests/fake-sound",
     "tests/stability",
 ]
