@@ -4,7 +4,9 @@
 #![expect(clippy::panic, reason = "a test fails by panicking")]
 
 use std::fs;
-use std::os::fd::OwnedFd;
+use std::io::{IoSlice, IoSliceMut, Read as _, Write as _};
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,11 @@ use std::time::{Duration, Instant};
 use adam_box::{Maker, Tools, VERB};
 use adam_contract::core::v1beta1 as core;
 use adam_contract::launcher::v1beta2 as wire;
-use adam_launcher::{Config, Happened, Secrets, Service, Tell};
+use adam_launcher::{Config, Happened, Layout, Secrets, Server, Service, Tell};
+use rustix::net::{
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -40,6 +46,11 @@ fn main() {
         (
             "stops_forgets_and_erases_boxes",
             stops_forgets_and_erases_boxes,
+        ),
+        ("answers_over_its_sockets", answers_over_its_sockets),
+        (
+            "the_program_serves_until_its_parent_is_gone",
+            the_program_serves_until_its_parent_is_gone,
         ),
     ];
     let words: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
@@ -101,7 +112,8 @@ impl Body {
             maker,
             gateway: None,
             secrets: Secrets::new(),
-            outside: Ok(Vec::new()),
+            outside: Vec::new(),
+            unknown: None,
             max_boxes: 2,
             max_output: 1 << 20,
             kept_for: Duration::from_secs(60),
@@ -419,4 +431,257 @@ fn stops_forgets_and_erases_boxes() {
     let file = Path::new(&path).file_name().expect("a file");
     assert!(!body.path("bodies/b/launcher/outputs").join(file).exists());
     assert!(run.service.open_box(&command(key, "true")).is_err());
+}
+
+/// Sends one frame, the open files with its first byte.
+fn send(socket: &UnixStream, message: &impl prost::Message, files: &[BorrowedFd<'_>]) {
+    let body = message.encode_to_vec();
+    let length = u32::try_from(body.len()).expect("a length").to_be_bytes();
+    let frame = [&length[..], &body].concat();
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    if !files.is_empty() {
+        assert!(control.push(SendAncillaryMessage::ScmRights(files)));
+    }
+    let sent = sendmsg(
+        socket,
+        &[IoSlice::new(&frame)],
+        &mut control,
+        SendFlags::empty(),
+    )
+    .expect("sent");
+    assert_eq!(sent, frame.len());
+}
+
+/// The next frame and the files that came with it.
+fn receive<M: prost::Message + Default>(socket: &UnixStream) -> (M, Vec<OwnedFd>) {
+    let mut files = Vec::new();
+    let mut header = [0; 4];
+    let mut done = 0;
+    while done < header.len() {
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+        let mut control = RecvAncillaryBuffer::new(&mut space);
+        let got = recvmsg(
+            socket,
+            &mut [IoSliceMut::new(&mut header[done..])],
+            &mut control,
+            RecvFlags::CMSG_CLOEXEC,
+        )
+        .expect("received");
+        assert!(got.bytes > 0, "the connection ended");
+        done += got.bytes;
+        for message in control.drain() {
+            if let RecvAncillaryMessage::ScmRights(came) = message {
+                files.extend(came);
+            }
+        }
+    }
+    let mut body = vec![0; u32::from_be_bytes(header) as usize];
+    (&*socket).read_exact(&mut body).expect("the rest");
+    (M::decode(body.as_slice()).expect("a message"), files)
+}
+
+fn connect(path: &Path) -> UnixStream {
+    let socket = UnixStream::connect(path).expect("connected");
+    socket.set_read_timeout(Some(PATIENCE)).expect("a timeout");
+    socket
+}
+
+fn closed(socket: &UnixStream) -> bool {
+    matches!((&*socket).read(&mut [0; 1]), Ok(0))
+}
+
+fn ask(socket: &UnixStream, id: u64, request: wire::core_to_launcher::Request) {
+    let message = wire::CoreToLauncher {
+        id,
+        request: Some(request),
+    };
+    send(socket, &message, &[]);
+}
+
+fn answer(socket: &UnixStream) -> (u64, wire::launcher_to_core::Message, Vec<OwnedFd>) {
+    let (message, files): (wire::LauncherToCore, _) = receive(socket);
+    (message.id, message.message.expect("a message"), files)
+}
+
+fn start_over(socket: &UnixStream, id: u64, start: wire::StartPlugin) -> [UnixStream; 2] {
+    let (ordinary, other) = UnixStream::pair().expect("a pair");
+    let (urgent, second) = UnixStream::pair().expect("a pair");
+    let message = wire::CoreToLauncher {
+        id,
+        request: Some(wire::core_to_launcher::Request::StartPlugin(start)),
+    };
+    send(socket, &message, &[other.as_fd(), second.as_fd()]);
+    [ordinary, urgent]
+}
+
+fn sandbox(socket: &UnixStream, id: u64, request: wire::sandbox_to_launcher::Request) {
+    let message = wire::SandboxToLauncher {
+        id,
+        request: Some(request),
+    };
+    send(socket, &message, &[]);
+}
+
+fn told(socket: &UnixStream) -> (u64, wire::launcher_to_sandbox::Message) {
+    let (message, _): (wire::LauncherToSandbox, _) = receive(socket);
+    (message.id, message.message.expect("a message"))
+}
+
+fn answers_over_its_sockets() {
+    let body = Body::new();
+    let run = body.launcher();
+    let folder = body.path("bodies/b");
+    let connection = body.program("connection", "exec sleep 300");
+    let server = body
+        .runtime
+        .block_on(async { Server::listen(&folder) })
+        .expect("listens");
+    let (done, stop) = tokio::sync::oneshot::channel::<()>();
+    let client = std::thread::spawn(move || {
+        talk(&folder, connection);
+        done.send(()).expect("heard");
+    });
+    body.runtime
+        .block_on(server.serve(run.service, run.happened, async {
+            // Also when the client failed, which its thread then says.
+            let _ = stop.await;
+        }));
+    client.join().expect("the client");
+}
+
+fn talk(folder: &Path, connection: core::Program) {
+    use wire::core_to_launcher::Request;
+    use wire::launcher_to_core::Message;
+    use wire::launcher_to_sandbox::Message as Told;
+    use wire::sandbox_to_launcher::Request as Ask;
+
+    let core = connect(&folder.join("launcher.sock"));
+    ask(&core, 1, Request::List(wire::List {}));
+    let (id, listing, _) = answer(&core);
+    assert_eq!(id, 1);
+    assert_eq!(listing, Message::Listing(wire::Listing::default()));
+
+    let mut start = plugin("connection", "one", connection);
+    start.command_box = Some(core::Box {
+        folders: vec![core::Folder {
+            source: String::new(),
+            target: "/work".to_owned(),
+            writable: true,
+        }],
+        ..core::Box::default()
+    });
+    let _sockets = start_over(&core, 2, start);
+    let (id, started, _) = answer(&core);
+    assert_eq!(id, 2);
+    assert!(matches!(started, Message::PluginStarted(_)), "{started:?}");
+
+    // The lock of a unit goes with the answer.
+    ask(
+        &core,
+        3,
+        Request::CheckUnit(wire::CheckUnit {
+            unit: "screen".to_owned(),
+            reach: wire::Reach::ThisMachine.into(),
+        }),
+    );
+    let (id, checked, files) = answer(&core);
+    assert_eq!((id, files.len()), (3, 1), "{checked:?}");
+
+    let door = Layout::of(folder).door().join("boxes.sock");
+    let boxes = connect(&door);
+    sandbox(
+        &boxes,
+        7,
+        Ask::OpenBox(command("abcdefghijkl-1", "echo hi")),
+    );
+    let (id, opened) = told(&boxes);
+    assert_eq!(id, 7);
+    assert!(matches!(opened, Told::BoxOpened(_)), "{opened:?}");
+    loop {
+        let (id, event) = told(&boxes);
+        assert_eq!(id, 0);
+        let Told::BoxState(state) = event else {
+            panic!("{event:?}");
+        };
+        if matches!(state.state, Some(wire::box_state::State::Ended(_))) {
+            break;
+        }
+    }
+    sandbox(
+        &boxes,
+        8,
+        Ask::EraseBoxes(wire::EraseBoxes {
+            key_prefix: "abcdefghijkl-".to_owned(),
+        }),
+    );
+    assert!(matches!(told(&boxes), (8, Told::BoxesErased(_))));
+
+    // A connection that says what no message is has no more to say.
+    (&boxes).write_all(&u32::MAX.to_be_bytes()).expect("sent");
+    assert!(closed(&boxes));
+
+    // A new connection takes the place of the one before, and what ran goes on.
+    let again = connect(&folder.join("launcher.sock"));
+    assert!(closed(&core));
+    ask(
+        &again,
+        1,
+        Request::EndPlugin(end("connection", "one", 5000)),
+    );
+    let (id, ended, _) = answer(&again);
+    assert_eq!(id, 1);
+    assert!(matches!(ended, Message::PluginEnded(_)), "{ended:?}");
+}
+
+fn the_program_serves_until_its_parent_is_gone() {
+    let body = Body::new();
+    let folder = body.path("bodies/b");
+    let key = body.path("key");
+    fs::write(&key, "the key\n").expect("written");
+    let program = env!("CARGO_BIN_EXE_adam-launcher");
+    let mut launcher = std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"exec "$0" --dir "$1" --parent-fd 3 --key model=4 3<&0 4<"$2""#,
+        ])
+        .args([Path::new(program), &folder, &key])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("started");
+    let socket = folder.join("launcher.sock");
+    let until = Instant::now() + PATIENCE;
+    while UnixStream::connect(&socket).is_err() {
+        assert!(Instant::now() < until, "it does not listen");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let core = connect(&socket);
+    let mut start = plugin("brain", "one", body.program("brain", "exec sleep 300"));
+    start.key = "model".to_owned();
+    let _sockets = start_over(&core, 4, start);
+    let (id, started, _) = answer(&core);
+    assert!(
+        matches!(started, wire::launcher_to_core::Message::PluginStarted(_)),
+        "{id} {started:?}"
+    );
+    drop(launcher.stdin.take());
+    let status = launcher.wait().expect("ended");
+    assert!(status.success(), "{status}");
+
+    // What runs goes on, and the next launcher has it.
+    let run = body.launcher();
+    assert_eq!(run.service.plugins().len(), 1);
+    let mut run = run;
+    run.service.end_plugin(&end("brain", "one", 0));
+    assert_eq!(body.ended(&mut run), core::process_end::How::Signal(9));
+
+    for wrong in [&["--max-boxes", "1"][..], &["--dir", "/nowhere"]] {
+        let refused = std::process::Command::new(program)
+            .args(wrong)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("ran");
+        assert!(!refused.success(), "{wrong:?}");
+    }
+    assert!(!Path::new("/nowhere").exists());
 }

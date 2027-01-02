@@ -47,6 +47,9 @@ pub mod waits {
     pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 }
 
+/// The core's share of the processor against 100 of a box whose spec says nothing.
+const CORE_WEIGHT: u32 = 1000;
+
 /// The door of all command boxes, which hold the same.
 pub(crate) const COMMANDS_DOOR: &str = "commands";
 
@@ -60,8 +63,10 @@ pub struct Config {
     pub gateway: Option<Rc<Gateway>>,
     /// The values of the keys and secrets that the launcher was given.
     pub secrets: Secrets,
-    /// The programs that run outside every box beside the core, or why they are not all known.
-    pub outside: Result<Vec<Program>, String>,
+    /// The programs that run outside every box beside the core.
+    pub outside: Vec<Program>,
+    /// Why those are not all that are there. No box gets a folder to write in then.
+    pub unknown: Option<String>,
     /// How many boxes of commands run at the same time.
     pub max_boxes: usize,
     /// How many bytes the outputs of commands that are not forgotten may have before no new command
@@ -219,7 +224,7 @@ impl Service {
             tells: Vec::new(),
             happened,
         };
-        let others = service.config.outside.clone().unwrap_or_default();
+        let others = service.config.outside.clone();
         service
             .machine
             .note_programs(&service.body, |programs: &mut BodyPrograms| {
@@ -307,10 +312,18 @@ impl Service {
         Ok(())
     }
 
+    /// Gives the core its share of the processor against the boxes.
+    pub(crate) fn weigh_core(&self, pid: u32) -> Result<(), adam_box::BoxError> {
+        self.config.maker.weigh(pid, "adam-core", CORE_WEIGHT)
+    }
+
     /// The programs outside every box. A launcher that was started anew does not know the core until
     /// it connects; the folders were looked at with it when their plugin was started.
     fn outside(&self) -> Result<Vec<Program>, String> {
-        let mut all = self.config.outside.clone()?;
+        if let Some(unknown) = &self.config.unknown {
+            return Err(unknown.clone());
+        }
+        let mut all = self.config.outside.clone();
         if let Some(core) = &self.core {
             all.insert(0, core.clone()?);
         }

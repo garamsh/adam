@@ -18,18 +18,22 @@ adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-sluice = { path = "../sluice" }
 nix = { version = "0.32.0", default-features = false, features = ["signal"] }
 prost = "0.14.6"
-rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "rand"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "rand", "net", "process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", default-features = false, features = ["sync"] }
+tokio = { version = "1.55.0", default-features = false, features = ["macros", "net", "rt", "signal", "sync", "time"] }
 zeroize = "1.9.0"
 
 [dev-dependencies]
 prost-types = "0.14.6"
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "time"] }
+
+[[bin]]
+name = "adam-launcher"
+path = "src/main.rs"
 
 [[test]]
 name = "service"

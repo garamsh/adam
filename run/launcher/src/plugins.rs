@@ -232,15 +232,12 @@ impl Service {
         let (changed, gone) = (self.happened.clone(), self.happened.clone());
         let (of, one) = (name.clone(), instance.clone());
         let (gone_of, gone_one) = (name.clone(), instance.clone());
-        let mut said = false;
         let started = self.config.maker.start(
             &record,
             &spec,
             move || {
-                if !std::mem::replace(&mut said, true) {
-                    // Nobody listens once the launcher ends.
-                    let _ = changed.send(Happened::PluginStarted(of.clone(), one.clone()));
-                }
+                // Nobody listens once the launcher ends.
+                let _ = changed.send(Happened::PluginStarted(of.clone(), one.clone()));
             },
             move |_| {
                 let _ = gone.send(Happened::PluginGone(gone_of, gone_one));
@@ -287,10 +284,15 @@ impl Service {
         );
         if running && matches!(p.phase, Phase::Starting { .. }) {
             p.phase = Phase::Running;
+            let asked = p.asked;
             self.tells.push(Tell::Started(wire::PluginStarted {
                 plugin: plugin.to_owned(),
                 instance: instance.to_owned(),
             }));
+            // It was asked to end before it could hear that.
+            if let Some(grace) = asked {
+                self.signal_end(plugin, grace);
+            }
         }
     }
 
@@ -371,7 +373,16 @@ impl Service {
             return;
         };
         p.asked = Some(grace);
-        let record = p.record.clone();
+        // A box whose program does not run yet hears no signal. It gets it once it does.
+        if matches!(p.phase, Phase::Running) {
+            self.signal_end(plugin, grace);
+        }
+    }
+
+    fn signal_end(&mut self, plugin: &str, grace: Duration) {
+        let Some(record) = self.plugins.get(plugin).map(|p| p.record.clone()) else {
+            return;
+        };
         let signal = if grace.is_zero() {
             Signal::SIGKILL
         } else {

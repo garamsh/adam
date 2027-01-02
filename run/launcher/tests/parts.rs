@@ -214,6 +214,13 @@ fn a_plugin_is_told_the_endpoints_that_the_launcher_made_and_no_others() {
             }],
             ..Start::default()
         }),
+        r#box: Some(core::Box {
+            sockets: vec![core::LocalSocket {
+                name: "desk".to_owned(),
+                source: "/somewhere".to_owned(),
+            }],
+            ..core::Box::default()
+        }),
         command_box: Some(core::Box::default()),
         ..StartPlugin::default()
     };
@@ -224,7 +231,10 @@ fn a_plugin_is_told_the_endpoints_that_the_launcher_made_and_no_others() {
     let told = Start::decode(content.as_slice()).expect("a Start");
     let endpoints: Vec<_> = told.endpoints.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(told.name, "p");
-    assert_eq!(endpoints, ["/run/adam/boxes/boxes.sock"]);
+    assert_eq!(
+        endpoints,
+        ["/run/adam/sockets/desk", "/run/adam/boxes/boxes.sock"]
+    );
 }
 
 #[test]

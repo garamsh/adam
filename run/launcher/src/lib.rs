@@ -16,6 +16,7 @@ mod outside;
 mod parts;
 mod plugins;
 mod programs;
+mod serve;
 mod service;
 
 pub use checks::{
@@ -34,4 +35,5 @@ pub use parts::{
     BOXES_SOCKET, OUTPUTS, Parts, PartsError, Sockets, file_id, key_pipe, start_information,
 };
 pub use programs::{ProgramError, Programs};
+pub use serve::Server;
 pub use service::{Config, Happened, Service, ServiceError, Tell, waits};
