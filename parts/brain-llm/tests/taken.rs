@@ -458,3 +458,16 @@ fn what_waits_goes_on_once_no_device_is_halted() {
     d.ev(Event::Resumed);
     assert_eq!(d.asks().len(), 2);
 }
+
+#[test]
+fn a_device_that_goes_away_while_the_last_answer_is_said_is_told_with_the_next_input() {
+    let mut d = asked();
+    d.answers("done", &[]);
+    let (say, _, _) = last_sent(&d);
+    d.ev(Event::Went(vec!["docs".into()]));
+    ended(&mut d, &say, Outcome::Done, Bytes::new());
+    assert_eq!((d.asks().len(), d.says().len()), (1, 1));
+    d.words(2, "and?");
+    let request = format!("{:?}", d.asks().last().unwrap().turns);
+    assert!(request.contains("docs"), "{request}");
+}

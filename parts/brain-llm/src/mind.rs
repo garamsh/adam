@@ -374,6 +374,8 @@ pub struct Mind {
     output: BTreeMap<String, String>,
     /// The devices that went away and that the model is not yet told of.
     gone: Vec<String>,
+    /// Those that went away while the last answer was said, told with the next input.
+    later: Vec<String>,
 }
 
 impl Mind {
@@ -419,6 +421,7 @@ impl Mind {
             deadline: None,
             output: BTreeMap::new(),
             gone: Vec::new(),
+            later: Vec::new(),
         }
     }
 
@@ -517,7 +520,18 @@ impl Mind {
                 self.cut |= self.give_up_asking(&mut out);
                 self.halted = true;
             }
-            Event::Went(names) => self.gone.extend(names),
+            Event::Went(names) => {
+                // An answer that is being said is the last one: asking for the news would give
+                // the person a second.
+                let answered = self.state.say.is_some()
+                    && self.state.open_call().is_none()
+                    && !self.state.wants_model();
+                if answered {
+                    self.later.extend(names);
+                } else {
+                    self.gone.extend(names);
+                }
+            }
             Event::Resumed => self.halted = false,
         }
         // No try to ask the model goes on past the time that the task has.
@@ -629,6 +643,7 @@ impl Mind {
         }
         // A new input ends the waiting for a command, so that a person is not held up.
         if matches!(said, Said::Words { .. }) {
+            self.gone.append(&mut self.later);
             self.leave();
         }
         if matches!(said, Said::Words { .. } | Said::Stop { .. }) {
