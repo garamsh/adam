@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use adam_link::word::Word as W;
-use adam_link::{Alive, Hello, Register, Registered};
+use adam_link::{Addition, Alive, Hello, Register, Registered};
 
 use crate::check::{Failure, Outcome, ensure};
 use crate::subject::{Running, Subject};
@@ -27,6 +27,10 @@ pub struct Core {
     pub speaks: bool,
     /// Of the last session.
     pub session: u32,
+    /// The largest word that it says it takes.
+    pub max_word: u32,
+    /// Bytes of pieces that it has room for. With some, it can have what goes in pieces.
+    pub room: u32,
     began: Instant,
     said: Instant,
     _running: Running,
@@ -36,15 +40,31 @@ impl Core {
     /// Starts the program and says nothing yet.
     pub fn start(subject: &Subject, folder: &Path) -> Result<Self, Failure> {
         let (running, way) = subject.start(folder)?;
-        Ok(Self {
+        Ok(Self::with(running, way))
+    }
+
+    /// Takes a program that was started, and says nothing yet.
+    pub fn with(running: Running, way: Way) -> Self {
+        Self {
             way,
             part: Hello::default(),
             speaks: false,
             session: 0,
+            max_word: LARGEST,
+            room: 0,
             began: Instant::now(),
             said: Instant::now(),
             _running: running,
-        })
+        }
+    }
+
+    /// Closes the way, and says whether the program ends by itself within this time.
+    pub fn leave(self, within: Duration) -> bool {
+        let Self {
+            way, mut _running, ..
+        } = self;
+        drop(way);
+        _running.ends(within)
     }
 
     /// Microseconds of this core's run.
@@ -125,10 +145,16 @@ impl Core {
         self.session += 1;
         self.speaks = true;
         let now_us = self.now_us();
+        let can = match self.room {
+            0 => Vec::new(),
+            _ => vec![Addition::Flow.into(), Addition::Erase.into()],
+        };
         self.say(W::Hello(Hello {
+            can,
+            room: self.room,
             versions: vec![1],
             session: self.session,
-            max_word: LARGEST,
+            max_word: self.max_word,
             lost_after_ms: u32::try_from(LOST_AFTER.as_millis())?,
             now_us,
             run: 1,

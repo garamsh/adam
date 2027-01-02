@@ -23,6 +23,16 @@ as the contract allows both.
 It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked` event of the lamp asks for: a
 `glow` with those arguments. It keeps no memory with the core.
 
+## What a part that brings a kind has to do
+
+`suite command` checks a part that brings the kind `command`, `suite files` one that brings `files`, and `suite tools` one that brings `tools`. The suite starts the part as a core does, with
+[its four descriptors](../../../docs/architecture/link.md), and is its core and its launcher: commands run on the
+machine that the suite runs on, as its user, in a folder of the check's own, with a second folder that is given to read. `--setting <name>=<value>` gives a
+setting of the part, in which `{folder}` is that folder.
+
+`suite tools` brings its own tool server, and tells the part its address in the setting `url`, or in every setting
+whose value holds `{server}`.
+
 ## What a core under test has to have
 
 It is started with two ways, the streams of the first on the descriptors 3 and 4 and of the second on 5 and 6. It
@@ -44,9 +54,12 @@ which is how it looks at a program whose words nobody reads.
 |---|---|
 | `adam-conformance-link suite device -- <program>` | checks a side with devices. `--only <words>` runs the checks with these words in their name |
 | `adam-conformance-link suite user -- <program>` | the same for a using side |
+| `adam-conformance-link suite command -- <program>` | checks a part that brings the kind `command` |
+| `adam-conformance-link suite files -- <program>` | the same for a part that brings the kind `files` |
+| `adam-conformance-link suite tools -- <program>` | the same for a part that brings the kind `tools` |
 | `adam-conformance-link fake device --dir <folder>` | a side with devices that keeps the contract. `--broken <how>` makes it break one rule; a name that it does not know is an error, whose text lists the ones it does |
 | `adam-conformance-link fake user --dir <folder>` | the same for a using side |
 
 ## What is not looked at
 
-Pieces of actions, a way that loses or changes bytes and its frames, and parts that bring a kind.
+Pieces of actions of the lamp, and a way that loses or changes bytes and its frames.

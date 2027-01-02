@@ -25,4 +25,6 @@ tempfile = "3.27.0"
 # The core that the part is tried against.
 adam-core-decide = { version = "0.0.0", path = "../../core/decide" }
 adam-core-linux = { version = "0.0.0", path = "../../core/linux" }
+# The suites of the kinds that the part brings.
+adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
