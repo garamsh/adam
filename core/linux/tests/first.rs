@@ -12,7 +12,9 @@ mod harness;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::PathBuf;
 
+use adam_contract::body::v1beta1::ForgetRequest;
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::core::v1beta1::Outcome;
 
@@ -26,6 +28,9 @@ const ASKED: &str = concat!(
     r#"call read {"path":"/work/file.txt"}"#,
 );
 
+/// What the conversation holds, some of which commands and the brain also write to files of their own.
+const TOLD: [&str; 3] = ["from-the-command", "from-the-file", "out-42"];
+
 #[tokio::test]
 #[ignore = "needs the programs of the other parts built, a sluice and Docker"]
 async fn a_text_said_to_the_body_runs_a_command_writes_a_file_and_is_answered() {
@@ -36,6 +41,52 @@ async fn a_text_said_to_the_body_runs_a_command_writes_a_file_and_is_answered() 
 #[ignore = "needs the programs of the other parts built, a sluice and Docker"]
 async fn a_core_that_is_killed_in_between_does_the_command_and_the_write_once() {
     conversation(true).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the programs of the other parts built, a sluice and Docker"]
+async fn a_forgotten_conversation_is_gone_from_the_body_and_the_brain_begins_anew() {
+    let mut body = Body::start().await;
+    // `out-42` is in what the command prints and not in what is asked.
+    let asked = format!("{ASKED}\nrun echo out-$((40+2))");
+    body.say("hello", &asked).await;
+    body.read_until(|data| matches!(data, Data::Said(_))).await;
+    for text in TOLD {
+        let holding = body.holding(text);
+        println!("{text} is in {holding:?}");
+        assert!(!holding.is_empty(), "{text}");
+    }
+    // The launcher keeps the output of the command, beside what the core keeps.
+    assert!(body.holding("out-42").len() > 1);
+
+    let forget = ForgetRequest {
+        key: "once".to_owned(),
+        brain: String::new(),
+    };
+    let forgotten = body.client.forget(forget.clone()).await.unwrap();
+    assert_eq!(forgotten.into_inner().units_left, Vec::<String>::new());
+    for text in TOLD {
+        assert_eq!(body.holding(text), Vec::<PathBuf>::new(), "{text}");
+    }
+    // Files that commands and the brain made stay.
+    assert_eq!(
+        fs::read_to_string(body.work().join("command.txt")).unwrap(),
+        "from-the-command"
+    );
+
+    // Nothing of it comes back with a start, and the brain answers what is said after.
+    body.kill_core().await;
+    body.say("again", "run printf anew > /work/anew.txt").await;
+    let seen = body.read_until(|data| matches!(data, Data::Said(_))).await;
+    assert!(seen.iter().any(|data| matches!(data, Data::Forgotten(_))));
+    assert_eq!(
+        fs::read_to_string(body.work().join("anew.txt")).unwrap(),
+        "anew"
+    );
+    for text in TOLD {
+        assert_eq!(body.holding(text), Vec::<PathBuf>::new(), "{text}");
+    }
+    body.end().await;
 }
 
 async fn conversation(is_killed: bool) {

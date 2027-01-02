@@ -204,7 +204,8 @@ fn a_part_that_is_forgotten_begins_anew_and_knows_nothing() {
     for (key, number) in [("a", 1), ("b", 2)] {
         assert_eq!(say(&mut bench, key, "secret").unwrap().number, number);
     }
-    assert_eq!(say(&mut bench, "b", "other"), Err(NotTaken::OtherUnderKey));
+    // Once it is forgotten, its key stands for it with whatever content, and nothing is said.
+    assert_eq!(say(&mut bench, "b", "other").unwrap().number, 2);
     assert_eq!(say(&mut bench, "c", "new").unwrap().number, 3);
     // The same numbers of actions are new ones.
     let after = origin(&bench);

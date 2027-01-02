@@ -60,6 +60,27 @@ pub enum Refused {
     Full,
 }
 
+/// A call that forgets the conversation of a brain.
+pub(super) struct Forget {
+    pub(super) key: String,
+    /// The brain as the call names it.
+    pub(super) asked: String,
+    /// The one of the spec in force that is meant by it.
+    pub(super) named: Option<String>,
+    pub(super) answer: oneshot::Sender<Result<Vec<String>, NotForgotten>>,
+}
+
+/// Why a conversation is not forgotten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotForgotten {
+    /// The key stands for a call that named another brain.
+    OtherBrain,
+    /// There is no brain that the call means.
+    NoBrain,
+    /// No room for it on the disk. The conversation may be out of use already; the same call goes on with it.
+    Full,
+}
+
 /// A word as it waits for the core.
 pub(super) enum Said {
     /// As it came over a socket. It takes far less room so than read.
@@ -112,6 +133,7 @@ pub(super) enum Input {
     Take(Takes, oneshot::Sender<Result<u64, NotTaken>>),
     Call(Box<dyn FnOnce(&mut Core) + Send>),
     Write(Writes, oneshot::Sender<bool>),
+    Forget(Forget),
     End,
 }
 

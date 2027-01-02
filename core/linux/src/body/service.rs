@@ -15,7 +15,7 @@ use adam_contract::body::v1beta1::{
     read_events_response::Message,
 };
 use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion};
-use adam_core_decide::{Kind, NotTaken, Shown};
+use adam_core_decide::{Core, Kind, NotTaken, Shown};
 use prost::Message as _;
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
@@ -27,7 +27,7 @@ use super::listen::{self, Busy};
 use super::spec;
 use super::unknown::Unknown;
 use crate::store::{Found, Keep};
-use crate::way::{Refused, Remote};
+use crate::way::{NotForgotten, Refused, Remote};
 
 /// Most calls that wait for the core at once. A halt is none of them.
 const CALLS: usize = 64;
@@ -37,6 +37,9 @@ const STREAMS: usize = 8;
 const WAITING_EVENTS: usize = 16;
 /// The largest request: a spec of 8 MiB, and what is around it.
 const MOST_REQUEST: usize = (8 << 20) + 64;
+/// Longest key of a call that forgets, in bytes.
+const MOST_KEY: usize = 128;
+
 /// Most bytes of what is said to be wrong with a spec.
 const MOST_WRONG: usize = 4096;
 
@@ -111,38 +114,38 @@ impl Service {
 }
 
 /// Whether the body is halted, and whether nothing of it may still do something.
+fn halt_of(core: &Core) -> (HaltState, bool) {
+    let halted = core.halted();
+    let state = HaltState {
+        halted: halted.is_some(),
+        number: halted.unwrap_or(0),
+        ..HaltState::default()
+    };
+    (state, core.is_idle())
+}
+
+/// [`halt_of`], asked of the loop.
 async fn state(remote: &Remote) -> Result<(HaltState, bool), Status> {
     let (answer, is_answered) = oneshot::channel();
     remote.call(false, move |core| {
-        let halted = core.halted();
-        let state = HaltState {
-            halted: halted.is_some(),
-            number: halted.unwrap_or(0),
-            ..HaltState::default()
-        };
         // Who asked may have gone.
-        let _ = answer.send((state, core.is_idle()));
+        let _ = answer.send(halt_of(core));
     });
     is_answered.await.map_err(|_| ended())
 }
 
 /// The units that are registered, as the deciding part has them.
-async fn units(remote: &Remote) -> Result<Vec<UnitState>, Status> {
-    let (answer, is_answered) = oneshot::channel();
-    remote.call(false, move |core| {
-        let units = core.units().map(|(unit, devices)| {
-            let devices = devices.into_iter().map(|shown| shown_device(unit, shown));
-            UnitState {
-                unit: unit.to_owned(),
-                registered: true,
-                devices: devices.collect(),
-                reason: String::new(),
-            }
-        });
-        // Who asked may have gone.
-        let _ = answer.send(units.collect());
+fn units(core: &Core) -> Vec<UnitState> {
+    let units = core.units().map(|(unit, devices)| {
+        let devices = devices.into_iter().map(|shown| shown_device(unit, shown));
+        UnitState {
+            unit: unit.to_owned(),
+            registered: true,
+            devices: devices.collect(),
+            reason: String::new(),
+        }
     });
-    is_answered.await.map_err(|_| ended())
+    units.collect()
 }
 
 fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
@@ -200,23 +203,31 @@ fn plugins(remote: &Remote) -> Vec<PluginState> {
 }
 
 async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
-    let (halt, idle) = state(remote).await?;
-    let units = units(remote).await?;
-    Ok(BodyStatus {
-        run_id: run_id.to_owned(),
-        revision: remote
-            .configured()
-            .borrow()
-            .as_ref()
-            .map_or(0, |in_force| in_force.revision),
-        halt: Some(halt),
-        idle,
-        last_event: *remote.last_event().borrow(),
-        plugins: plugins(remote),
-        units,
-        launcher_answers: remote.launcher_answers(),
-        ..BodyStatus::default()
-    })
+    let (answer, is_answered) = oneshot::channel();
+    let (of_parts, run_id) = (remote.clone(), run_id.to_owned());
+    // All of it is read in one turn of the loop, so that no part is said to be gone while its unit is still said to
+    // be reachable.
+    remote.call(false, move |core| {
+        let (halt, idle) = halt_of(core);
+        let status = BodyStatus {
+            run_id,
+            revision: of_parts
+                .configured()
+                .borrow()
+                .as_ref()
+                .map_or(0, |in_force| in_force.revision),
+            halt: Some(halt),
+            idle,
+            last_event: *of_parts.last_event().borrow(),
+            plugins: plugins(&of_parts),
+            units: units(core),
+            launcher_answers: of_parts.launcher_answers(),
+            ..BodyStatus::default()
+        };
+        // Who asked may have gone.
+        let _ = answer.send(status);
+    });
+    is_answered.await.map_err(|_| ended())
 }
 
 /// Sends the events after `after` to `stream` until the host is gone or the core is.
@@ -414,8 +425,32 @@ impl BodyService for Service {
         Ok(Response::new(CancelResponse { input }))
     }
 
-    async fn forget(&self, _: Request<ForgetRequest>) -> Result<Response<ForgetResponse>, Status> {
-        Err(not_yet())
+    async fn forget(
+        &self,
+        request: Request<ForgetRequest>,
+    ) -> Result<Response<ForgetResponse>, Status> {
+        let _busy = Busy::of(&request);
+        let _place = self.place()?;
+        let ForgetRequest { key, brain } = request.into_inner();
+        if key.is_empty() || key.len() > MOST_KEY {
+            return Err(Status::invalid_argument(
+                "its key is empty or longer than 128 bytes",
+            ));
+        }
+        // The same call goes on after a spec that leaves the brain out, so this need not find one.
+        let named = self.brain(brain.clone(), "");
+        let named = named.map(|(name, _)| name);
+        let forgotten = self.remote.forget(key, brain, named.as_ref().ok().cloned());
+        match forgotten.await.map_err(|_| ended())? {
+            Ok(units_left) => Ok(Response::new(ForgetResponse { units_left })),
+            Err(NotForgotten::OtherBrain) => Err(Status::invalid_argument(
+                "its key was used for another brain",
+            )),
+            Err(NotForgotten::NoBrain) => Err(named
+                .err()
+                .unwrap_or_else(|| Status::not_found("the body has no such brain"))),
+            Err(NotForgotten::Full) => Err(Status::resource_exhausted("the disk is full")),
+        }
     }
 
     type ReadEventsStream =
