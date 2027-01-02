@@ -13,14 +13,17 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/tools/v1alpha2"
   minor: 0
   values: "adam.tools.v1alpha2.Values"
+  description:
+    "The tools of one tool server, such as a search, a calendar or an issue tracker. The server says "
+    "which there are. Its texts and results are its own word and not to be trusted."
 };
 
 // What a `tools` device says of itself at registration.
 message Values {
   // The server's own name and version, to show.
-  string server = 1;
+  string server = 1 [(adam.kind.v1beta2.field) = {description: "The server's own name and version."}];
   // Longest time for one call, from the spec.
-  uint64 call_timeout_ms = 2;
+  uint64 call_timeout_ms = 2 [(adam.kind.v1beta2.field) = {description: "How long one call may take, in milliseconds."}];
 }
 
 // The state stream `tools`: the whole list. Sent after the registration and with each change. A
@@ -30,23 +33,24 @@ message ToolList {
     number: 1
     name: "tools"
     delivery: DELIVERY_CLASS_STATE
+    description: "All tools that the server has now, with how to call each. It comes anew when the list changes."
   };
   // Sorted by name, together at most 8 MiB.
-  repeated Tool tools = 1;
+  repeated Tool tools = 1 [(adam.kind.v1beta2.field) = {description: "The tools, sorted by name."}];
   // Tools at the end of the server's list that are left out because there is no room.
-  uint32 left_out = 2;
+  uint32 left_out = 2 [(adam.kind.v1beta2.field) = {description: "How many tools are not in the list because there was no room."}];
 }
 
 // One tool of the server.
 message Tool {
   // The server's name for it.
-  string name = 1;
+  string name = 1 [(adam.kind.v1beta2.field) = {description: "The name to call it by."}];
   // The server's text, cut at 64 KiB.
-  string description = 2;
+  string description = 2 [(adam.kind.v1beta2.field) = {description: "What the server says that the tool does."}];
   // JSON Schema of the arguments, as the server gave it. `{"type":"object"}` where it gave none.
-  string arguments_schema = 3;
+  string arguments_schema = 3 [(adam.kind.v1beta2.field) = {description: "The JSON Schema that the arguments have to fit."}];
   // The spec says that this tool only reads. Never taken from the server's own hints.
-  bool only_reads = 4;
+  bool only_reads = 4 [(adam.kind.v1beta2.field) = {description: "The tool changes nothing. The body's spec says so, and not the server."}];
 }
 
 // The action `call`. Never sent to the server twice under one key.
@@ -58,16 +62,21 @@ message Call {
     failure: "adam.tools.v1alpha2.CallFailure"
     lasting: LASTING_ALWAYS
     needs_no_guard: true
+    description:
+      "Calls one tool of the server and gives its answer. What the tool does outside cannot be taken "
+      "back, and the same call made again may do it twice."
   };
   // Which tool.
   string tool = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 1024
+    description: "The name of the tool, as in the list."
   }];
   // A JSON object.
   string arguments = 2 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 983040
+    description: "The arguments, as one JSON object that fits the tool's schema."
   }];
 }
 
@@ -75,13 +84,13 @@ message Call {
 message CallEnd {
   // The parts of the answer in their order. With `structured` no more than fits one word to the core,
   // at most 960 KiB.
-  repeated Part parts = 1;
+  repeated Part parts = 1 [(adam.kind.v1beta2.field) = {description: "The answer, part by part."}];
   // The answer as a JSON value, where the server gave one. Whole or, when there is no room, empty.
-  string structured = 2;
+  string structured = 2 [(adam.kind.v1beta2.field) = {description: "The answer as one JSON value, where the server gave one."}];
   // The tool says that it failed.
-  bool is_error = 3;
+  bool is_error = 3 [(adam.kind.v1beta2.field) = {description: "The tool ran and says that it failed. The answer says why."}];
   // Bytes left out because the answer was too large.
-  uint64 dropped_bytes = 4;
+  uint64 dropped_bytes = 4 [(adam.kind.v1beta2.field) = {description: "How many bytes of the answer were left out because it was too large."}];
 }
 
 // One part of an answer.
@@ -89,28 +98,28 @@ message Part {
   // What it holds.
   oneof what {
     // Text.
-    string text = 1;
+    string text = 1 [(adam.kind.v1beta2.field) = {description: "Text."}];
     // An image or other data.
-    Data data = 2;
+    Data data = 2 [(adam.kind.v1beta2.field) = {description: "An image or other data."}];
     // An address the server names. Nobody opens it by itself.
-    string link = 3;
+    string link = 3 [(adam.kind.v1beta2.field) = {description: "An address that the server names. It was not opened."}];
   }
 }
 
 // Data with its type.
 message Data {
   // IANA media type.
-  string media_type = 1;
+  string media_type = 1 [(adam.kind.v1beta2.field) = {description: "The type of the data, such as image/png."}];
   // The bytes.
-  bytes bytes = 2;
+  bytes bytes = 2 [(adam.kind.v1beta2.field) = {description: "The data itself."}];
 }
 
 // In Ended.detail when a call failed. The tool did not run, or stopped to ask.
 message CallFailure {
   // Why.
-  CallFailureReason reason = 1;
+  CallFailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why the tool did not run, or stopped."}];
   // For CALL_FAILURE_REASON_ASKED: what the server asked, as it came.
-  string asked = 2;
+  string asked = 2 [(adam.kind.v1beta2.field) = {description: "What the server asked for, when it wants more before it goes on."}];
 }
 
 // Why a call failed.

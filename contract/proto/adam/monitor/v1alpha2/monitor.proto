@@ -14,12 +14,15 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/monitor/v1alpha2"
   minor: 0
   values: "adam.monitor.v1alpha2.Values"
+  description:
+    "The screen of a computer, a phone or a browser, as pictures. Use it to see what is shown. It is "
+    "worked with the pointer and the keyboard of the same unit."
 };
 
 // What a `monitor` device says of itself at registration.
 message Values {
   // How its pictures are written. A device that changes it registers anew.
-  Format format = 1;
+  Format format = 1 [(adam.kind.v1beta2.field) = {description: "How the pixels of its pictures are written."}];
 }
 
 // How the pixels of a picture are written.
@@ -33,9 +36,9 @@ enum Format {
 // The size of a picture in pixels.
 message Size {
   // From 1 to 16384.
-  uint32 width = 1;
+  uint32 width = 1 [(adam.kind.v1beta2.field) = {description: "Its width in pixels."}];
   // The same.
-  uint32 height = 2;
+  uint32 height = 2 [(adam.kind.v1beta2.field) = {description: "Its height in pixels."}];
 }
 
 // The stream `picture`: the whole of what is shown, once it is registered and after each change.
@@ -46,11 +49,14 @@ message Picture {
     number: 1
     name: "picture"
     delivery: DELIVERY_CLASS_STATE
+    description:
+      "All that the screen shows, as one picture. It comes after each change, and a slow reader gets only"
+      " the newest."
   };
   // Its size.
-  Size size = 1;
+  Size size = 1 [(adam.kind.v1beta2.field) = {description: "The size of the picture."}];
   // Bytes from the beginning of one row to that of the next.
-  uint32 stride = 2;
+  uint32 stride = 2 [(adam.kind.v1beta2.field) = {description: "Bytes from the beginning of one row to the beginning of the next."}];
   // The pixels, where they are in no shared memory. At most 9 MiB, in as many words as it takes (Event.more).
-  bytes pixels = 3;
+  bytes pixels = 3 [(adam.kind.v1beta2.field) = {description: "The pixels, row by row from the top. Empty where the picture is in shared memory."}];
 }

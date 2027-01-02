@@ -10,6 +10,9 @@ import "adam/kind/v1beta2/kind.proto";
 option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/text/v1beta2"
   minor: 0
+  description:
+    "A conversation in text with whoever is at the host. Use it to answer a person, or to report why the "
+    "work stopped."
 };
 
 // The action `say`: the brain says a whole text. It ends done when the text is on a disk. The same key
@@ -21,18 +24,25 @@ message Say {
     name: "say"
     lasting: LASTING_ALWAYS
     needs_no_guard: true
+    description:
+      "Says one whole text to the person. Use it for an answer, or to report that the work stopped or "
+      "waits. It is done when the text is safely kept, and it cannot be taken back."
   };
   // What is said.
   string text = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 983040
+    description: "What is said."
   }];
   // What the text is for.
-  Purpose purpose = 2;
+  Purpose purpose = 2 [(adam.kind.v1beta2.field) = {description: "Whether it is the answer that ends a task, or a report of why the work stopped or waits."}];
   // Numbers of the inputs it answers, where the brain knows them.
-  repeated uint64 answers = 3 [(adam.kind.v1beta2.field) = {max_items: 1024}];
+  repeated uint64 answers = 3 [(adam.kind.v1beta2.field) = {
+    max_items: 1024
+    description: "Numbers of the inputs that it answers."
+  }];
   // With PURPOSE_REPORT: why those inputs get no answer. The text says it in words.
-  Cause cause = 4;
+  Cause cause = 4 [(adam.kind.v1beta2.field) = {description: "For a report: why the inputs get no answer."}];
 }
 
 // What a said text is for.
@@ -63,17 +73,17 @@ enum Cause {
 // core refuses one over the limits below, since it has to fit into a frame again at each start.
 message Heard {
   // The text, at most 1 MiB. May be empty when there is data.
-  string text = 1;
+  string text = 1 [(adam.kind.v1beta2.field) = {description: "What the person said."}];
   // Data beside the text, at most 64.
-  repeated Attachment attachments = 2;
+  repeated Attachment attachments = 2 [(adam.kind.v1beta2.field) = {description: "Files and other data that came with the text."}];
 }
 
 // A piece of data beside a text.
 message Attachment {
   // IANA media type, at most 256 bytes.
-  string media_type = 1;
+  string media_type = 1 [(adam.kind.v1beta2.field) = {description: "The type of the data, such as image/png."}];
   // A name to show, at most 256 bytes.
-  string name = 2;
+  string name = 2 [(adam.kind.v1beta2.field) = {description: "A name to show."}];
   // The data. All attachments of an input together are at most 8 MiB.
-  bytes data = 3;
+  bytes data = 3 [(adam.kind.v1beta2.field) = {description: "The data itself."}];
 }
