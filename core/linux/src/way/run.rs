@@ -429,7 +429,12 @@ impl Run {
         match input {
             Input::Open { link, part, out } => {
                 self.out.insert(link, out);
-                self.core.opened(link, part);
+                // Asked for before a spec that drops the part, it can come after it.
+                if self.is_dropped(&part.name) {
+                    self.close(link);
+                } else {
+                    self.core.opened(link, part);
+                }
             }
             Input::Heard { link, said } => {
                 if self.out.contains_key(&link)
@@ -508,6 +513,15 @@ impl Run {
         };
         // Who asked may have gone.
         let _ = asked.answer.send(done);
+    }
+
+    /// A spec is in force and does not name `part`.
+    fn is_dropped(&self, part: &str) -> bool {
+        let configured = self.configured.borrow();
+        let spec = configured
+            .as_ref()
+            .and_then(|it| Spec::decode(&*it.spec).ok());
+        spec.is_some_and(|spec| !named(&spec).contains(part))
     }
 
     /// Takes out what is of parts that `spec` does not name.
