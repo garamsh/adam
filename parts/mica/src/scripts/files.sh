@@ -13,3 +13,36 @@ bytes() {
 first() {
     bytes "$1" 0 200 | head -n 1
 }
+
+# What the connection keeps in `commands` and `writes` is told by its name: a computer may hold
+# other things there, and nothing else is removed.
+
+# is_key <name>: `<conversation>-<number>`.
+is_key() {
+    case ${1%-*} in "$1" | "" | *[!0-9a-z-]*) return 1 ;; esac
+    case ${1##*-} in "" | *[!0-9a-f]*) return 1 ;; esac
+}
+
+# is_record <name>: the folder of one sending, `<key>.<number>`.
+is_record() {
+    case ${1##*.} in "$1" | "" | *[!0-9]*) return 1 ;; esac
+    is_key "${1%.*}"
+}
+
+# is_prefix <name>: what the keys of one conversation begin with.
+is_prefix() {
+    case $1 in *[!0-9a-z-]*) return 1 ;; ?*-) return 0 ;; esac
+    return 1
+}
+
+# is_note <name>: of a write, or of one half written.
+is_note() {
+    is_key "$1" && return
+    case ${1##*.} in ??????) is_key "${1%.*}" ;; *) return 1 ;; esac
+}
+
+# own_folder <path>: removes a link that is in the place of a folder of the connection, so that
+# nothing is done through it.
+own_folder() {
+    [ ! -L "$1" ] || rm -f -- "$1"
+}

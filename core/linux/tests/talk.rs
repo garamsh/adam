@@ -18,8 +18,9 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, ForgetRequest, GetStatusRequest, Host, Plugin, ReadEventsRequest, Said,
-    SayRequest, Spec, event::Data, read_events_response::Message as Read,
+    ConfigureRequest, ForgetRequest, GetStatusRequest, HaltRequest, HaltState, Host, Plugin,
+    ReadEventsRequest, ResumeRequest, Said, SayRequest, Spec, event::Data,
+    read_events_response::Message as Read,
 };
 use adam_contract::text::v1beta1::{Heard, Say};
 use adam_core_decide::{ActionId, Erasure, InputWhat, Joined, Memory, Part, Record};
@@ -29,7 +30,7 @@ use adam_core_linux::way::{Remote, Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{
     Act, Addition, Device, DeviceState, Ended, Erased, Guard, Hello, Limits, Message as _, Outcome,
-    Package, Register, Report, Unit, Use, Why, Word, report,
+    Package, Register, Report, Stopped, Unit, Use, Why, Word, report,
 };
 use tonic::Code;
 use tonic::transport::Channel;
@@ -336,6 +337,96 @@ async fn what_the_host_says_is_answered_to_it() {
     let (core, mut client) = Core::start(folder.path()).await;
     assert_eq!(said(&mut client).await.repeat_key, told.repeat_key);
     core.end().await;
+}
+
+#[tokio::test]
+async fn a_halt_says_who_why_and_what_is_not_confirmed_to_have_stopped() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        host: _host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent: [mut host_urgent, _brain_urgent],
+    } = saying(folder.path()).await;
+    let halt = HaltRequest {
+        reason: "the task has ended".to_owned(),
+    };
+    let number = client.halt(halt).await.unwrap().into_inner().number;
+    let epoch = hear(&mut host_urgent, |word| match word {
+        W::Stop(stop) => Some(stop.epoch),
+        _ => None,
+    });
+    let stopped = Stopped {
+        epoch,
+        unsure: vec![act.key.unwrap()],
+        ..Stopped::default()
+    };
+    say(&mut host_urgent, W::Stopped(stopped));
+    let halt = loop {
+        let halt = halt_of(&mut client).await;
+        if !halt.unconfirmed.is_empty() {
+            break halt;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert!(halt.halted);
+    assert_eq!((halt.by.as_str(), halt.number), ("host", number));
+    assert_eq!(halt.reason, "the task has ended");
+    assert!(!halt.more_unconfirmed);
+    let [unconfirmed] = &halt.unconfirmed[..] else {
+        panic!("{halt:?}")
+    };
+    let key = act.key.unwrap();
+    let key = format!("{:016x}-{}", key.origin, key.number);
+    assert_eq!(unconfirmed.repeat_key, key);
+    assert!(!unconfirmed.reason.is_empty());
+    let told = first_halt(&mut client).await;
+    assert_eq!(
+        (told.halted, told.by.as_str(), told.number),
+        (true, "host", number)
+    );
+    assert_eq!(told.reason, "the task has ended");
+    core.end().await;
+
+    // A core that starts again says the same, and its unit has not registered yet.
+    let (core, mut client) = Core::start(folder.path()).await;
+    let after = halt_of(&mut client).await;
+    assert_eq!(
+        (after.by, after.reason, after.number),
+        (halt.by, halt.reason, number)
+    );
+    assert_eq!(after.unconfirmed[0].repeat_key, key);
+    let resume = ResumeRequest { number };
+    let resumed = client.resume(resume).await.unwrap().into_inner();
+    let resumed = resumed.halt.unwrap();
+    assert!(!resumed.halted);
+    assert_eq!(resumed.reason, "the task has ended");
+    assert_eq!(resumed.unconfirmed[0].repeat_key, key);
+    core.end().await;
+}
+
+async fn halt_of(client: &mut BodyServiceClient<Channel>) -> HaltState {
+    let response = client.get_status(GetStatusRequest {}).await.unwrap();
+    response.into_inner().status.unwrap().halt.unwrap()
+}
+
+async fn first_halt(client: &mut BodyServiceClient<Channel>) -> HaltState {
+    let request = ReadEventsRequest {
+        after: 0,
+        types: vec!["halt".to_owned()],
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let next = tokio::time::timeout(Duration::from_secs(20), events.message());
+    match next.await.unwrap().unwrap().unwrap().message.unwrap() {
+        Read::Event(event) => match event.data.unwrap() {
+            Data::Halt(halt) => halt,
+            other => panic!("{other:?}"),
+        },
+        Read::Expired(expired) => panic!("expired, goes on after {}", expired.after),
+    }
 }
 
 #[tokio::test]

@@ -14,6 +14,7 @@ use adam_mica_link::api::{ApiError, Endpoint, Exec, NodeApi};
 use adam_mica_link::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica_link::command::{Started, Stop};
 use adam_mica_link::{Computer, Settings};
+use adam_sdk::key::Key;
 use adam_sdk::kinds::messages::command::start_end::How;
 use adam_sdk::kinds::messages::command::{Signal, SignalFailureReason, Start, StartFailureReason};
 use http_body_util::{BodyExt, Full};
@@ -1401,6 +1402,150 @@ async fn a_connection_that_knows_no_group_answers_for_what_runs() -> Test {
         }
 
         gone(group.trim()).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_of_a_core_whose_memory_was_dropped_starts_nothing() -> Test {
+    let unit = unit().await?;
+    unit.computer.keep_core_mark(b"before").await?;
+    let other = started_again(&unit).await?;
+    assert_eq!(other.forsake().await?, None);
+    other.keep_core_mark(b"the next").await?;
+
+    let started = unit.computer.start(ONE, &script("echo ran >ran")).await?;
+
+    assert_eq!(started, Started::Forgotten);
+    assert!(!unit.folder.path().join("ran").exists());
+    Ok(())
+}
+
+/// A computer may hold other files where the connection keeps its own: a link to a folder of work
+/// in the place of one of its folders, or a name that it gives to nothing.
+fn foreign(work: &std::path::Path) -> std::io::Result<[PathBuf; 3]> {
+    let held = work.join("project");
+    std::fs::create_dir(&held)?;
+    // Names that the connection could give, behind a link that it did not make.
+    let files = ["kept", "old-1.1", "old-1"].map(|name| held.join(name));
+    for file in &files {
+        std::fs::write(file, "work")?;
+    }
+    Ok(files)
+}
+
+fn age(path: &std::path::Path) -> Test {
+    let aged = std::process::Command::new("touch")
+        .args(["-h", "-d", "8 days ago"])
+        .arg(path)
+        .status()?;
+    assert!(aged.success(), "{path:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_is_removed_through_a_link_in_the_place_of_a_folder_of_the_connection() -> Test {
+    for folder in [".adam/commands", ".adam/writes"] {
+        for clean in [
+            "the whole memory",
+            "a conversation",
+            "a write",
+            "what was let go",
+        ] {
+            let unit = unit().await?;
+            let work = unit.folder.path();
+            let files = foreign(work)?;
+            std::fs::remove_dir_all(work.join(folder)).ok();
+            std::os::unix::fs::symlink(work.join("project"), work.join(folder))?;
+            let old = work.join("project/forgotten");
+            std::fs::write(&old, "")?;
+            age(&old)?;
+
+            match clean {
+                "the whole memory" => assert_eq!(unit.computer.forsake().await?, None),
+                "a conversation" => assert!(unit.computer.erase("old-").await?),
+                "a write" => unit.computer.forget_write("old-1").await?,
+                _ => {
+                    unit.computer.forget_commands(&["old-1"]).await?;
+                }
+            }
+
+            for file in files {
+                assert!(file.exists(), "{folder}, {clean}: {file:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_that_the_connection_gives_to_nothing_stays() -> Test {
+    let unit = unit().await?;
+    let work = unit.folder.path();
+    unit.computer
+        .start(sent("old-1", 1), &script("echo said"))
+        .await?;
+    ended(&unit, sent("old-1", 1)).await?;
+    let commands = work.join(".adam/commands");
+    let writes = work.join(".adam/writes");
+    std::fs::create_dir_all(&writes)?;
+    std::fs::create_dir(commands.join("mine"))?;
+    std::fs::create_dir(commands.join("old-notes"))?;
+    std::fs::write(commands.join("erased."), "")?;
+    std::fs::write(writes.join("mine"), "/none")?;
+    std::fs::write(writes.join("old-draft.md"), "/none")?;
+    std::os::unix::fs::symlink("erased", commands.join("erased.mine"))?;
+    age(&commands.join("erased.mine"))?;
+
+    unit.computer.forget_commands(&[]).await?;
+    assert!(unit.computer.erase("old-").await?);
+    assert_eq!(unit.computer.forsake().await?, None);
+
+    let mut left = [
+        "commands/erased.",
+        "commands/erased.mine",
+        "commands/mine",
+        "commands/old-notes",
+        "writes/mine",
+        "writes/old-draft.md",
+    ]
+    .map(str::to_owned);
+    left.sort();
+    assert_eq!(kept(&unit)?, left);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_kept_under_a_name_of_the_part_is_removed() -> Test {
+    // The numbers of a name are written with letters as well as digits.
+    let key = Key::numbered(0xd3c2_9ecc_f390_b22a, 0x1c1c).to_string();
+    let sending = Sending {
+        key: &key,
+        number: 1,
+    };
+    for clean in ["the whole memory", "a conversation", "what was let go"] {
+        let unit = unit().await?;
+        unit.computer.start(sending, &script("echo said")).await?;
+        ended(&unit, sending).await?;
+        let record = unit.folder.path().join(format!(".adam/commands/{key}.1"));
+        let writes = unit.folder.path().join(".adam/writes");
+        std::fs::create_dir_all(&writes)?;
+        std::fs::write(writes.join(&key), "/none")?;
+
+        match clean {
+            "the whole memory" => assert_eq!(unit.computer.forsake().await?, None),
+            "a conversation" => assert!(unit.computer.erase("d3c29eccf390b22a-").await?),
+            _ => {
+                unit.computer.forget_commands(&[&key]).await?;
+                age(&record.join("forgotten"))?;
+                unit.computer.forget_commands(&[]).await?;
+            }
+        }
+
+        assert!(!record.exists(), "{clean}");
+        if clean != "what was let go" {
+            assert!(!writes.join(&key).exists(), "{clean}");
+        }
     }
     Ok(())
 }
