@@ -233,7 +233,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 
 Where the present contract cannot carry what a part says, the SDK refuses it and sends nothing, and does not drop it. Of the words for a use of a kind the present contract carries the kind alone; which part holds a device is the spec's to say.
 
-An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session below it, which hands the contract's messages through.
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session of [`old/sdk`](../../old/sdk), which is below it and hands the contract's messages through.
 
 ## Rationale
 
