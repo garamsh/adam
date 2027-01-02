@@ -821,6 +821,7 @@ fn news(what: wire::report::What) -> News {
             let mut end = End::new(outcome, why(ended.why()), ended.text.clone());
             end.at = (ended.at_us != 0).then(|| moment(ended.at_us));
             end.reached = ended.reached;
+            end.trusted = ended.trusted;
             end.detail = ended.detail.into();
             News::Ended(end)
         }

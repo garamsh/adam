@@ -239,6 +239,7 @@ impl World {
                             outcome: Outcome::Done,
                             text: String::new(),
                             detail: detail.to_vec(),
+                            trusted: false,
                         };
                         self.sent.push(intent.key.clone());
                         self.done.insert(intent.key.clone(), news.clone());
@@ -254,6 +255,7 @@ impl World {
                             outcome: Outcome::Stopped,
                             text: "cancelled".to_owned(),
                             detail: Vec::new(),
+                            trusted: false,
                         };
                         self.done.insert(key.clone(), news.clone());
                         events.push_back(Event::Acted { key, news });

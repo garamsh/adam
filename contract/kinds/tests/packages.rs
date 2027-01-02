@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use adam_kinds::{ALL, Common, command, files, keyboard, pointer, speaker, text, tools};
+use adam_kinds::{ALL, Common, command, files, keyboard, pointer, skills, speaker, text, tools};
 use prost_reflect::{DescriptorPool, DynamicMessage, Value};
 use sha2::{Digest, Sha256};
 
@@ -210,6 +210,10 @@ fn the_actions_keep_their_numbers_and_rules() -> Result<(), Box<dyn Error>> {
         ]
     );
     assert_eq!(
+        actions(&skills::KIND)?,
+        ["1 read safe_to_repeat needs_no_hold needs_no_guard ends_with_device lasting=3"]
+    );
+    assert_eq!(
         actions(&speaker::KIND)?,
         ["1 play takes=samples/1 needs_no_guard ends_with_device lasting=1"]
     );
@@ -270,6 +274,10 @@ fn the_numbers_of_the_code_are_the_numbers_of_the_packages() -> Result<(), Box<d
         ])
     );
     assert_eq!(
+        named(actions(&skills::KIND)?),
+        said(&[(skills::action::READ, "read")])
+    );
+    assert_eq!(
         named(actions(&speaker::KIND)?),
         said(&[(speaker::action::PLAY, "play")])
     );
@@ -298,6 +306,10 @@ fn the_numbers_of_the_code_are_the_numbers_of_the_packages() -> Result<(), Box<d
     assert_eq!(
         streams(&monitor::KIND)?,
         stream(monitor::stream::PICTURE, "picture")
+    );
+    assert_eq!(
+        streams(&skills::KIND)?,
+        stream(skills::stream::SKILLS, "skills")
     );
     assert_eq!(
         streams(&tools::KIND)?,

@@ -146,6 +146,22 @@ adam stop demo
 
 The key goes to the brain's process alone, and the spec does not hold it. [The spec as a file](../architecture/body-contract.md#the-spec-as-a-file) says what else a spec can hold, and [a part of your own](plugin.md) how to give a body something new to do.
 
+## Skills
+
+From the release after v0.2.0. A skill is a text that says how a piece of work is done. Each is a file `<name>/SKILL.md` under one folder, with `name` and `description` in its front matter, and `description` says when to use it. Give the folder to the bot with one more part:
+
+```yaml
+  - name: guide
+    program: {path: adam-skills}
+    box:
+      folders:
+        - {source: ~/work/skills, target: /skills}
+    settings: {folder: /skills}
+    trusted: [guide.skills]
+```
+
+The model follows what these texts say, so `trusted` is for a folder that only you write: none that a `command_box` of the spec holds as writable, and none inside one. Without that line the bot is given none of them.
+
 ## When it does not work
 
 A command says on its last line what is wrong. `adam run` shows the last line of a program of its own that ends, and starts it again until it stays.

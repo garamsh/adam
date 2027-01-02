@@ -104,6 +104,9 @@ pub struct End {
     pub at: Option<Moment>,
     /// Of an action that takes pieces: how much of them was applied.
     pub reached: Option<u64>,
+    /// Whether what it gives may be followed as an instruction. The core says it; what a part
+    /// writes is dropped.
+    pub trusted: bool,
 }
 
 impl End {
@@ -116,6 +119,7 @@ impl End {
             detail: Bytes::new(),
             at: None,
             reached: None,
+            trusted: false,
         }
     }
 

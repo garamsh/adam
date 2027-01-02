@@ -766,6 +766,8 @@ impl Reporter {
                 .at
                 .map_or(0, |at| u64::try_from(at.ns() / 1000).unwrap_or(0)),
             reached: end.reached,
+            // The core says this.
+            trusted: false,
         };
         // Room for the key and the word around it.
         if ended.encoded_len() + 64 > self.book().max_word {

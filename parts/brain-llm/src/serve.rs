@@ -2,6 +2,7 @@
 
 #[cfg(feature = "stop-points")]
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -18,14 +19,16 @@ use adam_sdk::device::{Device, Kind, KindError, State, Use};
 use adam_sdk::end::Why;
 use adam_sdk::given::{Given, Value};
 use adam_sdk::key::Key;
+use adam_sdk::kinds::messages::skills;
 use adam_sdk::kinds::{command, files, text, tools};
 use adam_sdk::link::Link;
 use adam_sdk::session::SessionError;
+use prost::Message as _;
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, sleep_until};
 
 use crate::mind::{
-    Activity, Config, Dev, Effect, Event, Mind, Names, News, Offered, Refused, Said,
+    Activity, Config, Dev, Effect, Event, Mind, Names, News, Offered, Refused, Said, Skilled,
 };
 use crate::provider::address::{Address, AddressError};
 use crate::provider::anthropic::{Anthropic, BadKey};
@@ -183,11 +186,17 @@ pub async fn serve(
         used.can_lack = true;
         uses.push(used);
     }
+    // A source of skills is read and never held. A core of today's contract has none.
+    let mut used = Use::new("", Kind::parse(skills::KIND.package)?);
+    used.can_lack = true;
+    uses.push(used);
     let mut work = Work {
         mind: Mind::new(config),
         brain: Brain::open(link, program, uses).await?,
         devices: Vec::new(),
         lists: HashMap::new(),
+        skills: HashMap::new(),
+        untrusted: BTreeSet::new(),
         wake: None,
         ask: None,
         give_up: false,
@@ -216,6 +225,11 @@ struct Work {
     devices: Vec<Device>,
     /// The last list of each tool server, by the number of its device.
     lists: HashMap<u32, tools::ToolList>,
+    /// The last list of each source of skills, by the number of its device, and whether the spec
+    /// trusts it.
+    skills: HashMap<u32, (skills::SkillList, bool)>,
+    /// The sources of skills whose list is not taken, of which the log has said so.
+    untrusted: BTreeSet<String>,
     wake: Option<Instant>,
     ask: Option<Box<Request>>,
     give_up: bool,
@@ -320,6 +334,8 @@ impl Work {
                 // Before the tools and the devices, so that no start is made without it.
                 self.tell(Event::Unlisted(self.unlisted())).await?;
                 self.tell(Event::Tools(self.offered())).await?;
+                let skilled = self.skilled();
+                self.tell(Event::Skills(skilled)).await?;
                 let seen = self.devices.iter().map(|device| Dev {
                     name: device.name.clone(),
                     kind: device.kind.clone(),
@@ -333,6 +349,15 @@ impl Work {
                 self.lists.insert(seen.device, list);
                 // The tools first: once none is missing, the start is made of them.
                 self.tell(Event::Tools(self.offered())).await?;
+                Event::Unlisted(self.unlisted())
+            }
+            Told::Observed(seen) if seen.stream == "skills" => {
+                let Ok(list) = skills::SkillList::decode(&seen.data[..]) else {
+                    return Ok(());
+                };
+                self.skills.insert(seen.device, (list, seen.trusted));
+                let skilled = self.skilled();
+                self.tell(Event::Skills(skilled)).await?;
                 Event::Unlisted(self.unlisted())
             }
             Told::Input(input) => {
@@ -394,6 +419,7 @@ impl Work {
                         outcome: end.outcome,
                         text: end.text,
                         detail: end.detail.to_vec(),
+                        trusted: end.trusted,
                     },
                     _ => return Ok(()),
                 };
@@ -434,13 +460,13 @@ impl Work {
         self.tell(event).await
     }
 
-    /// The tool servers whose list has not come.
+    /// The tool servers and sources of skills whose list has not come.
     fn unlisted(&self) -> Vec<String> {
-        let servers = self.devices.iter().filter(|d| d.kind == tools::KIND);
-        servers
-            .filter(|d| !self.lists.contains_key(&d.number))
-            .map(|d| d.name.clone())
-            .collect()
+        let servers = self.devices.iter().filter(|d| {
+            d.kind == tools::KIND && !self.lists.contains_key(&d.number)
+                || d.kind == skills::KIND.name && !self.skills.contains_key(&d.number)
+        });
+        servers.map(|d| d.name.clone()).collect()
     }
 
     /// The tools of the tool servers that can be used, in an order that does not change.
@@ -461,6 +487,26 @@ impl Work {
             );
         }
         offered
+    }
+
+    /// The skills of the sources that the spec trusts, in an order that does not change.
+    fn skilled(&mut self) -> Vec<Skilled> {
+        let mut skilled = Vec::new();
+        for device in &self.devices {
+            let Some((list, trusted)) = self.skills.get(&device.number) else {
+                continue;
+            };
+            if *trusted {
+                skilled.extend(Skilled::of(&device.name, list.clone()));
+            } else if self.untrusted.insert(device.name.clone()) {
+                eprintln!(
+                    "the skills of {} are not offered: the spec does not trust it",
+                    device.name
+                );
+            }
+        }
+        skilled.sort_by(|a, b| (&a.name, &a.device).cmp(&(&b.name, &b.device)));
+        skilled
     }
 
     async fn tell(&mut self, event: Event) -> Result<(), ServeError> {

@@ -56,6 +56,7 @@ fn ended(d: &mut Driver, key: &str, outcome: Outcome, detail: Bytes) {
             outcome,
             text: String::new(),
             detail: detail.to_vec(),
+            trusted: false,
         },
     });
 }
