@@ -38,7 +38,6 @@ pub(super) fn is_stop(word: &Word) -> bool {
     matches!(word.word, Some(W::Stop(_) | W::Stopped(_)))
 }
 
-/// A word as it waits for the core.
 /// Hands the deciding part something for a part to take in.
 pub(super) type Takes = Box<dyn FnOnce(&mut Core) -> Result<Taken, NotTaken> + Send>;
 
@@ -61,6 +60,7 @@ pub enum Refused {
     Full,
 }
 
+/// A word as it waits for the core.
 pub(super) enum Said {
     /// As it came over a socket. It takes far less room so than read.
     Bytes(Vec<u8>),

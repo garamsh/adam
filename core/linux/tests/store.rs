@@ -339,3 +339,39 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
         ]
     );
 }
+
+#[test]
+fn a_number_of_an_input_that_came_before_its_memory_is_not_given_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    // The disk refused the memory, and what was said is written before the memory is given again.
+    store
+        .write(&Record::Input(Input {
+            part: "llm".to_owned(),
+            number: 1,
+            key: "a".to_owned(),
+            at_unix_ns: 5,
+            source: "person".to_owned(),
+            trusted: true,
+            what: InputWhat::Said(b"words".to_vec().into()),
+        }))
+        .unwrap();
+    store
+        .write(&Record::Memory(Memory {
+            part: "llm".to_owned(),
+            origin: 7,
+            last_input: 0,
+            last_record: 0,
+            last_action: 0,
+            keys: Vec::new(),
+        }))
+        .unwrap();
+    drop(store);
+    let (_, records) = Store::open(folder.path(), room()).unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|record| matches!(record, Record::Memory(memory) if memory.last_input == 1)),
+        "{records:?}"
+    );
+}
