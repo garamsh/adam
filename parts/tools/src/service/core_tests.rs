@@ -263,6 +263,71 @@ fn outcome(what: &report::What) -> Option<link::Outcome> {
     }
 }
 
+/// The core begins anew under this mark, and takes the unit again.
+async fn anew(core: &mut Core, run: u64, mark: u64) -> Result<(), Failed> {
+    let hello = link::Hello {
+        versions: vec![1],
+        run,
+        max_word: 1 << 20,
+        lost_after_ms: 60_000,
+        now_us: 1000,
+        room: 1 << 20,
+        can: vec![link::Addition::Flow.into(), link::Addition::Erase.into()],
+        ..link::Hello::default()
+    };
+    core.say(W::Hello(hello.clone())).await?;
+    timeout(SOON, async {
+        while !matches!(core.hear().await?, W::Hello(_)) {}
+        Ok::<_, Failed>(())
+    })
+    .await??;
+    core.say(W::Hello(hello)).await?;
+    let register = core.register().await?;
+    core.say(W::Registered(link::Registered {
+        unit: register.unit.ok_or("no unit")?.number,
+        mark,
+        epoch: 1,
+        taken: true,
+        ..link::Registered::default()
+    }))
+    .await
+}
+
+/// The outcome that the part says of a call that it is asked about.
+async fn asked(core: &mut Core, number: u64) -> Result<Option<link::Outcome>, Failed> {
+    core.ask(0xa, number).await?;
+    loop {
+        let (of, what) = core.report().await?;
+        if of == number {
+            return Ok(outcome(&what));
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_a_call_is_kept_for_the_core_of_its_mark_alone() -> Result<(), Failed> {
+    let fake = Arc::new(Fake::default());
+    let mut core = Core::meet(fake.clone()).await?;
+    core.call_with(0xa, 2, r#"{"bytes":1}"#).await?;
+    let (_, what) = core.report().await?;
+    assert_eq!(outcome(&what), Some(link::Outcome::Done), "{what:?}");
+
+    anew(&mut core, 2, 42).await?;
+    assert_eq!(asked(&mut core, 2).await?, Some(link::Outcome::Done));
+    // One that runs when its core is lost is broken off.
+    core.call(0xa, 1).await?;
+    running(&fake, 1).await?;
+    anew(&mut core, 3, 43).await?;
+    timeout(SOON, async {
+        while fake.cancelled.load(Ordering::SeqCst) == 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    assert_eq!(asked(&mut core, 2).await?, Some(link::Outcome::Unspecified));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_server_that_was_never_reached_is_not_registered() -> Result<(), Failed> {
     let fake = Arc::new(Fake::default());

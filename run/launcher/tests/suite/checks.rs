@@ -1159,7 +1159,10 @@ async fn let_go(program: PathBuf) -> Outcome {
 async fn erases(probe: &mut Probe) -> Outcome {
     let key_prefix = "oldconversat-".to_owned();
     match probe
-        .ask(ToLauncher::EraseBoxes(EraseBoxes { key_prefix }))
+        .ask(ToLauncher::EraseBoxes(EraseBoxes {
+            key_prefix,
+            names_stay_free: false,
+        }))
         .await?
     {
         FromLauncher::BoxesErased(_) => Ok(()),

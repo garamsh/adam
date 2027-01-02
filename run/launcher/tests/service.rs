@@ -57,6 +57,10 @@ fn main() {
             "stops_forgets_and_erases_boxes",
             stops_forgets_and_erases_boxes,
         ),
+        (
+            "erases_and_leaves_the_names_free",
+            erases_and_leaves_the_names_free,
+        ),
         ("answers_over_its_sockets", answers_over_its_sockets),
         (
             "ends_the_plugins_when_no_core_comes_back",
@@ -544,7 +548,9 @@ fn stops_forgets_and_erases_boxes() {
         .service
         .open_box(&command(key, "echo kept; exec sleep 300"))
         .expect("opened");
-    run.service.erase_boxes("abcdefghijkl-").expect("erasing");
+    run.service
+        .erase_boxes("abcdefghijkl-", false)
+        .expect("erasing");
     let result = body.until(&mut run, "erasure", |t| match t {
         Tell::Erased(_, result) => Some(result.clone()),
         _ => None,
@@ -553,6 +559,47 @@ fn stops_forgets_and_erases_boxes() {
     let file = Path::new(&path).file_name().expect("a file");
     assert!(!body.path("bodies/b/launcher/outputs").join(file).exists());
     assert!(run.service.open_box(&command(key, "true")).is_err());
+}
+
+/// An erasing under which the names stay free: a start that was on its way ends with it, none
+/// opens while it goes on, and what opens after it is new.
+fn erases_and_leaves_the_names_free() {
+    let body = Body::new();
+    let mut run = body.launcher();
+    let _sockets = connection(&body, &mut run);
+
+    let key = "abcdefghijkl-1";
+    let ran = body.path("ran");
+    let script = format!("echo on >>{}; exec sleep 300", ran.display());
+    // Asked for, and perhaps not started yet.
+    run.service
+        .open_box(&command(key, &script))
+        .expect("opened");
+    run.service
+        .erase_boxes("abcdefghijkl-", true)
+        .expect("erasing");
+    let late = command("abcdefghijkl-2", "true");
+    assert!(run.service.open_box(&late).is_err(), "while it is erased");
+    let result = body.until(&mut run, "erasure", |t| match t {
+        Tell::Erased(_, result) => Some(result.clone()),
+        _ => None,
+    });
+    assert_eq!(result, Ok(()));
+    let said = std::fs::read_to_string(&ran).unwrap_or_default();
+
+    run.service
+        .open_box(&late)
+        .expect("a later command of the conversation");
+    let state = state_of(&body, &mut run, "abcdefghijkl-2");
+    assert!(
+        matches!(state, wire::box_state::State::Ended(_)),
+        "{state:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap_or_default(),
+        said,
+        "the command from before ran again"
+    );
 }
 
 /// Sends one frame, the open files with its first byte.
@@ -738,6 +785,7 @@ fn talk(folder: &Path, connection: core::Program) {
         8,
         Ask::EraseBoxes(wire::EraseBoxes {
             key_prefix: "abcdefghijkl-".to_owned(),
+            ..wire::EraseBoxes::default()
         }),
     );
     assert!(matches!(told(&boxes), (8, Told::BoxesErased(_))));

@@ -19,6 +19,8 @@ Not there yet: a brain that speaks with its voice, writing a part in Go, and app
 
 The repository is public and has no licence: all rights are reserved. The owner decided this.
 
+The next version, v0.2.0, replaces the contract of the parts and begins every body anew: [what to do](docs/guide/upgrade.md).
+
 ## Use it
 
 - [Run an agent on a PC](docs/guide/run.md): get the programs and run a first body, with no model and no key.
