@@ -285,6 +285,12 @@ struct Pending {
 
 /// The bytes of a command's output that are remembered for the model.
 const OUTPUT_KEPT: usize = 6_000;
+/// Records and bytes after a snapshot from which the next one is written: well before what the core
+/// keeps, 1,024 records and 8 MiB.
+const SNAPSHOT_RECORDS: usize = 512;
+const SNAPSHOT_BYTES: usize = 4 << 20;
+/// The largest arguments of an action: a word to the core, of 1 MiB, holds them and what is beside.
+pub(crate) const MOST_ARGUMENTS: usize = 1_000_000;
 /// How long after a text did not start it is sent again.
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
@@ -329,6 +335,12 @@ pub struct Mind {
     snapshot_due: bool,
     /// The record that the snapshot under way stands for all up to.
     snapshot_up_to: Option<u64>,
+    /// The records after the last snapshot, and their bytes.
+    behind: (usize, usize),
+    /// The size of the record under way.
+    writing_bytes: usize,
+    /// A record was refused for room: a snapshot goes before it.
+    make_room: bool,
     /// The time of the event that is taken.
     now: Duration,
     /// When the call under way stops waiting for its command.
@@ -367,6 +379,9 @@ impl Mind {
             summarizing: None,
             snapshot_due: false,
             snapshot_up_to: None,
+            behind: (0, 0),
+            writing_bytes: 0,
+            make_room: false,
             now: Duration::ZERO,
             deadline: None,
             output: BTreeMap::new(),
@@ -401,7 +416,10 @@ impl Mind {
                 Err(_) => self.unreadable = true,
             },
             Event::Record { number, data } => match serde_json::from_slice(&data) {
-                Ok(record) => self.state.apply(number, record),
+                Ok(record) => {
+                    self.count_behind(data.len());
+                    self.state.apply(number, record);
+                }
                 Err(_) => self.unreadable = true,
             },
             Event::CaughtUp => {
@@ -426,6 +444,7 @@ impl Mind {
                 if self.snapshot_up_to == Some(up_to) {
                     self.snapshot_up_to = None;
                     self.writing = false;
+                    self.behind = (0, 0);
                 }
             }
             // The records are still there, so nothing is lost without it.
@@ -436,6 +455,7 @@ impl Mind {
             Event::NotStored(number) => {
                 if self.writing && number == self.next_record {
                     self.writing = false;
+                    self.make_room = self.behind.0 > 0;
                     self.retry_at = Some(now + Duration::from_millis(500));
                     self.report(Activity::WaitingForDisk, "no room to write", None, &mut out);
                 }
@@ -491,6 +511,25 @@ impl Mind {
             self.wake = Some(next);
             out.push(Effect::Wait(next.saturating_sub(self.now)));
         }
+    }
+
+    fn count_behind(&mut self, bytes: usize) {
+        self.behind = (self.behind.0 + 1, self.behind.1 + bytes);
+        if self.behind.0 >= SNAPSHOT_RECORDS || self.behind.1 >= SNAPSHOT_BYTES {
+            self.snapshot_due = true;
+        }
+    }
+
+    /// Writes the state as it is after the last stored record.
+    fn snapshot(&mut self, out: &mut Vec<Effect>) -> bool {
+        let Ok(data) = serde_json::to_vec(&self.state) else {
+            return false;
+        };
+        let up_to = self.next_record - 1;
+        self.snapshot_up_to = Some(up_to);
+        self.writing = true;
+        out.push(Effect::Snapshot { up_to, data });
+        true
     }
 
     fn write(&mut self, record: Record) {
@@ -584,6 +623,7 @@ impl Mind {
         }
         self.writing = false;
         self.next_record += 1;
+        self.count_behind(self.writing_bytes);
         let Some(pending) = self.queue.pop_front() else {
             return;
         };
@@ -1020,11 +1060,16 @@ impl Mind {
     /// Does the next thing that can be done now.
     fn pump(&mut self, names: &impl Names, out: &mut Vec<Effect>) {
         while self.caught_up && !self.writing && self.retry_at.is_none() {
+            // The state holds all, also what is half done, so it may be written at any point.
+            if std::mem::take(&mut self.make_room) && self.snapshot(out) {
+                return;
+            }
             if let Some(pending) = self.queue.front() {
                 let Ok(data) = serde_json::to_vec(&pending.record) else {
                     return;
                 };
                 self.writing = true;
+                self.writing_bytes = data.len();
                 out.push(Effect::Write {
                     number: self.next_record,
                     data,
@@ -1036,12 +1081,17 @@ impl Mind {
             if let Some(intent) = &self.state.intent {
                 // Nothing from before a stop goes out after it. An earlier run may have sent it,
                 // which is why that one is only asked about.
-                if !self.sent && !self.resumed && self.drops(intent) {
+                let too_large = intent.args.len() > MOST_ARGUMENTS;
+                if !self.sent && (too_large || (!self.resumed && self.drops(intent))) {
+                    let why = match too_large {
+                        true => "the action is too large to send",
+                        false => state::NOT_RUN_STOPPED,
+                    };
                     let record = match intent.call {
                         None => Record::Said,
                         Some(call) => Record::Result {
                             call,
-                            text: state::NOT_RUN_STOPPED.to_owned(),
+                            text: why.to_owned(),
                             failed: true,
                             seen: None,
                             unsure: None,
@@ -1081,11 +1131,7 @@ impl Mind {
             }
             if self.snapshot_due && self.state.open_call().is_none() && self.state.say.is_none() {
                 self.snapshot_due = false;
-                if let Ok(data) = serde_json::to_vec(&self.state) {
-                    let up_to = self.next_record - 1;
-                    self.snapshot_up_to = Some(up_to);
-                    self.writing = true;
-                    out.push(Effect::Snapshot { up_to, data });
+                if self.snapshot(out) {
                     return;
                 }
             }

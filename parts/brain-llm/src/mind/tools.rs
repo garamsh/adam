@@ -12,6 +12,9 @@ use super::{Dev, Edit, Intent, Names, News, State};
 use crate::provider::Tool;
 
 const WHOLE: usize = 10_000;
+/// The most bytes of a text that is said, which the text kind takes no more of.
+const SAID: usize = 900_000;
+const CUT: &str = "\n[cut: the rest is too long to send]";
 const HEAD: usize = 4_000;
 const TAIL: usize = 6_000;
 const READ_BYTES: u64 = 30_000;
@@ -517,8 +520,13 @@ pub(super) fn intent<N: Names>(
 pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option<Intent> {
     let due = state.say.as_ref()?;
     let device = devices.iter().find(|device| device.kind == text::KIND)?;
+    let mut said = due.text.clone();
+    if said.len() > SAID {
+        said.truncate(said.floor_char_boundary(SAID));
+        said.push_str(CUT);
+    }
     let say = text::Say {
-        text: due.text.clone(),
+        text: said,
         purpose: if due.report {
             text::Purpose::Report
         } else {
@@ -562,6 +570,12 @@ pub(super) fn edited(
     if found > 1 && !edit.all {
         return Err(format!(
             "the old text is in the file {found} times: give more of it, or set all"
+        ));
+    }
+    let size = content.content.len() + found * edit.new.len() - found * edit.old.len();
+    if size > super::MOST_ARGUMENTS - edit.path.len() - 1_000 {
+        return Err(format!(
+            "the file would be too large to write, {size} bytes: use a command"
         ));
     }
     let new = text.replace(&edit.old, &edit.new);
