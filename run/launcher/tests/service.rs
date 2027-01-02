@@ -605,6 +605,9 @@ fn talk(folder: &Path, connection: core::Program) {
 
     let door = Layout::of(folder).door().join("boxes.sock");
     let boxes = connect(&door);
+    assert_eq!(memory_mark(&boxes, 5), 0);
+    sandbox(&boxes, 6, Ask::KeepMark(wire::KeepMark { mark: 42 }));
+    assert!(matches!(told(&boxes), (6, Told::MarkKept(_))));
     sandbox(
         &boxes,
         7,
@@ -631,6 +634,8 @@ fn talk(folder: &Path, connection: core::Program) {
         }),
     );
     assert!(matches!(told(&boxes), (8, Told::BoxesErased(_))));
+    // Erasing a conversation loses no memory.
+    assert_eq!(memory_mark(&boxes, 9), 42);
 
     // A connection that says what no message is has no more to say.
     (&boxes).write_all(&u32::MAX.to_be_bytes()).expect("sent");
@@ -647,6 +652,18 @@ fn talk(folder: &Path, connection: core::Program) {
     let (id, ended, _) = answer(&again);
     assert_eq!(id, 1);
     assert!(matches!(ended, Message::PluginEnded(_)), "{ended:?}");
+}
+
+/// The mark that the launcher keeps, as the sandbox learns it.
+fn memory_mark(boxes: &UnixStream, id: u64) -> u64 {
+    use wire::launcher_to_sandbox::Message as Told;
+    use wire::sandbox_to_launcher::Request as Ask;
+
+    sandbox(boxes, id, Ask::GetUnit(wire::GetUnit {}));
+    match told(boxes) {
+        (of, Told::Unit(unit)) if of == id => unit.memory_mark,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// A sluice that never answers holds back the starts, and nothing else.

@@ -395,6 +395,11 @@ impl Service {
         Ok(self.commands.forget(key, SystemTime::now())?)
     }
 
+    /// Keeps the core's mark of the memory of commands.
+    pub fn keep_mark(&mut self, mark: u64) -> Result<(), ServiceError> {
+        Ok(self.commands.keep_mark(mark)?)
+    }
+
     /// Ends every box whose key begins with this and deletes all that is kept of each. That it is done
     /// is said by a [`Tell::Erased`].
     pub fn erase_boxes(&mut self, prefix: &str) -> Result<(), ServiceError> {

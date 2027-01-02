@@ -21,6 +21,8 @@ const DROPPED: &str = ".dropped-";
 /// Begins the name of the file that says that all boxes of a key prefix are deleted, or being
 /// deleted, by its own time.
 const ERASED: &str = ".erased-";
+/// The file with the core's mark of this memory. No key is spelled so.
+const MEMORY_MARK: &str = ".memory-mark";
 /// How much all keys of one conversation have in common: 12 characters and `-`.
 const PREFIX: usize = 13;
 /// The most bytes of the text of an entry, which is about what a symbolic link holds.
@@ -243,6 +245,25 @@ impl Commands {
                 .collect()),
             Err(error) if error.source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Keeps the core's mark of this memory. It is in the folder of the records, so that it is lost
+    /// with them.
+    pub fn keep_mark(&self, mark: u64) -> Result<(), DiskError> {
+        write_whole(&self.at.boxes().join(MEMORY_MARK), &mark.to_be_bytes())
+    }
+
+    /// The mark that was kept last, and 0 when there is none.
+    pub fn memory_mark(&self) -> Result<u64, DiskError> {
+        let path = self.at.boxes().join(MEMORY_MARK);
+        match fs::read(&path) {
+            Ok(held) => held.try_into().map(u64::from_be_bytes).map_err(|_| {
+                let short = io::Error::new(ErrorKind::InvalidData, "it does not hold 8 bytes");
+                failed("read", &path)(short)
+            }),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(failed("read", &path)(error)),
         }
     }
 

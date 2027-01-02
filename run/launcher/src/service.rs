@@ -403,6 +403,7 @@ impl Service {
                 own,
                 mark: self.mark.to_vec().into(),
             }),
+            memory_mark: self.commands.memory_mark()?,
             folder: first.target.clone(),
             outputs: format!("{}/{}", adam_box::RUN_FOLDER, crate::OUTPUTS),
             folders: rules
