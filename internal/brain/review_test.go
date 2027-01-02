@@ -395,7 +395,7 @@ func TestServiceRunStopsACommandThatRanItsTimeWhileACallIsSilent(t *testing.T) {
 	w := newWorld(t)
 	spec := settings()
 	spec.Limits.MaxCommandMs = 1000
-	a := newAPI(t, w, asks("tool_use", "run", `{"command":"forever","wait_seconds":0}`), silentStream())
+	a := newAPI(w, asks("tool_use", "run", `{"command":"forever","wait_seconds":0}`), silentStream())
 	w.say("start it")
 	start := w.now
 
@@ -438,7 +438,7 @@ func TestServiceRunEndsTheRetriesAtTheLimitOfTime(t *testing.T) {
 	w := newWorld(t)
 	spec := settings()
 	spec.Limits.MaxTimeMs = 1000
-	a := newAPI(t, w, status(500, "api_error"))
+	a := newAPI(w, status(500, "api_error"))
 	w.say("work")
 	start := w.now
 
@@ -455,7 +455,7 @@ func TestServiceRunEndsASilentCallAtTheLimitOfTime(t *testing.T) {
 	w := newWorld(t)
 	spec := settings()
 	spec.Limits.MaxTimeMs = 1000
-	a := newAPI(t, w, silentStream())
+	a := newAPI(w, silentStream())
 	w.say("work")
 	start := w.now
 
@@ -472,7 +472,7 @@ func TestServiceRunCountsTheCostOfCallsWithoutAnAnswer(t *testing.T) {
 	// Ten millionths of a dollar for the ten tokens that the fake API counts for a request.
 	spec.Models[0].Price = &pluginv1.ModelPrice{Input: 1_000_000, Output: 1}
 	spec.Limits.MaxCostMicrousd = 25
-	a := newAPI(t, w, brokenStream())
+	a := newAPI(w, brokenStream())
 	w.say("work")
 
 	w.run(a.provider(), spec, w.saidTimes(1))
@@ -486,7 +486,7 @@ func TestServiceRunCountsTheCostOfCallsWithoutAnAnswer(t *testing.T) {
 func TestServiceRunGivesUpAnAnswerThatItCannotTakeThreeTimes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, stream(events("a_new_reason", textBlock("what?")...)))
+	a := newAPI(w, stream(events("a_new_reason", textBlock("what?")...)))
 	w.say("work")
 
 	w.run(a.provider(), settings(), w.saidTimes(1))
@@ -540,7 +540,7 @@ func TestServiceRunSummarizesAgainInTheTaskAfterOneThatWasTooLong(t *testing.T) 
 	t.Parallel()
 	w := newWorld(t)
 	tooLong := status(413, "request_too_large")
-	a := newAPI(t, w, tooLong, says("a summary"), tooLong, tooLong, says("another summary"), says("done"))
+	a := newAPI(w, tooLong, says("a summary"), tooLong, tooLong, says("another summary"), says("done"))
 	w.say("work")
 	goOnAfterTheReport(w)
 
@@ -553,7 +553,7 @@ func TestServiceRunSummarizesAgainInTheTaskAfterOneThatWasTooLong(t *testing.T) 
 func TestServiceRunSaysThatItWorksAgainWhenTheModelAnswersAfterAWait(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, append(repeat(status(529, "overloaded_error"), 10), asks("tool_use", "run", `{"command":"echo on"}`), says("done"))...)
+	a := newAPI(w, append(repeat(status(529, "overloaded_error"), 10), asks("tool_use", "run", `{"command":"echo on"}`), says("done"))...)
 	w.say("work")
 
 	w.run(a.provider(), settings(), w.saidTimes(1))
@@ -575,7 +575,7 @@ func TestServiceRunDoesNotFollowARedirectWithTheKey(t *testing.T) {
 	var followed atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
 	t.Cleanup(other.Close)
-	a := newAPI(t, w, func(_ *api, rw http.ResponseWriter, r *http.Request) {
+	a := newAPI(w, func(_ *api, rw http.ResponseWriter, r *http.Request) {
 		http.Redirect(rw, r, other.URL, http.StatusTemporaryRedirect)
 	})
 	w.say("work")

@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -30,8 +30,8 @@ import (
 
 const (
 	keyPrefix = "k-"
-	// settle is how long nothing may happen before the brain counts as waiting.
-	settle = 25 * time.Millisecond
+	// waits is how often a brain may wait before a run counts as one that does not end.
+	waits = 10_000
 )
 
 var errKilled = errors.New("killed")
@@ -44,10 +44,6 @@ type world struct {
 
 	now    int64
 	timers []timer
-	events int
-	// busy counts model calls under way, and silent those of them that will not end by themselves.
-	busy   int
-	silent int
 
 	conn *conn
 
@@ -111,8 +107,8 @@ type hook struct {
 type timer struct {
 	at   int64
 	fire func()
-	// ofCall is set for the timers of a call of the model.
-	ofCall bool
+	// ofBrain is set for those that a brain waits for. They end with it.
+	ofBrain bool
 }
 
 type saying struct {
@@ -182,43 +178,26 @@ func (w *world) After(d time.Duration) <-chan time.Time {
 	ch := make(chan time.Time, 1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.events++
-	w.timers = append(w.timers, timer{at: w.now + d.Nanoseconds(), ofCall: setByACall(), fire: func() { ch <- time.Time{} }})
+	w.timers = append(w.timers, timer{at: w.now + d.Nanoseconds(), ofBrain: true, fire: func() { ch <- time.Time{} }})
 	return ch
 }
 
-// setByACall says whether the caller of After is a call of the model, which sets the limits of its
-// silence and of its task's time.
-func setByACall() bool {
-	// Skips Callers, this function and After.
-	callers := make([]uintptr, 1)
-	runtime.Callers(3, callers)
-	frame, _ := runtime.CallersFrames(callers).Next()
-	return strings.HasSuffix(frame.Function, ".(*service).callOnce")
-}
-
-// advance moves the clock to the next timer that may fire and fires it. A timer of a call may fire
-// only while a call is silent: a call that will end by itself takes no time here, also when the
-// machine is so busy that it has not begun yet.
+// advance moves the clock to the next timer and fires it.
 func (w *world) advance() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	next := -1
+	if len(w.timers) == 0 {
+		return false
+	}
+	next := 0
 	for i, t := range w.timers {
-		if t.ofCall && w.silent == 0 {
-			continue
-		}
-		if next < 0 || t.at < w.timers[next].at {
+		if t.at < w.timers[next].at {
 			next = i
 		}
-	}
-	if next < 0 {
-		return false
 	}
 	t := w.timers[next]
 	w.timers = slices.Delete(w.timers, next, next+1)
 	w.now = max(w.now, t.at)
-	w.events++
 	t.fire()
 	return true
 }
@@ -230,7 +209,6 @@ func (c *conn) Next(ctx context.Context) (brain.Message, error) {
 		if len(c.queue) > 0 {
 			m := c.queue[0]
 			c.queue = c.queue[1:]
-			c.w.events++
 			c.w.mu.Unlock()
 			return m, nil
 		}
@@ -255,7 +233,6 @@ func (c *conn) Send(message *pluginv1.PluginToCore) error {
 		return errKilled
 	default:
 	}
-	w.events++
 	switch m := proto.Clone(message).(*pluginv1.PluginToCore).GetMessage().(type) {
 	case *pluginv1.PluginToCore_StateWrite:
 		return w.write(m.StateWrite)
@@ -616,7 +593,8 @@ func (w *world) connect() *conn {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.conn = &conn{w: w, wake: make(chan struct{}, 1), dead: make(chan struct{})}
-	w.part, w.timers = nil, slices.Clip(w.timers)
+	w.part = nil
+	w.timers = slices.DeleteFunc(w.timers, func(t timer) bool { return t.ofBrain })
 	w.push(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_BrainStart{BrainStart: &pluginv1.BrainStart{KeyPrefix: keyPrefix, NextRecord: w.nextRecord}}})
 	if w.snapshot != nil {
 		w.push(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateSnapshot{StateSnapshot: &pluginv1.StateSnapshot{Part: &pluginv1.StatePart{Data: w.snapshot, Last: true}}}})
@@ -651,75 +629,70 @@ func (w *world) takeAway(number uint64) {
 func (w *world) do(f func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.events++
 	f()
 }
 
-func (w *world) quiet() (int, bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.events, w.conn != nil && len(w.conn.queue) == 0 && w.busy <= w.silent
-}
-
 // run lets brains work in the world until until says yes while the brain waits. A brain that is
-// killed is started again.
+// killed is started again. The brains live in a bubble, which tells for certain that a brain waits:
+// how long it took to get there on this machine says nothing.
 func (w *world) run(model brain.Provider, settings *pluginv1.BrainSettings, until func() bool) {
 	w.t.Helper()
-	ctx, stop := context.WithTimeout(w.t.Context(), 30*time.Second)
-	defer stop()
-	for {
-		c := w.connect()
-		service, err := brain.NewService(c, model, w, brain.Config{Settings: settings, Provider: "anthropic", RunID: "run", Jitter: func() float64 { return 0 }})
-		require.NoError(w.t, err)
-		brainCtx, cancel := context.WithCancel(ctx)
-		exited := make(chan error, 1)
-		go func() { exited <- service.Run(brainCtx) }()
-		last, since := -1, time.Now()
-		restart := false
-		for !restart {
-			select {
-			case err := <-exited:
-				cancel()
-				require.ErrorIs(w.t, err, errKilled)
-				restart = true
-				continue
-			case <-ctx.Done():
-				cancel()
-				require.Failf(w.t, "the run did not end", "said %v, ran %v", w.said, w.ran)
-			case <-time.After(time.Millisecond):
-			}
-			select {
-			case <-c.dead:
-				// The kill came from outside a write.
-				cancel()
-				<-exited
-				restart = true
-				continue
-			default:
-			}
-			events, idle := w.quiet()
-			if events != last || !idle {
-				last, since = events, time.Now()
-				continue
-			}
-			if time.Since(since) < settle {
-				continue
-			}
-			finished := false
-			w.do(func() { finished = until() })
-			if finished {
-				cancel()
-				<-exited
-				require.Empty(w.t, w.violations)
-				return
-			}
-			// What until did may be all there is to take in: with nothing new, the brain waits for
-			// a time. With no time to wait for, it has not got there yet, or it never will and the
-			// run does not end.
-			w.advance()
-			last = -1
+	outside := w.t
+	defer func() { w.t = outside }()
+	synctest.Test(outside, func(t *testing.T) {
+		w.t = t
+		for !w.live(model, settings, until) {
+		}
+		require.Empty(t, w.violations)
+	})
+}
+
+// live runs one brain until it is killed, or until until says yes, which live then says too.
+func (w *world) live(model brain.Provider, settings *pluginv1.BrainSettings, until func() bool) bool {
+	c := w.connect()
+	service, err := brain.NewService(c, model, w, brain.Config{Settings: settings, Provider: "anthropic", RunID: "run", Jitter: func() float64 { return 0 }})
+	require.NoError(w.t, err)
+	ctx, cancel := context.WithCancel(w.t.Context())
+	defer cancel()
+	// What happens between two brains is told to none: the next one reads it in the state.
+	defer w.do(func() { w.conn = nil })
+	exited := make(chan error, 1)
+	go func() { exited <- service.Run(ctx) }()
+	for range waits {
+		synctest.Wait()
+		select {
+		case err := <-exited:
+			require.ErrorIs(w.t, err, errKilled)
+			return false
+		case <-c.dead:
+			// The kill came from outside a write.
+			cancel()
+			<-exited
+			return false
+		default:
+		}
+		finished := false
+		w.do(func() { finished = until() })
+		if finished {
+			cancel()
+			<-exited
+			return true
+		}
+		// What until did may be all there is to take in. With nothing new, the brain waits for a
+		// time, and with no time either it waits for ever.
+		if !w.news() && !w.advance() {
+			break
 		}
 	}
+	require.Failf(w.t, "the run does not end", "said %v, ran %v", w.said, w.ran)
+	return false
+}
+
+// news says whether the brain has something to take in.
+func (w *world) news() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.conn.queue) > 0
 }
 
 func (w *world) texts() []string {
