@@ -51,6 +51,9 @@ pub(super) struct Brain {
     before: Out,
     /// The core's side, as its `Hello` said it.
     origin: u64,
+    run: u64,
+    /// The answers to `Hello` that are still to come.
+    unanswered: u32,
     max_word: usize,
     clock: (u64, Instant),
     /// `Alive` is said by the loop that does the work and never beside it, so a brain that hangs
@@ -115,7 +118,7 @@ impl Brain {
             program: cut(format!("{} {}", program.name, program.version), 48),
             ..wire::Hello::default()
         };
-        let core = greet(&mut sure, &out, &hello).await?;
+        let (core, unanswered) = greet(&mut sure, &out, &hello).await?;
         if core.versions.first() != Some(&VERSION) {
             return Err(SessionError::Broken("a version that was not offered"));
         }
@@ -131,6 +134,8 @@ impl Brain {
             out,
             before,
             origin: core.origin,
+            run: core.run,
+            unanswered,
             max_word: core.max_word as usize,
             clock: (core.now_us, now),
             alive_every: Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4),
@@ -182,6 +187,10 @@ impl Brain {
     fn hear(&mut self, word: W) -> Result<(), SessionError> {
         match word {
             W::Bye(bye) => return Err(SessionError::Refused(bye.text)),
+            // The answer to a Hello that was said again.
+            W::Hello(core) if core.run == self.run && self.unanswered > 0 => {
+                self.unanswered -= 1;
+            }
             // The core began anew.
             W::Hello(_) => return Err(SessionError::CoreLost),
             W::Alive(alive) => self.clock = (self.now_us().max(alive.now_us), Instant::now()),

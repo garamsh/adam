@@ -345,6 +345,32 @@ impl Reporter {
         }
     }
 
+    /// Bytes of an output that flows, as they are, from `offset` on and of any length: what an
+    /// action over [`Link::words`] gives. While there is no session they are left out. An action
+    /// whose output has to arrive whole, as a file that is read, is then not said done: its end
+    /// says that it was cut off.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, or the link speaks today's contract, whose pieces are messages of
+    /// their kind.
+    pub async fn bytes(
+        &self,
+        sending: &Sending,
+        offset: u64,
+        data: Bytes,
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(_) => Err(SessionError::Misuse(
+                "bytes that the contract of today cannot say",
+            )),
+            Reports::Words(words) => {
+                let next = offset.saturating_add(data.len() as u64);
+                words.output(sending, "", offset, next, data).await
+            }
+        }
+    }
+
     /// The action had started, and this is how it ended. An end too large to ever arrive goes out
     /// as one that nobody can tell, and says so.
     ///
