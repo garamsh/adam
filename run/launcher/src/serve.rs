@@ -396,7 +396,8 @@ impl Launch for Service {
                 boxes: self.boxes().map_err(failed)?,
             }),
             Request::EraseBoxes(erase) => {
-                self.erase_boxes(&erase.key_prefix).map_err(failed)?;
+                self.erase_boxes(&erase.key_prefix, erase.names_stay_free)
+                    .map_err(failed)?;
                 return Ok(BoxAnswer::WhenErased(erase.key_prefix));
             }
         };

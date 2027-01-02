@@ -2484,13 +2484,18 @@ func (x *BoxForgotten) GetRepeatKey() string {
 	return ""
 }
 
-// Sandbox, after EraseActions: end every command whose key begins with this, at once, and delete all
-// that is kept of each, outputs and notes, also of those that were forgotten before. No box opens under
-// such a key from then on: it counts as used. Answered by BoxesErased.
+// Sandbox: end every command whose key begins with this, at once, and delete all that is kept of each,
+// outputs and notes, also of those that were forgotten before. No box opens under such a key while this
+// is not answered, and none from then on, since it counts as used, unless names_stay_free is set.
+// Answered by BoxesErased.
 type EraseBoxes struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What every key of one conversation begins with: 1 to 16 of a-z and 0-9, and "-".
-	KeyPrefix     string `protobuf:"bytes,1,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
+	KeyPrefix string `protobuf:"bytes,1,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
+	// Not set after EraseActions, which forgets the conversation. Set where the core no longer knows the
+	// memory of commands (docs/architecture/link.md) and the conversation goes on: its keys that no
+	// action has had may then open a box.
+	NamesStayFree bool `protobuf:"varint,2,opt,name=names_stay_free,json=namesStayFree,proto3" json:"names_stay_free,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2530,6 +2535,13 @@ func (x *EraseBoxes) GetKeyPrefix() string {
 		return x.KeyPrefix
 	}
 	return ""
+}
+
+func (x *EraseBoxes) GetNamesStayFree() bool {
+	if x != nil {
+		return x.NamesStayFree
+	}
+	return false
 }
 
 // Launcher: nothing of them is on its disk any more.
@@ -3245,11 +3257,12 @@ const file_adam_launcher_v1beta2_launcher_proto_rawDesc = "" +
 	"repeat_key\x18\x01 \x01(\tR\trepeatKey\"-\n" +
 	"\fBoxForgotten\x12\x1d\n" +
 	"\n" +
-	"repeat_key\x18\x01 \x01(\tR\trepeatKey\"+\n" +
+	"repeat_key\x18\x01 \x01(\tR\trepeatKey\"S\n" +
 	"\n" +
 	"EraseBoxes\x12\x1d\n" +
 	"\n" +
-	"key_prefix\x18\x01 \x01(\tR\tkeyPrefix\",\n" +
+	"key_prefix\x18\x01 \x01(\tR\tkeyPrefix\x12&\n" +
+	"\x0fnames_stay_free\x18\x02 \x01(\bR\rnamesStayFree\",\n" +
 	"\vBoxesErased\x12\x1d\n" +
 	"\n" +
 	"key_prefix\x18\x01 \x01(\tR\tkeyPrefix\"\x1e\n" +

@@ -427,12 +427,17 @@ message BoxForgotten {
   string repeat_key = 1;
 }
 
-// Sandbox, after EraseActions: end every command whose key begins with this, at once, and delete all
-// that is kept of each, outputs and notes, also of those that were forgotten before. No box opens under
-// such a key from then on: it counts as used. Answered by BoxesErased.
+// Sandbox: end every command whose key begins with this, at once, and delete all that is kept of each,
+// outputs and notes, also of those that were forgotten before. No box opens under such a key while this
+// is not answered, and none from then on, since it counts as used, unless names_stay_free is set.
+// Answered by BoxesErased.
 message EraseBoxes {
   // What every key of one conversation begins with: 1 to 16 of a-z and 0-9, and "-".
   string key_prefix = 1;
+  // Not set after EraseActions, which forgets the conversation. Set where the core no longer knows the
+  // memory of commands (docs/architecture/link.md) and the conversation goes on: its keys that no
+  // action has had may then open a box.
+  bool names_stay_free = 2;
 }
 
 // Launcher: nothing of them is on its disk any more.

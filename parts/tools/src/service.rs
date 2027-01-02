@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_sdk::connection::{Action, Connection, Event, Reporter, Sending, Unsure};
-use adam_sdk::device::{Limits, Observation, Offer, Reach, State, Unit};
+use adam_sdk::device::{Limits, Mark, Observation, Offer, Reach, State, Unit};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::{Key, Origin};
 use adam_sdk::kinds::tools::{self, Call, CallEnd, CallFailure, Reason, ToolList, Values};
@@ -141,6 +141,8 @@ struct Kept {
     end: Option<End>,
     /// The core let go of the key while the call ran. It goes when it ends.
     forgotten: bool,
+    /// The core that sent it is not the one that is there now. It goes when it ends.
+    dropped: bool,
 }
 
 type Calls = Arc<Mutex<HashMap<Sending, Kept>>>;
@@ -305,6 +307,8 @@ struct Part {
     /// The registration was sent, and answered.
     registered: bool,
     numbered: bool,
+    /// The mark of the core whose calls are kept.
+    mark: Option<Mark>,
     telling: watch::Sender<Telling>,
     tasks: JoinSet<()>,
 }
@@ -339,6 +343,7 @@ pub(crate) async fn serve(
         calls: Arc::default(),
         registered: false,
         numbered: false,
+        mark: None,
         telling,
         tasks: JoinSet::new(),
     };
@@ -430,7 +435,19 @@ impl Part {
 
     async fn take(&mut self, event: Event, connection: &mut Connection) -> Result<(), Error> {
         match event {
-            Event::Registered { .. } => {
+            Event::Registered { mark, .. } => {
+                // Another mark is another memory: nothing of the calls before is answered from it.
+                // Those that run were broken off when their core was lost.
+                if self
+                    .mark
+                    .replace(mark.clone())
+                    .is_some_and(|was| was != mark)
+                {
+                    locked(&self.calls).retain(|_, kept| {
+                        kept.dropped = true;
+                        kept.end.is_none()
+                    });
+                }
                 self.numbered = true;
                 self.telling.send_modify(|telling| telling.taken += 1);
                 self.state();
@@ -501,6 +518,7 @@ impl Part {
                 stop,
                 end: None,
                 forgotten: false,
+                dropped: false,
             };
             calls.insert(name.clone(), kept);
         }
@@ -520,6 +538,10 @@ impl Part {
             {
                 let mut calls = locked(&calls);
                 match calls.get_mut(&name) {
+                    // The end is still told: the device is ready with the last of them.
+                    Some(kept) if kept.dropped => {
+                        calls.remove(&name);
+                    }
                     Some(kept) if !kept.forgotten => kept.end = Some(end.clone()),
                     _ => {
                         calls.remove(&name);

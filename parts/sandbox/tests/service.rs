@@ -136,6 +136,8 @@ async fn a_halt_reaches_a_command_that_this_process_does_not_know() -> Result<()
     let dir = tempfile::tempdir()?;
     let launcher = Launcher::new(dir.path(), false)?;
     let mut core = Core::meet(&launcher.socket).await?;
+    // What is there before the mark is kept is of another memory.
+    until(&launcher, |boxes| boxes.mark == 42).await?;
     locked(&launcher.boxes).states.push(wire::BoxState {
         name: Some(wire::BoxName {
             repeat_key: "b-1".to_owned(),
@@ -297,5 +299,91 @@ async fn a_forgotten_conversation_is_erased_once_its_files_are_done() -> Result<
     })
     .await??;
     assert!(!dir.path().join("folder/made").exists());
+    Ok(())
+}
+
+/// A launcher that holds a box of one conversation and the output of a forgotten command of
+/// another, under this mark.
+fn holding(dir: &Path, mark: u64) -> Result<Launcher, Failed> {
+    let launcher = Launcher::new(dir, false)?;
+    std::fs::write(dir.join("outputs/c-7.1.log"), "what was printed")?;
+    let mut boxes = locked(&launcher.boxes);
+    boxes.mark = mark;
+    boxes.states.push(wire::BoxState {
+        name: Some(wire::BoxName {
+            repeat_key: "b-1".to_owned(),
+            sending: 1,
+        }),
+        state: Some(wire::box_state::State::Ended(Default::default())),
+        ..wire::BoxState::default()
+    });
+    drop(boxes);
+    Ok(launcher)
+}
+
+#[tokio::test]
+async fn under_a_core_that_does_not_know_the_mark_all_that_was_kept_goes() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let launcher = holding(dir.path(), 5)?;
+    let _core = Core::meet(&launcher.socket).await?;
+    until(&launcher, |boxes| boxes.mark == 42).await?;
+    assert_eq!(
+        locked(&launcher.boxes).had,
+        ["mark 0", "erase b-", "erase c-", "mark 42"]
+    );
+    assert!(locked(&launcher.boxes).states.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_conversation_that_was_erased_for_a_new_mark_runs_commands_again() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let launcher = holding(dir.path(), 5)?;
+    // Of the conversation that the next command is of, under an earlier action.
+    std::fs::write(dir.path().join("outputs/a-9.1.log"), "what was printed")?;
+    let mut core = Core::meet(&launcher.socket).await?;
+    until(&launcher, |boxes| boxes.mark == 42).await?;
+    assert!(locked(&launcher.boxes).had.contains(&"erase a-".to_owned()));
+    core.start().await?;
+    until(&launcher, |boxes| boxes.opened == ["true"]).await
+}
+
+#[tokio::test]
+async fn what_is_left_without_a_mark_is_removed_before_one_is_kept() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let launcher = holding(dir.path(), 0)?;
+    let _core = Core::meet(&launcher.socket).await?;
+    until(&launcher, |boxes| boxes.mark == 42).await?;
+    assert_eq!(
+        locked(&launcher.boxes).had,
+        ["erase b-", "erase c-", "mark 42"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_mark_is_kept_and_nothing_starts_while_something_cannot_be_removed() -> Result<(), Failed>
+{
+    let dir = tempfile::tempdir()?;
+    let launcher = holding(dir.path(), 5)?;
+    locked(&launcher.boxes).refuses = 5;
+    let mut core = Core::meet(&launcher.socket).await?;
+    core.start().await?;
+    until(&launcher, |boxes| boxes.refuses < 4).await?;
+    assert_eq!(locked(&launcher.boxes).mark, 0);
+    assert!(locked(&launcher.boxes).opened.is_empty());
+    core.halt().await?;
+    core.stopped().await?;
+    until(&launcher, |boxes| boxes.mark == 42).await
+}
+
+#[tokio::test]
+async fn the_mark_that_is_kept_leaves_all_as_it_is() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let launcher = holding(dir.path(), 42)?;
+    let _core = Core::meet(&launcher.socket).await?;
+    sleep(A_WHILE).await;
+    assert_eq!(locked(&launcher.boxes).had, Vec::<String>::new());
+    assert_eq!(locked(&launcher.boxes).states.len(), 1);
     Ok(())
 }
