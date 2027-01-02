@@ -32,6 +32,8 @@ tonic = "0.14.11"
 tower-layer = "0.3.3"
 
 [dev-dependencies]
+# The record of a box, which says who supervises it and whether its command began.
+adam-box = { version = "0.0.0", path = "../../run/box" }
 # The client of a host of v0.1.0, as that release made it: the commit of the tag.
 adam-contract-v010 = { package = "adam-contract", git = "https://github.com/garamsh/adam", rev = "8dfde242eef863de3fb7e4ad0be010f40b368a50" }
 protox = "0.10.0"

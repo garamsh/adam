@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use adam_box::Status;
 use adam_contract::body::v1beta1::ForgetRequest;
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::core::v1beta1::Outcome;
@@ -23,7 +24,7 @@ mod harness;
 
 use adam_conformance::suite::model::Trouble;
 
-use harness::Body;
+use harness::{Body, let_go, until};
 
 /// The command says that it runs, and adds its line only after what is killed has been killed.
 const FIRST: &str =
@@ -386,6 +387,146 @@ async fn the_sandbox_dies_at_each_write_of_its_file_tool() {
     dies_at_points("sandbox", SANDBOX_POINTS.lines(), &SANDBOX_NOT_REACHED).await;
 }
 
+/// `cancel` of a command that was accepted and has not started, given while the brain is dead: the
+/// command never runs, the brain says that it stopped, and the body becomes idle.
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes, and a launcher with stop-points"]
+async fn a_cancel_before_the_start() {
+    let mut body = Body::start_stopping_at("launcher", "box-name.after").await;
+    let held = body.hold_before_start(FIRST).await;
+    body.kill_part("adam-brain-llm");
+    body.cancel("cancel").await;
+    until("the end of the box, not started", || {
+        matches!(held.state().unwrap().status, Status::NotStarted { .. })
+    })
+    .await;
+    let_go(&held).await;
+    let events = body.read_until(|data| matches!(data, Data::Said(_))).await;
+    let done = events.iter().any(|data| {
+        matches!(data, Data::ActionEnded(ended)
+            if ended.end.as_ref().is_some_and(|end| end.outcome() == Outcome::Done))
+    });
+    assert!(!done, "the cancelled command is said to be done");
+    for name in ["started", "command.txt"] {
+        assert!(
+            !body.work().join(name).exists(),
+            "the cancelled command ran"
+        );
+    }
+    body.idle().await;
+    body.end().await;
+}
+
+/// A start that takes so long that the part that sent it is gone: the one that comes after it
+/// follows the box that waits, starts nothing of its own, and the command runs once.
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes, and a launcher with stop-points"]
+async fn a_slow_start() {
+    let mut body = Body::start_stopping_at("launcher", "box-name.after").await;
+    let held = body.hold_before_start(FIRST).await;
+    let first = body.part("adam-sandbox");
+    body.kill_part("adam-sandbox");
+    until("the sandbox again", || {
+        body.part("adam-sandbox")
+            .is_some_and(|id| Some(id) != first)
+    })
+    .await;
+    // It has registered and was asked for the command, well within the time in which that may start.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(
+        matches!(held.state().unwrap().status, Status::Waiting),
+        "the box that is held was settled"
+    );
+    let_go(&held).await;
+    let events = body.read_until(|data| matches!(data, Data::Said(_))).await;
+    assert!(
+        events
+            .iter()
+            .any(|data| matches!(data, Data::ActionEnded(ended)
+            if ended.end.as_ref().is_some_and(|end| end.outcome() == Outcome::Done))),
+        "the command did not end done"
+    );
+    for (name, said) in [("started", "s"), ("command.txt", "once\n")] {
+        let file = fs::read_to_string(body.work().join(name)).unwrap();
+        assert_eq!(file, said, "the command runs once");
+    }
+    body.end().await;
+}
+
+/// What is done to the MICA connection while its command runs.
+#[derive(Clone, Copy)]
+enum Fault {
+    Kill,
+    /// It is stopped for longer than the command takes, and then goes on.
+    Hang,
+}
+
+/// The MICA connection dies or hangs with the whole body around it: the command that runs on its
+/// computer runs once and ends done, and what was said meanwhile is not lost.
+async fn the_mica_connection(fault: Fault) {
+    let mut body = Body::start_on_mica().await;
+    let work = body.work().to_str().unwrap().to_owned();
+    let command =
+        format!("run printf s >> {work}/started; sleep 5; printf 'once\\n' >> {work}/command.txt");
+    body.say("first", &command).await;
+    let started = body.work().join("started");
+    until("the command", || started.exists()).await;
+    let second =
+        format!(r#"call write {{"path":"{work}/second.txt","content":"said-in-between"}}"#);
+    body.say("second", &second).await;
+
+    let connection = body.part("adam-mica-link").unwrap();
+    let connection = rustix::process::Pid::from_raw(connection).unwrap();
+    match fault {
+        Fault::Kill => {
+            rustix::process::kill_process(connection, rustix::process::Signal::KILL).unwrap();
+        }
+        Fault::Hang => {
+            rustix::process::kill_process(connection, rustix::process::Signal::STOP).unwrap();
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            // One that was taken for dead is gone by now.
+            let _ = rustix::process::kill_process(connection, rustix::process::Signal::CONT);
+        }
+    }
+
+    let mut command = None;
+    let events = body
+        .read_until(|data| match data {
+            Data::ActionSent(sent) if command.is_none() => {
+                command = Some(sent.repeat_key.clone());
+                false
+            }
+            Data::ActionEnded(ended) => Some(&ended.repeat_key) == command.as_ref(),
+            _ => false,
+        })
+        .await;
+    assert!(
+        matches!(events.last(), Some(Data::ActionEnded(ended))
+            if ended.end.as_ref().is_some_and(|end| end.outcome() == Outcome::Done)),
+        "the command did not end done"
+    );
+    body.idle().await;
+    let written = body.work().join("second.txt");
+    until("what was said meanwhile", || written.exists()).await;
+    for (name, said) in [("started", "s"), ("command.txt", "once\n")] {
+        let file = fs::read_to_string(body.work().join(name)).unwrap();
+        assert_eq!(file, said, "the command runs once");
+    }
+    body.end().await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes, and the MICA connection with its fake node API"]
+async fn the_mica_connection_is_killed() {
+    the_mica_connection(Fault::Kill).await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes, and the MICA connection with its fake node API"]
+async fn the_mica_connection_hangs() {
+    the_mica_connection(Fault::Hang).await;
+}
+
 /// `full` where `ADAM_STABILITY_FULL` is set, as the stability run sets it, else `short`: the
 /// numbers of docs/architecture/failure.md take too long for every change.
 fn times<T>(short: T, full: T) -> T {
@@ -544,6 +685,8 @@ async fn a_halt_holds_over_a_death_of_the_core() {
     }
 }
 
+/// The stop that was lost with the link is sent again, both when the part is back and when it says
+/// that the command runs. Either is enough: the row fails only with both taken out.
 #[tokio::test]
 #[ignore = "takes what the_first_conversation takes"]
 async fn a_halt_stops_the_command_over_a_cut_link() {

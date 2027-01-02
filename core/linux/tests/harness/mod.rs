@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{BufRead as _, BufReader};
 use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
@@ -15,11 +16,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use adam_box::{Record, Status};
 use adam_conformance::suite::model::FakeModel;
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, EventLimits, ForgetRequest, HaltRequest, Host, KindPackage, Plugin,
-    ReadEventsRequest, ResumeRequest, SayRequest, Spec, event::Data,
+    CancelRequest, ConfigureRequest, EventLimits, ForgetRequest, GetStatusRequest, HaltRequest,
+    Host, KindPackage, Plugin, ReadEventsRequest, ResumeRequest, SayRequest, Spec, event::Data,
     read_events_response::Message as Read,
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program, Secret};
@@ -40,6 +42,7 @@ const TEXT: &[u8] = include_bytes!("../../../../contract/kinds/packages/text.v1b
 const COMMAND: &[u8] = include_bytes!("../../../../contract/kinds/packages/command.v1beta2.binpb");
 const FILES: &[u8] = include_bytes!("../../../../contract/kinds/packages/files.v1beta2.binpb");
 const TOOL_HOST: &str = "tools.test";
+const NODE_HOST: &str = "node.test";
 const TOOLS: &[u8] = include_bytes!("../../../../contract/kinds/packages/tools.v1alpha2.binpb");
 
 /// Ends what it started, by its number alone.
@@ -111,7 +114,7 @@ struct Forwarder {
 }
 
 impl Forwarder {
-    /// Carries port 8443 to the socket `socket` in `folder`, and 8444 to `tools` there.
+    /// Carries port 8443 to the socket `socket` in `folder`, 8444 to `tools` there, and 8445 to `node`.
     fn start(folder: &Path) -> Self {
         let program = folder.join("forward");
         let built = Command::new("go")
@@ -148,6 +151,7 @@ impl Forwarder {
                 "/forward",
                 ":8443=/reach/socket",
                 ":8444=/reach/tools",
+                ":8445=/reach/node",
             ],
         );
         Self { id, image }
@@ -228,7 +232,24 @@ fn settings(model: &str) -> Struct {
     ])
 }
 
-fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
+/// A box that reaches `server` with the secret `name`: the gateway speaks TLS only to a host that a
+/// secret of the box is for.
+fn with_secret(name: &str, server: &str) -> Contents {
+    Contents {
+        hosts: vec![server.to_owned()],
+        private_hosts: vec![server.to_owned()],
+        secrets: vec![Secret {
+            name: name.to_owned(),
+            hosts: vec![server.to_owned()],
+            placeholder: "the-place-of-the-key".to_owned(),
+        }],
+        ..Contents::default()
+    }
+}
+
+/// The computer of the body: a box of this machine, or one that the MICA connection reaches at the
+/// node API `node`.
+fn spec(work: &Path, model: &str, tools: Option<&str>, node: Option<&str>) -> Spec {
     let plugin = |name: &str, binary: &str| Plugin {
         name: name.to_owned(),
         program: Some(program(binary)),
@@ -245,6 +266,20 @@ fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
             ..Contents::default()
         }),
         ..plugin("shell", "adam-sandbox")
+    };
+    let shell = match node {
+        None => shell,
+        Some(node) => Plugin {
+            settings: Some(object([
+                ("url", text(&format!("https://{node}"))),
+                ("namespace", text("team")),
+                ("sandbox", text("computer")),
+                ("secret", text("node")),
+                ("folder", text(work.to_str().unwrap())),
+            ])),
+            r#box: Some(with_secret("node", node)),
+            ..plugin("shell", "adam-mica-link")
+        },
     };
     let mind = Plugin {
         remembers: true,
@@ -269,17 +304,7 @@ fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
                 ("call_timeout_ms", number(20_000.0)),
                 ("key", key),
             ])),
-            // The gateway speaks TLS only to a host that a secret of the box is for.
-            r#box: Some(Contents {
-                hosts: vec![server.to_owned()],
-                private_hosts: vec![server.to_owned()],
-                secrets: vec![Secret {
-                    name: "notes".to_owned(),
-                    hosts: vec![server.to_owned()],
-                    placeholder: "the-place-of-the-key".to_owned(),
-                }],
-                ..Contents::default()
-            }),
+            r#box: Some(with_secret("notes", server)),
             ..plugin("notes", "adam-tools")
         });
     }
@@ -299,6 +324,27 @@ fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
         }),
         ..Spec::default()
     }
+}
+
+/// Waits until `done`, within a minute.
+pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let waiting = async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(60), waiting).await;
+    waited.unwrap_or_else(|_| panic!("{what} was not within a minute"));
+}
+
+/// Lets the supervisor that is held go, and waits for its end.
+pub async fn let_go(record: &Record) {
+    assert!(record.supervisor().unwrap().is_some(), "nobody is held");
+    fs::remove_file(record.path().join("stop-at")).unwrap();
+    until("the end of the supervisor", || {
+        record.supervisor().unwrap().is_none()
+    })
+    .await;
 }
 
 /// The number and the name of each program that runs below the process `of`.
@@ -327,6 +373,22 @@ fn below(of: u32) -> Vec<(i32, String)> {
         at += 1;
     }
     names
+}
+
+/// The fake of MICA's node API with its computer in `folder`, and the address that it serves.
+fn start_node(folder: &Path) -> (Process, String) {
+    let mut node = Command::new(programs().join("examples/fake-node"))
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the example fake-node of parts/mica is built");
+    let mut url = String::new();
+    BufReader::new(node.stdout.take().unwrap())
+        .read_line(&mut url)
+        .unwrap();
+    let address = url.trim().strip_prefix("http://").expect("its URL");
+    (Process(node), address.to_owned())
 }
 
 fn start_core(body: &Path) -> Process {
@@ -382,6 +444,14 @@ fn logs(folder: &Path) {
 
 /// A body that runs, configured with its three parts. The fields are ended in the order they are written in: the core
 /// before the launcher.
+/// What the body reaches beside its model.
+#[derive(PartialEq)]
+enum Reached {
+    Nothing,
+    ToolServer,
+    Node,
+}
+
 pub struct Body {
     pub client: BodyServiceClient<Channel>,
     pub fake: FakeModel,
@@ -392,6 +462,8 @@ pub struct Body {
     // A folder for commands is no part of the folder that the body is in.
     work: TempDir,
     _reach: TempDir,
+    /// The fake of MICA's node API, for a body whose computer is the MICA connection's.
+    _node: Option<Process>,
     /// How often the program that has the stop point came to it.
     deaths: u32,
 }
@@ -403,31 +475,49 @@ impl Body {
 
     /// A body whose own folder is below `parent`.
     pub async fn start_in(parent: &Path) -> Self {
-        Self::build(parent, None, false, None).await
+        Self::build(parent, None, Reached::Nothing, None).await
     }
 
     /// A body that also has the connection `notes` to the suite's own tool server.
     pub async fn start_with_tools() -> Self {
-        Self::build(&std::env::temp_dir(), None, true, None).await
+        Self::build(&std::env::temp_dir(), None, Reached::ToolServer, None).await
     }
 
     /// A body whose launcher, core or sandbox stops the first time it comes to `point`, and is then killed and
     /// started again. It takes that program built with the feature `stop-points`.
     pub async fn start_stopping_at(program: &str, point: &str) -> Self {
-        Self::build(&std::env::temp_dir(), Some((program, point)), false, None).await
+        let stop = Some((program, point));
+        Self::build(&std::env::temp_dir(), stop, Reached::Nothing, None).await
+    }
+
+    /// A body whose computer is the one that the MICA connection reaches, through a fake of the node
+    /// API that runs its commands on this machine, in the work folder.
+    pub async fn start_on_mica() -> Self {
+        let mut body = Self::build(&std::env::temp_dir(), None, Reached::Node, None).await;
+        // A brain that is asked before the computer is there answers without it.
+        body.read_until(|data| matches!(data, Data::Unit(unit) if unit.unit == "shell/shell"))
+            .await;
+        body
     }
 
     async fn build(
         parent: &Path,
         stop_at: Option<(&str, &str)>,
-        tools: bool,
+        reached: Reached,
         keep: Option<Duration>,
     ) -> Self {
         let folder = tempfile::tempdir_in(parent).unwrap();
-        let work = tempfile::tempdir().unwrap();
+        // The MICA connection keeps nothing in a folder that is in memory, as /tmp may be.
+        let work = match reached {
+            Reached::Node => tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")),
+            Reached::Nothing | Reached::ToolServer => tempfile::tempdir(),
+        };
+        let work = work.unwrap();
         let body = folder.path().join("body");
         fs::DirBuilder::new().mode(0o700).create(&body).unwrap();
         fs::write(folder.path().join("key"), "not-a-key\n").unwrap();
+        // The token that the fake of the node API takes.
+        fs::write(folder.path().join("node-key"), "placeholder\n").unwrap();
 
         let reach = tempfile::tempdir().unwrap();
         // Readable by the container's user.
@@ -438,13 +528,15 @@ impl Body {
         let socket = reach.path().join("socket");
         secured(&socket, &ip, fake.address().to_owned());
         let model = format!("{ip}:8443");
-        let server = tools.then(|| {
+        let server = (reached == Reached::ToolServer).then(|| {
             let server = adam_conformance_link::server::serve().unwrap();
             secured(&reach.path().join("tools"), TOOL_HOST, server.to_string());
-            // A secret is for a name and for no address.
-            let mut hosts = fs::read_to_string("/etc/hosts").unwrap();
-            writeln!(hosts, "\n{ip} {TOOL_HOST}").unwrap();
-            (format!("{TOOL_HOST}:8444"), hosts)
+            format!("{TOOL_HOST}:8444")
+        });
+        let node = (reached == Reached::Node).then(|| {
+            let (fake, address) = start_node(work.path());
+            secured(&reach.path().join("node"), NODE_HOST, address);
+            (fake, format!("{NODE_HOST}:8445"))
         });
 
         // The launcher finds its sluice beside itself.
@@ -452,11 +544,13 @@ impl Body {
         let bin = folder.path().join("bin");
         fs::create_dir(&bin).unwrap();
         fs::copy(programs().join("adam-launcher"), bin.join("adam-launcher")).unwrap();
-        match &server {
-            None => {
-                fs::copy(sluice, bin.join("sluice")).unwrap();
-            }
-            Some((_, hosts)) => name_for_sluice(&bin, &sluice, hosts),
+        if reached == Reached::Nothing {
+            fs::copy(sluice, bin.join("sluice")).unwrap();
+        } else {
+            // A secret is for a name and for no address.
+            let mut hosts = fs::read_to_string("/etc/hosts").unwrap();
+            writeln!(hosts, "\n{ip} {TOOL_HOST} {NODE_HOST}").unwrap();
+            name_for_sluice(&bin, &sluice, &hosts);
         }
 
         if let Some((program, point)) = stop_at {
@@ -475,6 +569,7 @@ impl Body {
         let core = start_core(&body);
         // Connects at the first call, which waits until the core serves it.
         let client = client_of(&body);
+        let (node, node_at) = node.unzip();
         let mut this = Self {
             client,
             fake,
@@ -484,10 +579,15 @@ impl Body {
             folder,
             work,
             _reach: reach,
+            _node: node,
             deaths: 0,
         };
-        let server = server.as_ref().map(|(server, _)| server.as_str());
-        let mut spec = spec(this.work.path(), &model, server);
+        let mut spec = spec(
+            this.work.path(),
+            &model,
+            server.as_deref(),
+            node_at.as_deref(),
+        );
         spec.events = keep.map(|keep| EventLimits {
             max_bytes: 0,
             max_age_ms: u64::try_from(keep.as_millis()).unwrap(),
@@ -658,7 +758,7 @@ impl Body {
 
     /// A body that keeps its events and its finished commands only for `keep`.
     pub async fn start_keeping(keep: Duration) -> Self {
-        Self::build(&std::env::temp_dir(), None, false, Some(keep)).await
+        Self::build(&std::env::temp_dir(), None, Reached::Nothing, Some(keep)).await
     }
 
     /// Stops the launcher and the core in order, and starts them again.
@@ -883,6 +983,75 @@ impl Body {
         parts.next().map(|(id, _)| id)
     }
 
+    /// Says `said` to a body that `start_stopping_at("launcher", "box-name.after")` gave, and holds
+    /// the supervisor of its command before the start mark. Gives the record of that box.
+    pub async fn hold_before_start(&mut self, said: &str) -> Record {
+        self.say("first", said).await;
+        // Not by `revive`, which would kill the launcher.
+        until("the launcher at its point", || is_stopped(&self.launcher)).await;
+        let body = self.folder.path().join("body");
+        // The parts have boxes too, each with a supervisor. The command's has none yet.
+        let boxes = fs::read_dir(body.join("launcher/boxes")).unwrap();
+        let mut waiting = boxes
+            .flatten()
+            .map(|of| of.path().join("1"))
+            .filter(|folder| folder.is_dir())
+            .filter(|folder| {
+                let record = Record::at(folder.clone());
+                record.supervisor().unwrap().is_none()
+                    && record.state().unwrap().status == Status::Waiting
+            });
+        let folder = waiting.next().expect("the box of the command");
+        assert!(waiting.next().is_none(), "two boxes wait for a supervisor");
+        fs::write(folder.join("stop-at"), "supervisor-start-mark.before 1\n").unwrap();
+        fs::remove_file(body.join("stop/launcher/stop-at")).unwrap();
+        let launcher = rustix::process::Pid::from_child(&self.launcher.0);
+        rustix::process::kill_process(launcher, rustix::process::Signal::CONT).unwrap();
+        until("the supervisor at its point", || {
+            folder.join("stopped-at").exists()
+        })
+        .await;
+        Record::at(folder)
+    }
+
+    /// Waits until no brain has a task and no action is open.
+    pub async fn idle(&mut self) {
+        let mut last = None;
+        let waiting = async {
+            loop {
+                let answer = self.ask(|mut client| async move {
+                    client.get_status(GetStatusRequest::default()).await
+                });
+                let status = answer.await.unwrap().into_inner().status.unwrap();
+                if status.idle {
+                    return;
+                }
+                last = Some(status);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(60), waiting).await;
+        assert!(
+            waited.is_ok(),
+            "the body is not idle within a minute: {last:?}"
+        );
+    }
+
+    pub async fn cancel(&mut self, key: &str) {
+        let cancel = CancelRequest {
+            key: key.to_owned(),
+            brain: String::new(),
+            reason: "a test".to_owned(),
+        };
+        let answer = self
+            .ask(|mut client| {
+                let cancel = cancel.clone();
+                async move { client.cancel(cancel).await }
+            })
+            .await;
+        answer.unwrap();
+    }
+
     /// Halts the body and gives the number of the halt.
     pub async fn halt(&mut self) -> u64 {
         let halt = HaltRequest {
@@ -909,6 +1078,7 @@ impl Body {
     /// one that is left takes up with the next launcher.
     pub async fn end(mut self) -> u32 {
         self.revive().await;
+        let this_computer = self._node.is_some();
         let launcher = self.launcher.0.id();
         let names = || {
             below(launcher)
@@ -917,7 +1087,11 @@ impl Body {
                 .collect::<Vec<_>>()
         };
         // A launcher that came anew takes a moment to start them.
-        let parts = ["adam-host", "adam-sandbox", "adam-brain-llm"];
+        let computer = match this_computer {
+            false => "adam-sandbox",
+            true => "adam-mica-link",
+        };
+        let parts = ["adam-host", computer, "adam-brain-llm"];
         let all = async {
             while !parts
                 .iter()
@@ -982,13 +1156,15 @@ exec unshare --user --map-root-user --mount sh -c \
 async fn start_launcher(folder: &Path) -> Process {
     let keep = fs::read_to_string(folder.join("keep-for")).ok();
     let keep = keep.map_or_else(String::new, |seconds| format!("--keep-for {seconds} "));
-    let launch =
-        format!("exec \"$0\" --dir \"$1\" {keep}--key model=3 --key notes=4 3<\"$2\" 4<\"$2\"");
+    let launch = format!(
+        "exec \"$0\" --dir \"$1\" {keep}--key model=3 --key notes=4 --key node=5 3<\"$2\" 4<\"$2\" 5<\"$3\""
+    );
     let launcher = Command::new("sh")
         .args(["-c", &launch])
         .arg(folder.join("bin/adam-launcher"))
         .arg(folder.join("body"))
         .arg(folder.join("key"))
+        .arg(folder.join("node-key"))
         .stdin(Stdio::null())
         .spawn()
         .unwrap();
