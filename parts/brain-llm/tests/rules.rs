@@ -4,8 +4,11 @@
 
 use std::time::Duration;
 
-use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Said};
-use adam_brain_llm::provider::{Block, Call, Reply, Request, Stop, Turn, Usage};
+use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Refused, Said};
+use adam_brain_llm::provider::{
+    Block, Call, Failure, FailureKind, Reply, Request, Stop, Turn, Usage,
+};
+use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{command, files, text};
 struct Keys;
@@ -328,7 +331,7 @@ fn a_text_that_did_not_start_is_sent_again() {
         news: News::NotStarted {
             unexplained: false,
             again: false,
-            halted: false,
+            refused: Refused::NoDevice,
             text: "the device is gone".into(),
         },
     });
@@ -461,4 +464,176 @@ fn a_limit_of_cost_needs_the_prices() {
         .priced()
     );
     assert!(config().priced());
+}
+
+fn refused(d: &mut Driver, key: &str, refused: Refused, why: &str) {
+    d.ev(Event::Acted {
+        key: key.into(),
+        news: News::NotStarted {
+            unexplained: false,
+            again: false,
+            refused,
+            text: why.into(),
+        },
+    });
+}
+#[test]
+fn a_text_that_can_never_start_holds_up_no_later_input() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("too long an answer", &[]);
+    for _ in 0..100 {
+        let key = d.sent().last().unwrap().0.clone();
+        refused(
+            &mut d,
+            &key,
+            Refused::ForGood,
+            "the arguments are larger than the device takes",
+        );
+        d.now += 2_000;
+        d.ev(Event::Timer);
+    }
+    d.words(2, "hello?");
+    let key = d.sent().last().unwrap().0.clone();
+    refused(
+        &mut d,
+        &key,
+        Refused::ForGood,
+        "the arguments are larger than the device takes",
+    );
+    assert_eq!(d.asks().len(), 2, "the later input is never asked about");
+}
+#[test]
+fn a_text_device_with_another_name_takes_the_text() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("the answer", &[]);
+    let key = d.sent().last().unwrap().0.clone();
+    refused(&mut d, &key, Refused::NoDevice, "the device is gone");
+    d.ev(Event::Devices(vec![Dev {
+        name: "other".into(),
+        kind: text::KIND.into(),
+    }]));
+    d.now += 2_000;
+    d.ev(Event::Timer);
+    let to: Vec<_> = d
+        .log
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(i) => Some(i.device.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(to.last().unwrap(), "other");
+}
+#[test]
+fn what_did_not_start_while_the_call_stops_waiting_is_not_kept_as_running() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("", &[("run", r#"{"command":"make","wait_seconds":0}"#)]);
+    let key = d.sent()[0].0.clone();
+    d.hold = true;
+    d.now += 1;
+    d.ev(Event::Timer);
+    refused(
+        &mut d,
+        &key,
+        Refused::ForNow,
+        "as many actions are open as can be",
+    );
+    d.free();
+    assert!(
+        d.m.state().running.is_empty(),
+        "what never started is remembered as running"
+    );
+}
+#[test]
+fn what_runs_while_a_stop_is_written_is_cancelled() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("", &[("run", r#"{"command":"make"}"#)]);
+    let key = d.sent()[0].0.clone();
+    d.end(&key, Outcome::Unknown);
+    d.hold = true;
+    d.stop(2);
+    d.ev(Event::Input {
+        number: 3,
+        said: Said::Runs { key: key.clone() },
+    });
+    d.free();
+    assert!(
+        d.cancels().contains(&key),
+        "what runs after the stop gets no cancel"
+    );
+}
+#[test]
+fn a_summary_that_is_too_long_blocks_no_later_input() {
+    let mut d = Driver::new();
+    for n in 1..4 {
+        d.words(n, &"가".repeat(20_000));
+        d.answers("read", &[]);
+        let say = d.sent().last().unwrap().0.clone();
+        d.end(&say, Outcome::Done);
+    }
+    for n in 4..8 {
+        d.words(n, "hi");
+        for _ in 0..30 {
+            // The API takes nothing over 40,000 bytes of text.
+            let r = d
+                .asks()
+                .last()
+                .unwrap()
+                .turns
+                .iter()
+                .map(|t| format!("{t:?}").len())
+                .sum::<usize>();
+            if r <= 40_000 {
+                break;
+            }
+            let before = d.asks().len();
+            d.ev(Event::Answered {
+                answer: Err(Failure {
+                    kind: FailureKind::TooLong,
+                    cause: Cause::Other,
+                    reason: "too long".into(),
+                }),
+                used: Usage::default(),
+                jitter: 0.0,
+            });
+            if d.asks().len() == before {
+                break;
+            }
+        }
+        let say = d.sent().last().unwrap().0.clone();
+        d.end(&say, Outcome::Done);
+    }
+    assert!(
+        !d.says().last().unwrap().starts_with("I stopped"),
+        "{:?} {:?}",
+        d.says(),
+        d.asks()
+            .last()
+            .unwrap()
+            .turns
+            .iter()
+            .map(|t| format!("{t:?}").len())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_command_that_was_to_be_stopped_is_cancelled_by_a_stop_too() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("", &[("run", r#"{"command":"serve","wait_seconds":0}"#)]);
+    let key = d.sent()[0].0.clone();
+    d.now += 1;
+    d.ev(Event::Timer);
+    d.hold = true;
+    d.answers("", &[("stop", &format!(r#"{{"handle":"{key}"}}"#))]);
+    let n = d.pending.pop().unwrap();
+    d.ev(Event::Stored(n));
+    d.stop(2);
+    d.free();
+    assert!(d.cancels().contains(&key));
 }

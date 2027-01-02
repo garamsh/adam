@@ -101,6 +101,17 @@ pub enum Said {
     },
 }
 
+/// Whether what did not start can start later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The device is away or busy, the body is halted or there is no room: waiting helps.
+    ForNow,
+    /// There is no such device. Another one may take it.
+    NoDevice,
+    /// The same is refused again.
+    ForGood,
+}
+
 /// What came of an action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -112,8 +123,8 @@ pub enum News {
         text: String,
         /// It was sent in an epoch that is over, so it is sent again.
         again: bool,
-        /// The body is halted, so nothing starts until it is resumed.
-        halted: bool,
+        /// Whether the same can start later.
+        refused: Refused,
     },
     /// It printed.
     Output {
@@ -517,8 +528,12 @@ impl<N: Names> Mind<N> {
                 }
             }
             Said::Runs { key } => {
-                // After a stop nothing of the task may go on.
-                if self.state.stopped || self.state.unsure.get(&key) == Some(&true) {
+                // After a stop nothing of the task may go on, also while it is being written.
+                let stop = |p: &Pending| matches!(p.record, Record::Stop { .. });
+                if self.state.stopped
+                    || self.queue.iter().any(stop)
+                    || self.state.unsure.get(&key) == Some(&true)
+                {
                     out.push(Effect::Cancel(key));
                     Record::Noted
                 } else {
@@ -571,7 +586,10 @@ impl<N: Names> Mind<N> {
             self.sent = false;
             self.resumed = false;
         }
-        if matches!(pending.record, Record::Said | Record::Summary { .. }) {
+        if matches!(
+            pending.record,
+            Record::Said | Record::Unsaid { .. } | Record::Summary { .. }
+        ) {
             self.snapshot_due = true;
         }
         let left = match &pending.record {
@@ -652,6 +670,13 @@ impl<N: Names> Mind<N> {
         self.retries = Retries::default();
         self.failing_since = None;
         self.marked = false;
+        // The request for a summary can be too long itself.
+        if summarizing.is_some() && failure.kind == FailureKind::TooLong && self.state.shrinkable()
+        {
+            let free = summary::excess(&self.state.request(&self.config), &self.config);
+            self.write(Record::Shrink { free });
+            return;
+        }
         if summarizing.is_none()
             && failure.kind == FailureKind::TooLong
             && (self.state.summaries == 0 && summary::cut(&self.state, &self.config).is_some()
@@ -766,13 +791,18 @@ impl<N: Names> Mind<N> {
         let written = |p: &Pending| {
             matches!(
                 p.record,
-                Record::Result { .. } | Record::Said | Record::Intent(_)
+                Record::Result { .. }
+                    | Record::Said
+                    | Record::Moved
+                    | Record::Unsaid { .. }
+                    | Record::Intent(_)
             )
         };
         if self.queue.iter().any(written) {
             let leaving = |p: &Pending| matches!(p.record, Record::Result { left: true, .. });
             // The command is not yet remembered as running: its end waits until it is.
-            if matches!(news, News::Ended { .. }) && self.queue.iter().any(leaving) {
+            let last = matches!(news, News::Ended { .. } | News::NotStarted { .. });
+            if last && self.queue.iter().any(leaving) {
                 self.early.insert(intent.key, news);
             }
             return;
@@ -795,11 +825,23 @@ impl<N: Names> Mind<N> {
             out.push(Effect::Send(intent));
             return;
         }
-        // A text that did not start waits for the device, or for the body to be resumed.
-        if matches!(news, News::NotStarted { .. }) && intent.call.is_none() && !self.drops(&intent)
+        if let News::NotStarted { refused, text, .. } = &news
+            && intent.call.is_none()
+            && !self.drops(&intent)
         {
-            (self.sent, self.resumed) = (false, false);
-            self.retry_at = Some(self.now + UNSENT_WAIT);
+            let after = Some(self.now + UNSENT_WAIT);
+            match refused {
+                Refused::ForNow => {
+                    (self.sent, self.resumed) = (false, false);
+                    self.retry_at = after;
+                }
+                // The text is written down anew, for a device that is there.
+                Refused::NoDevice => {
+                    self.retry_at = after;
+                    self.write(Record::Moved);
+                }
+                Refused::ForGood => self.write(Record::Unsaid { why: text.clone() }),
+            }
             return;
         }
         self.deadline = None;
@@ -867,7 +909,8 @@ impl<N: Names> Mind<N> {
     /// Whether a stop keeps this action from going out. The report of the stop still does.
     fn drops(&self, intent: &Intent) -> bool {
         let report = self.state.say.as_ref().is_some_and(|due| due.report);
-        intent.stopped && !(intent.call.is_none() && report)
+        // A call that stops a command only takes away, so it still goes.
+        intent.stopped && intent.action != tools::STOP && !(intent.call.is_none() && report)
     }
 
     /// Reports what a call used and gives its cost. Without an answer the cost is written down by
@@ -988,8 +1031,8 @@ impl<N: Names> Mind<N> {
                             failed: true,
                             seen: None,
                             unsure: None,
-                            // The command that it waits for or stops goes on.
-                            left: matches!(intent.action.as_str(), tools::WAIT | tools::STOP),
+                            // The command that it waits for goes on.
+                            left: intent.action == tools::WAIT,
                         },
                     };
                     self.sent = true;

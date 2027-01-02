@@ -20,7 +20,7 @@ use adam_sdk::link::Link;
 use adam_sdk::session::SessionError;
 use tokio::time::{Instant, sleep_until};
 
-use crate::mind::{Activity, Config, Dev, Effect, Event, Mind, Names, News, Said};
+use crate::mind::{Activity, Config, Dev, Effect, Event, Mind, Names, News, Refused, Said};
 use crate::provider::address::{Address, AddressError};
 use crate::provider::anthropic::{Anthropic, BadKey};
 use crate::provider::door::Gateway;
@@ -283,7 +283,11 @@ impl Work {
                     Told_::NotStarted { why, text } => News::NotStarted {
                         unexplained: why == Why::Unspecified,
                         again: why == Why::OldEpoch,
-                        halted: why == Why::Halted,
+                        refused: match why {
+                            Why::Away | Why::Halted | Why::Busy | Why::NoRoom => Refused::ForNow,
+                            Why::NoDevice => Refused::NoDevice,
+                            _ => Refused::ForGood,
+                        },
                         text,
                     },
                     Told_::Output { data, .. } => match command::read_output(&data) {
@@ -363,7 +367,7 @@ impl Work {
                         news: News::NotStarted {
                             unexplained: false,
                             again: false,
-                            halted: false,
+                            refused: Refused::NoDevice,
                             text: "the device is gone".to_owned(),
                         },
                     }));
