@@ -336,6 +336,7 @@ package: fetch-sluice
 	$(call program,parts/brain-llm,adam-brain-llm,adam-brain-llm,adam-brain-llm)
 	$(call program,parts/mica,adam-mica-link,adam-mica-link,adam-mica)
 	$(call program,parts/tools,adam-tools,adam-tools,adam-tools)
+	$(call program,parts/skills,adam-skills,adam-skills,adam-skills)
 	$(call program,parts/sandbox,adam-sandbox,adam-sandbox,adam-sandbox)
 	$(call program,parts/host,adam-host,adam-host,adam-host)
 	cp target/sluice/sluice $(STAGE)/libexec/adam/
@@ -393,7 +394,7 @@ package-check:
 
 # What a body in a cluster starts (packaging/deploy/pod.yaml, and the programs that a spec names): the packages and
 # the image have to hold each.
-BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools adam-sandbox adam-host
+BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools adam-skills adam-sandbox adam-host
 
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
 STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
