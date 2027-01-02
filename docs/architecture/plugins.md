@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `old/sdk` for Rust and in `sdk/go`, the core's side of starting, watching and halting a plugin, in `old/core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
+**This describes v0.1.0.** From v0.2.0 on the parts speak [the Link contract](link.md), and the launcher below starts them. This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `old/sdk` for Rust and in `sdk/go`, the core's side of starting, watching and halting a plugin, in `old/core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 

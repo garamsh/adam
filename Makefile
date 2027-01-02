@@ -334,6 +334,10 @@ package: fetch-sluice
 	cargo build --release --locked -p adam-conformance
 	cp target/release/adam-conformance $(CONFORMANCE)/
 	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
+	# The checks of the Link contract, and the brain that the first body of docs/guide/run.md is tried with.
+	cargo build --release --locked -p adam-conformance-link
+	cp target/release/adam-conformance-link $(CONFORMANCE)/
+	$(call notices,tests/conformance/link,$(CONFORMANCE),crates-link.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
 		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'

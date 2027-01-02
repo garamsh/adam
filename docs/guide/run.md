@@ -1,6 +1,8 @@
 # Run an agent on a PC
 
-How a person runs one body on their own PC with a published release: a first one that needs no model and no key, and then one with a model. The commands are run as they stand here, one after another, by [a test](../../tests/guide/guide_test.go).
+How a person runs one body on their own PC with a published release: first one that needs no model and no key, and then one with a model. [A test](../../tests/guide/guide_test.go) runs the commands as they stand here, one after another.
+
+This page is for v0.2.0 and later. For an earlier release, read this page at its tag.
 
 ## What the PC needs
 
@@ -16,14 +18,14 @@ How a person runs one body on their own PC with a published release: a first one
 Change the first line to the release you want, a [tag of the repository](https://github.com/garamsh/adam/tags), and to `arm64` if that is your PC. `version` is the tag without its `v` and with `~` for its `-`.
 
 ```sh
-tag=v0.1.0 version=0.1.0 arch=amd64
+tag=v0.2.0 version=0.2.0 arch=amd64
 mkdir -p ~/try-adam/conformance && cd ~/try-adam
 curl --fail --remote-name-all "https://dl.garam.sh/adam/$tag/"{SHA256SUMS,adam-conformance-$tag-linux-$arch.tar.gz}
 sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf adam-conformance-$tag-linux-$arch.tar.gz --strip-components 1 -C conformance
 ```
 
-The second file holds the fakes that the first body uses and the checks for [a plugin of your own](plugin.md). The sums show that a download is whole, not who made it, since they lie beside the files, and the packages carry no signature that your package manager checks. To check who made them, before you install, do what [Release](../architecture/release.md#how-it-is-published) says, with cosign or `gh`.
+The second file holds the brain that the first body uses, a model that only pretends, and the checks for [a part of your own](plugin.md). The sums show that a download is whole, not who made it, since they lie beside the files, and the packages carry no signature that your package manager checks. To check who made them, before you install, do what [Release](../architecture/release.md#how-it-is-published) says, with cosign or `gh`.
 
 Adam itself comes as a package for your system. Take one of these four.
 
@@ -70,7 +72,13 @@ Give the last line in every new terminal too. `adam` finds the other programs be
 
 ## The first body
 
-[`first-bot.yaml`](../example/first-bot.yaml) describes a body: which plugins it has and who hears whom. Its brain is a fake that does each line it is told, so it costs nothing. Its commands run in a box, which holds the folder `~/work/demo` and reaches no network.
+[`first-bot.yaml`](../example/first-bot.yaml) is the spec of a body. A body is one agent with its parts. Each part is a program, listed under `plugins`:
+
+- `brain` decides. Here it has no model: it does each line it is told, so it costs nothing.
+- `desk` runs commands in a box. The box holds the folder `~/work/demo` and reaches no network.
+- `user` is how the brain says something back to you.
+
+`host` says which part hears what you say (`to`), which one speaks to you (`from`), and whose words count as orders (`trusted_sources`).
 
 Put [`first-bot.yaml`](../example/first-bot.yaml) into `~/try-adam`, make the folder and start the body:
 
@@ -87,15 +95,15 @@ adam say first 'run echo hello > /work/hello.txt; ls /work'
 adam events first
 ```
 
-The events end with what the brain said, `exit 0: hello.txt`, and the file is in `~/work/demo`. `adam events` goes on until Ctrl-C, and the next one goes on where it was. `adam status first` shows what the body has and does.
+The events show each step: your line, the command that started on `desk`, its end, and then what the brain said, `said: exit 0: hello.txt`. The file is in `~/work/demo`. `adam events` goes on until Ctrl-C, and the next one goes on where it was. `adam status first` says whether the body is halted and whether it is idle.
+
+The brain with no model knows `run <command>` and `say <words>`.
 
 **Nobody is asked before a command runs.** What the spec gives an agent, it can change. So give it a folder made for it, and not your home folder.
 
 ## Stop it and start it again
 
 To stop all that the agent does at once and keep the body there, `adam halt first`. It says the command that lets the agent go on.
-
-To have it forget all that was said and done, `adam forget first`. The agent then begins anew, and the files that it made stay. This cannot be taken back. v0.1.0-dev.5 and the releases before it do not have this command.
 
 To end the body, in the other terminal:
 
@@ -107,15 +115,15 @@ adam stop first
 
 ## With a model
 
-[`one-bot.yaml`](../example/one-bot.yaml) has the LLM brain in place of the fake one. It asks a model over the network, which **costs money** at the provider. Put [`one-bot.yaml`](../example/one-bot.yaml) into `~/try-adam`, and make a file for your API key that only you can read:
+[`one-bot.yaml`](../example/one-bot.yaml) has a brain with a model in place of the one without. It asks a model over the network, which **costs money** at the provider. Put [`one-bot.yaml`](../example/one-bot.yaml) into `~/try-adam`, and make a file for your API key that only you can read:
 
 ```sh
 install -m 600 /dev/null model.key
 ```
 
 1. Write the key into `model.key` with an editor, on one line. As an argument of a command it would stay in the history of your shell.
-2. In `one-bot.yaml` change the model and its prices to yours, and `max_cost_microusd` to what one task may cost, in millionths of a dollar. The brain speaks Anthropic's Messages API. Another address that speaks it is named with the setting [`base_url`](../architecture/brain.md#the-loop-and-the-log), and its host also in `box.hosts`.
-3. Take out the plugin `web` and its route, unless you have a tool server.
+2. In `one-bot.yaml` change the model and its prices to yours, and `max_cost_microusd` to what one task may cost, in millionths of a dollar. The brain speaks Anthropic's Messages API. Another address that speaks it is named with the setting [`base_url`](../architecture/brain.md#the-loop-and-the-log), and its host also in `box.hosts` of `llm`.
+3. Take out the plugin `web`, unless you have a tool server.
 
 Start it with the key's file. `model` is what the spec calls the key:
 
@@ -136,7 +144,7 @@ End it in the other terminal too:
 adam stop demo
 ```
 
-The key goes to the brain's process alone, and the spec does not hold it. [The spec as a file](../architecture/body-contract.md#the-spec-as-a-file) says what else a spec can hold, and [a plugin of your own](plugin.md) how to give the agent something new to do.
+The key goes to the brain's process alone, and the spec does not hold it. [The spec as a file](../architecture/body-contract.md#the-spec-as-a-file) says what else a spec can hold, and [a part of your own](plugin.md) how to give a body something new to do.
 
 ## When it does not work
 
@@ -144,7 +152,7 @@ A command says on its last line what is wrong. `adam run` shows the last line of
 
 | It says | It means |
 |---|---|
-| `a box on Linux needs bubblewrap: no program bwrap in …` | Install the package `bubblewrap` |
+| `no program bwrap in …` | Install the package `bubblewrap` |
 | `this machine lets /usr/bin/bwrap make no box: …` | The system keeps bubblewrap from it. On Ubuntu install the `.deb`. Elsewhere name a bubblewrap that may, with `adam run --bwrap <path>` |
 | `/usr/bin/bwrap is too old: …` | The system is older than those [above](#what-the-pc-needs) |
 | `the launcher does not run as root` | Start `adam` as yourself, without `sudo` |

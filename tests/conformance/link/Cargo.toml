@@ -11,11 +11,14 @@ workspace = true
 [dependencies]
 adam-core-decide = { version = "0.0.0", path = "../../../core/decide" }
 adam-link = { version = "0.0.0", path = "../../../contract/link" }
+adam-sdk = { version = "0.0.0", path = "../../../sdk/rust" }
+bytes = "1.12.2"
 command-fds = "0.3.4"
 prost = { version = "0.14.6", features = ["derive"] }
 rustix = { version = "1.1.7", features = ["fs", "net"] }
 sha2 = "0.11.3"
 tempfile = "3.24.0"
+tokio = { version = "1.55.0", features = ["rt"] }
 
 [build-dependencies]
 protox = "0.10.0"

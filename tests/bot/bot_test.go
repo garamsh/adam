@@ -2,7 +2,7 @@
 
 // Package bot_test runs one whole bot: the command line, the launcher, the core, the brain, commands
 // and files and one tool server's connection, each as the program that is built, with the spec of
-// docs/example/one-bot.yaml. Only the model and the tool server are fakes.
+// one-bot.yaml here. Only the model and the tool server are fakes.
 package bot_test
 
 import (
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	example = "../../docs/example/one-bot.yaml"
+	example = "one-bot.yaml"
 	key     = "made-up-model-key"
 	// name is the body's in the example, and work the folder it gives, below the home folder.
 	name = "demo"
