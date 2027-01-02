@@ -1071,6 +1071,8 @@ impl Connection {
                     generation,
                     state: wire::DeviceState::Ready.into(),
                     epoch: 0,
+                    // Empty: nothing is said of this one device.
+                    description: String::new(),
                 });
             }
             book.devices.retain(|_, device| device.unit != number);
