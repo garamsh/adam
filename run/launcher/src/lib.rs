@@ -1,6 +1,7 @@
 //! What a body's launcher keeps and decides: what is started, what it is given, and what stays on
 //! the disk, so that a launcher that was started anew can go on.
 
+mod checks;
 mod commands;
 mod disk;
 mod environment;
@@ -10,8 +11,12 @@ mod layout;
 mod machine;
 mod mounts;
 mod outside;
+mod parts;
 mod programs;
 
+pub use checks::{
+    MAX_KEY, Refused, Secrets, check_start, is_instance_name, is_name, is_plugin_name, new_door,
+};
 pub use commands::{BoxName, CommandError, Commands};
 pub use disk::DiskError;
 pub use environment::{CA_TARGET, EnvironmentError, Reach, Secret, command, plugin};
@@ -21,4 +26,7 @@ pub use layout::Layout;
 pub use machine::{Held, Machine, MachineError};
 pub use mounts::{Mounts, trusted};
 pub use outside::{UnknownProgram, program_of};
+pub use parts::{
+    BOXES_SOCKET, OUTPUTS, Parts, PartsError, Sockets, file_id, key_pipe, start_information,
+};
 pub use programs::{ProgramError, Programs};

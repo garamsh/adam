@@ -131,12 +131,16 @@ name = "adam-launcher"
 version = "0.0.0"
 dependencies = [
  "adam-box",
+ "adam-contract",
+ "adam-sluice",
+ "prost",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]
