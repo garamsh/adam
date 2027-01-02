@@ -22,6 +22,11 @@ if [ "${SANDBOX:-}" = rust ]; then
   cargo build --locked -p adam-sandbox
   cp "${CARGO_TARGET_DIR:-target}/debug/adam-sandbox" "$libexec/adam-sandbox"
 fi
+# TOOLS=rust runs the rows with the tool server connection of parts/tools in the place of the Go one.
+if [ "${TOOLS:-}" = rust ]; then
+  cargo build --locked -p adam-tools
+  cp "${CARGO_TARGET_DIR:-target}/debug/adam-tools" "$libexec/adam-tools"
+fi
 # Static, for a container that holds nothing else.
 CGO_ENABLED=0 go build -o "$programs/forward" ./tests/reach/forward
 cargo build --locked -p adam-core --features stop-points

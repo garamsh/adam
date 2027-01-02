@@ -21,14 +21,14 @@ use adam_contract::plugin::v1beta1::{
 use adam_contract::pointer::v1alpha1::{Click, Position};
 use adam_contract::pool::v1alpha1::Slot;
 use adam_contract::pool::v1alpha1::{PoolClosed, PoolOpened};
-use adam_sdk::channel::{ChannelError, Receiver, Sender, channel};
-use adam_sdk::frame::{FrameError, MAX_FRAME};
-use adam_sdk::pool::{Pool, check};
-use adam_sdk::session::{CONTRACT, Event, Session, SessionError};
+use adam_sdk_old::channel::{ChannelError, Receiver, Sender, channel};
+use adam_sdk_old::frame::{FrameError, MAX_FRAME};
+use adam_sdk_old::pool::{Pool, check};
+use adam_sdk_old::session::{CONTRACT, Event, Session, SessionError};
 use prost::Message;
 use tokio::net::UnixStream;
 
-const ARM: &[u8] = include_bytes!("../../go/receive/testdata/arm.binpb");
+const ARM: &[u8] = include_bytes!("../../../sdk/go/receive/testdata/arm.binpb");
 
 struct Core {
     out: Sender<CoreToPlugin>,

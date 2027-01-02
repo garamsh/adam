@@ -1,0 +1,606 @@
+//! The loop of the connection: it keeps the server reached, registers the device when it is first
+//! reached, tells the list, and turns each call into one end.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use adam_sdk::connection::{Action, Connection, Event, Reporter, Sending, Unsure};
+use adam_sdk::device::{Limits, Observation, Offer, Reach, State, Unit};
+use adam_sdk::end::{End, Outcome, Why};
+use adam_sdk::key::{Key, Origin};
+use adam_sdk::kinds::tools::{self, Call, CallEnd, CallFailure, Reason, ToolList, Values};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
+
+use crate::Error;
+use crate::server::{Caller, Failed, MAX_CALLS, REACH, Server, Session};
+use crate::settings::Settings;
+
+/// The part's number of its one device.
+const DEVICE: u32 = 1;
+/// How often the list is asked for, whether or not the server said that it changed.
+const POLL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+/// How long a request for the list may take.
+const LIST_WITHIN: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    REACH
+};
+/// The least time between two requests for the list that the server's word of a change brings.
+const LIST_GAP: Duration = Duration::from_secs(1);
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MOST: Duration = Duration::from_secs(60);
+
+/// What is known of the server.
+#[derive(Clone, Default)]
+struct Reached {
+    /// `None` while it is not reached.
+    caller: Option<Caller>,
+    server: String,
+    /// The last list, which stays while the server is away.
+    list: Option<Arc<ToolList>>,
+}
+
+/// Keeps the server reached and tells what changes, until nobody listens.
+async fn follow(server: Server, only_reads: Vec<String>, told: watch::Sender<Reached>) {
+    let mut delay = RETRY_FIRST;
+    loop {
+        if let Ok(Some(session)) = timeout(REACH, server.connect()).await
+            && hold(session, &only_reads, &told).await
+        {
+            delay = RETRY_FIRST;
+        }
+        told.send_if_modified(|reached| reached.caller.take().is_some());
+        sleep(delay).await;
+        delay = (delay * 2).min(RETRY_MOST);
+    }
+}
+
+/// Holds one session until it is lost. `true` when it told a list.
+async fn hold(mut session: Session, only_reads: &[String], told: &watch::Sender<Reached>) -> bool {
+    let mut listed = false;
+    loop {
+        let Ok(Some(list)) = timeout(LIST_WITHIN, session.list(only_reads)).await else {
+            // Closing the session would break off its calls. A server of one thread answers no
+            // list while it runs one. No other session is opened until they have ended.
+            if session.calls.try_write().is_err() {
+                told.send_if_modified(|reached| reached.caller.take().is_some());
+                tokio::select! {
+                    _ = &mut session.lost => {}
+                    _ = session.calls.write() => {}
+                }
+            }
+            return listed;
+        };
+        let asked = Instant::now();
+        let caller = session.caller();
+        told.send_if_modified(|reached| {
+            let changed = reached.caller.is_none() || reached.list.as_deref() != Some(&list);
+            reached.caller = Some(caller);
+            reached.server.clone_from(&session.name);
+            if changed {
+                reached.list = Some(Arc::new(list));
+            }
+            changed
+        });
+        listed = true;
+        tokio::select! {
+            _ = &mut session.lost => return listed,
+            () = session.changed.notified() => {
+                // A server that says so without end is not asked without end.
+                tokio::time::sleep_until(asked + LIST_GAP).await;
+            }
+            () = sleep(POLL) => {}
+        }
+    }
+}
+
+/// One sending that came: the way to stop it while it runs, and its end afterwards.
+struct Kept {
+    stop: watch::Sender<Option<Why>>,
+    end: Option<End>,
+    /// The core let go of the key while the call ran. It goes when it ends.
+    forgotten: bool,
+}
+
+type Calls = Arc<Mutex<HashMap<Sending, Kept>>>;
+
+fn locked(calls: &Calls) -> MutexGuard<'_, HashMap<Sending, Kept>> {
+    calls.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn failed(reason: Reason, message: impl Into<String>, asked: String) -> End {
+    let mut end = End::new(Outcome::Failed, Why::Kind, message);
+    end.detail = CallFailure { reason, asked }.encode();
+    end
+}
+
+/// The end of a call that was stopped.
+fn stopped(why: Why, sent: bool) -> End {
+    match sent {
+        false => End::new(
+            Outcome::Stopped,
+            why,
+            "the call was stopped before it was sent",
+        ),
+        // Nobody can tell whether it ran, and the end of that says nothing of who stopped it.
+        true => End::new(
+            Outcome::Unknown,
+            Why::Unspecified,
+            "the call was stopped after it was sent",
+        ),
+    }
+}
+
+/// Sends one call to the server, at most once, and returns its end.
+async fn call(
+    reached: Reached,
+    request: Call,
+    within: Duration,
+    mut stop: watch::Receiver<Option<Why>>,
+) -> End {
+    let Ok(serde_json::Value::Object(arguments)) = serde_json::from_str(&request.arguments) else {
+        let message = "the arguments are not a JSON object";
+        return failed(Reason::Arguments, message, String::new());
+    };
+    if let Some(why) = *stop.borrow() {
+        return stopped(why, false);
+    }
+    let not_reached = || {
+        failed(
+            Reason::Unspecified,
+            "the server is not reached",
+            String::new(),
+        )
+    };
+    let Some(caller) = reached.caller else {
+        return not_reached();
+    };
+    let has = reached.list.is_some_and(|list| {
+        list.left_out > 0 || list.tools.iter().any(|tool| tool.name == request.tool)
+    });
+    if !has {
+        return failed(Reason::NoTool, "the server has no such tool", String::new());
+    }
+    let halted = async move {
+        // The sender goes only with the whole of what is kept of the call.
+        let _ = stop.wait_for(Option::is_some).await;
+        stop
+    };
+    let mut why = Why::Stopped;
+    let cancel = async {
+        let stop = halted.await;
+        why = stop.borrow().unwrap_or(Why::Stopped);
+    };
+    let until = Instant::now() + within;
+    match timeout_at(until, caller.call(request.tool, arguments, cancel)).await {
+        Err(_) => End::new(
+            Outcome::Unknown,
+            Why::NoAnswer,
+            "the server gave no answer in time",
+        ),
+        Ok(None) => stopped(why, true),
+        Ok(Some(Ok(answer))) => End::done(CallEnd::encode(&answer)),
+        Ok(Some(Err(Failed::NotSent))) => not_reached(),
+        Ok(Some(Err(Failed::Refused {
+            reason,
+            message,
+            asked,
+        }))) => failed(reason, message, asked),
+        Ok(Some(Err(Failed::Unknown(message)))) => {
+            End::new(Outcome::Unknown, Why::Unspecified, message)
+        }
+    }
+}
+
+struct Part {
+    unit: String,
+    settings: Settings,
+    reporter: Reporter,
+    reached: Reached,
+    calls: Calls,
+    /// The registration was sent, and answered.
+    registered: bool,
+    numbered: bool,
+    sequence: u64,
+    tasks: JoinSet<()>,
+}
+
+pub(crate) async fn serve(
+    mut connection: Connection,
+    server: Server,
+    unit: String,
+    settings: Settings,
+) -> Result<(), Error> {
+    let (told, mut reached) = watch::channel(Reached::default());
+    let mut following = JoinSet::new();
+    following.spawn(follow(server, settings.only_reads.clone(), told));
+    let mut part = Part {
+        unit,
+        settings,
+        reporter: connection.reporter(),
+        reached: Reached::default(),
+        calls: Arc::default(),
+        registered: false,
+        numbered: false,
+        sequence: 0,
+        tasks: JoinSet::new(),
+    };
+    loop {
+        tokio::select! {
+            event = connection.next() => part.take(event?, &mut connection).await?,
+            Ok(()) = reached.changed() => {
+                let now = reached.borrow_and_update().clone();
+                part.update(now, &mut connection).await?;
+            }
+        }
+        while part.tasks.try_join_next().is_some() {}
+    }
+}
+
+impl Part {
+    async fn register(&mut self, connection: &mut Connection) -> Result<(), Error> {
+        let values = Values {
+            server: self.reached.server.clone(),
+            call_timeout_ms: self
+                .settings
+                .call_timeout
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX),
+        };
+        let offer = Offer {
+            number: DEVICE,
+            name: "tools".to_owned(),
+            kind: tools::KIND.to_owned(),
+            values: values.encode(),
+            limits: Limits {
+                max_open_actions: MAX_CALLS,
+                ..Limits::default()
+            },
+            ..Offer::default()
+        };
+        let unit = Unit {
+            name: self.unit.clone(),
+            reach: Reach::Elsewhere,
+            devices: vec![offer],
+            ..Unit::default()
+        };
+        connection.register(unit).await?;
+        self.registered = true;
+        Ok(())
+    }
+
+    async fn update(&mut self, now: Reached, connection: &mut Connection) -> Result<(), Error> {
+        let was = self.reached.caller.is_some();
+        let is = now.caller.is_some();
+        self.reached = now;
+        if !self.registered {
+            if is {
+                self.register(connection).await?;
+            }
+        } else if self.numbered {
+            if was != is {
+                self.state().await?;
+            }
+            if is {
+                self.publish(connection).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn state(&mut self) -> Result<(), Error> {
+        let state = match self.reached.caller {
+            Some(_) => State::Ready,
+            None => State::Away,
+        };
+        self.reporter.state(&[DEVICE], state).await?;
+        Ok(())
+    }
+
+    async fn publish(&mut self, connection: &Connection) -> Result<(), Error> {
+        let Some(list) = &self.reached.list else {
+            return Ok(());
+        };
+        self.sequence += 1;
+        let piece = Observation::new(
+            DEVICE,
+            tools::LIST,
+            self.sequence,
+            connection.now(),
+            list.encode(),
+        );
+        self.reporter.observe(piece).await?;
+        Ok(())
+    }
+
+    async fn take(&mut self, event: Event, connection: &mut Connection) -> Result<(), Error> {
+        match event {
+            Event::Registered { .. } => {
+                self.numbered = true;
+                if self.reached.caller.is_none() {
+                    self.state().await?;
+                }
+                self.publish(connection).await?;
+            }
+            Event::Refused { reason, .. } => eprintln!("the core refused the unit: {reason}"),
+            Event::TakenOut { .. } => {
+                (self.registered, self.numbered) = (false, false);
+                if self.reached.caller.is_some() {
+                    self.register(connection).await?;
+                }
+            }
+            Event::Act(action) => {
+                let left = action.start_before.since(connection.now());
+                self.act(action, Instant::now() + left);
+            }
+            Event::Stop { sending, why } => {
+                let why = match why {
+                    Why::Halt => Why::Halt,
+                    _ => Why::Stopped,
+                };
+                if let Some(kept) = locked(&self.calls).get(&sending) {
+                    kept.stop.send_replace(Some(why));
+                }
+            }
+            Event::Halt { epoch } => {
+                let mut unsure = BTreeMap::new();
+                for (name, kept) in locked(&self.calls).iter() {
+                    if kept.end.is_none() {
+                        kept.stop.send_replace(Some(Why::Halt));
+                        if !kept.forgotten {
+                            let reason = "the server was told to cancel the call";
+                            unsure.insert(name.key().clone(), reason.to_owned());
+                        }
+                    }
+                }
+                let actions = unsure.into_iter().collect();
+                connection.stopped(epoch, Unsure { actions }).await?;
+            }
+            // A call that runs goes on. One that was sent before the release is not started,
+            // which the SDK sees to.
+            Event::Release { epoch, .. } => connection.stopped(epoch, Unsure::default()).await?,
+            Event::Ask { sending, .. } => self.answer(sending),
+            Event::Forget { unit, keys } => self.forget(unit, keys),
+            Event::Erase { unit, origin } => self.erase(unit, origin),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Starts the call of an action. A call that runs does not hold up the next one.
+    fn act(&mut self, action: Action, before: Instant) {
+        let sending = action.sending;
+        let request = (action.device == DEVICE && action.action == tools::CALL)
+            .then(|| Call::decode(&action.arguments).ok())
+            .flatten();
+        let reporter = self.reporter.clone();
+        let Some(request) = request else {
+            self.tasks.spawn(async move {
+                let message = "the arguments cannot be read";
+                let _ = reporter.not_started(&sending, Why::Invalid, message).await;
+            });
+            return;
+        };
+        let name = sending.clone();
+        let (stop, stopping) = watch::channel(None);
+        {
+            let mut calls = locked(&self.calls);
+            // The same sending again: its end comes once.
+            if calls.contains_key(&name) {
+                return;
+            }
+            let kept = Kept {
+                stop,
+                end: None,
+                forgotten: false,
+            };
+            calls.insert(name.clone(), kept);
+        }
+        let (reached, calls) = (self.reached.clone(), self.calls.clone());
+        let within = self.settings.call_timeout;
+        self.tasks.spawn(async move {
+            if Instant::now() > before {
+                locked(&calls).remove(&name);
+                let _ = reporter.not_started(&sending, Why::Unspecified, "").await;
+                return;
+            }
+            let end = call(reached, request, within, stopping).await;
+            {
+                let mut calls = locked(&calls);
+                match calls.get_mut(&name) {
+                    Some(kept) if !kept.forgotten => kept.end = Some(end.clone()),
+                    _ => {
+                        calls.remove(&name);
+                        return;
+                    }
+                }
+            }
+            if let Err(error) = reporter.ended(&sending, end).await {
+                eprintln!("the end of a call could not be told: {error}");
+            }
+        });
+    }
+
+    /// Says what is known of an open sending. Nothing is kept across a start of the part, so a
+    /// sending from before it is unknown.
+    fn answer(&mut self, sending: Sending) {
+        let kept = locked(&self.calls)
+            .get(&sending)
+            .map(|kept| kept.end.clone());
+        let reporter = self.reporter.clone();
+        self.tasks.spawn(async move {
+            let _ = match kept {
+                Some(None) => reporter.running(&sending, Vec::new().into()).await,
+                Some(Some(end)) => reporter.ended(&sending, end).await,
+                None => {
+                    let end = End::new(Outcome::Unknown, Why::Unspecified, "");
+                    reporter.ended(&sending, end).await
+                }
+            };
+        });
+    }
+
+    fn forget(&mut self, unit: String, keys: Vec<Key>) {
+        let gone: HashSet<&Key> = keys.iter().collect();
+        locked(&self.calls).retain(|name, kept| {
+            if !gone.contains(name.key()) {
+                return true;
+            }
+            // A halt still has to break off what runs.
+            kept.forgotten = true;
+            kept.end.is_none()
+        });
+        let reporter = self.reporter.clone();
+        self.tasks.spawn(async move {
+            let _ = reporter.forgotten(&unit, &keys).await;
+        });
+    }
+
+    /// Breaks off the calls of a conversation that was forgotten, and once they have ended lets go
+    /// of all that was kept of it. Until then a halt names them.
+    fn erase(&mut self, unit: String, origin: Origin) {
+        for (name, kept) in locked(&self.calls).iter() {
+            if origin.made(name.key()) && kept.end.is_none() {
+                kept.stop.send_replace(Some(Why::Stopped));
+            }
+        }
+        let (reporter, calls) = (self.reporter.clone(), self.calls.clone());
+        self.tasks.spawn(async move {
+            loop {
+                let busy = locked(&calls)
+                    .iter()
+                    .any(|(name, kept)| origin.made(name.key()) && kept.end.is_none());
+                if !busy {
+                    break;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+            locked(&calls).retain(|name, _| !origin.made(name.key()));
+            let _ = reporter.erased(&unit, &origin).await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, BufRead, BufReader, Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    use adam_sdk::given::{Given, Value};
+    use serde_json::json;
+
+    use super::*;
+
+    /// Answers one request. A call takes 3 seconds, and a server that is `busy` answers no list
+    /// while one runs.
+    fn answer(stream: TcpStream, busy: bool, running: &AtomicUsize) -> io::Result<()> {
+        let mut reader = BufReader::new(stream);
+        let mut head = String::new();
+        while reader.read_line(&mut head)? > 2 {}
+        let length = head
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: ")?.parse().ok())
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let result = match request["method"].as_str().unwrap_or_default() {
+            "initialize" => Some(json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fake", "version": "1"},
+            })),
+            "tools/list" => {
+                while busy && running.load(Ordering::SeqCst) > 0 {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Some(json!({"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}))
+            }
+            "tools/call" => {
+                running.fetch_add(1, Ordering::SeqCst);
+                thread::sleep(Duration::from_secs(3));
+                running.fetch_sub(1, Ordering::SeqCst);
+                Some(json!({"content": [{"type": "text", "text": "x"}]}))
+            }
+            _ => None,
+        };
+        let (status, said) = match result {
+            Some(result) => {
+                let said = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                ("200 OK", said.to_string())
+            }
+            None if request["method"] == "server/discover" => ("404 Not Found", String::new()),
+            None if request["id"].is_null() => ("202 Accepted", String::new()),
+            None => ("405 Method Not Allowed", String::new()),
+        };
+        write!(
+            reader.into_inner(),
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+             connection: close\r\n\r\n{said}",
+            said.len()
+        )
+    }
+
+    fn served(busy: bool) -> io::Result<SocketAddr> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let running = Arc::new(AtomicUsize::new(0));
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let running = running.clone();
+                thread::spawn(move || answer(stream, busy, &running));
+            }
+        });
+        Ok(address)
+    }
+
+    /// Makes so many calls at once and returns how many were done.
+    async fn done(busy: bool, calls: usize) -> Option<usize> {
+        let url = Value::Text(format!("http://{}", served(busy).ok()?));
+        let given = Given {
+            settings: [("url".to_owned(), url)].into(),
+            ..Given::default()
+        };
+        let server = Server::new(&Settings::read(&given).ok()?).ok()?;
+        let (told, mut reached) = watch::channel(Reached::default());
+        let mut work = JoinSet::new();
+        work.spawn(follow(server, Vec::new(), told));
+        let now = reached
+            .wait_for(|now| now.caller.is_some())
+            .await
+            .ok()?
+            .clone();
+        let mut all = JoinSet::new();
+        for _ in 0..calls {
+            let now = now.clone();
+            all.spawn(async move {
+                let (_stop, stopping) = watch::channel(None);
+                let request = Call {
+                    tool: "echo".to_owned(),
+                    arguments: "{}".to_owned(),
+                };
+                let within = Duration::from_secs(20);
+                call(now, request, within, stopping).await.outcome == Outcome::Done
+            });
+        }
+        let ends = all.join_all().await;
+        Some(ends.into_iter().filter(|done| *done).count())
+    }
+
+    #[tokio::test]
+    async fn a_list_that_is_not_answered_does_not_break_off_a_call() {
+        assert_eq!(done(true, 1).await, Some(1));
+    }
+
+    #[tokio::test]
+    async fn calls_do_not_keep_the_list_from_being_asked_for() {
+        assert_eq!(done(false, 20).await, Some(20));
+    }
+}
