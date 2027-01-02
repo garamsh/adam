@@ -1751,6 +1751,12 @@ fn the_program_keeps_itself_to_itself() {
         core.split_whitespace().take(2).collect::<Vec<_>>(),
         ["0", "0"]
     );
+    // What it makes, and what it starts makes, opens to its user alone unless it says otherwise.
+    let status = fs::read_to_string(root.join("status")).expect("read");
+    assert!(
+        status.lines().any(|line| line == "Umask:\t0077"),
+        "{status}"
+    );
     let folder = body.path("bodies/b");
     for socket in [
         folder.join("launcher.sock"),
