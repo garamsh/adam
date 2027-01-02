@@ -41,7 +41,7 @@ message Spec {
 
 // The host, to the new core.
 message Host {
-  // The part that what the host says goes to. Empty: the only part that names a key.
+  // The part that what the host says goes to. Empty: the only part that remembers.
   string to = 1;
   // The sources whose texts may be an instruction, such as `person`.
   repeated string trusted_sources = 2;

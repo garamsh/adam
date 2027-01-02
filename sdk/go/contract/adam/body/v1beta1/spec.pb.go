@@ -162,7 +162,7 @@ func (x *Spec) GetHost() *Host {
 // The host, to the new core.
 type Host struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The part that what the host says goes to. Empty: the only part that names a key.
+	// The part that what the host says goes to. Empty: the only part that remembers.
 	To string `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
 	// The sources whose texts may be an instruction, such as `person`.
 	TrustedSources []string `protobuf:"bytes,2,rep,name=trusted_sources,json=trustedSources,proto3" json:"trusted_sources,omitempty"`
