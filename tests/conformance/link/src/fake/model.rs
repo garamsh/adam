@@ -282,7 +282,13 @@ fn answer(request: &Value, trouble: Option<Trouble>) -> String {
     let (calls, id, stop) = match trouble {
         Some(Trouble::CutOff) => (vec![run_of(CUT_SCRIPT)], CUT, "max_tokens"),
         _ => {
-            let calls = asked(request);
+            // No model calls a tool that it was not given: a request with none, as for a summary,
+            // is answered with a text, whatever lines it quotes.
+            let tools = request["tools"].as_array();
+            let calls = match tools.is_some_and(|tools| !tools.is_empty()) {
+                true => asked(request),
+                false => Vec::new(),
+            };
             let stop = if calls.is_empty() {
                 "end_turn"
             } else {
