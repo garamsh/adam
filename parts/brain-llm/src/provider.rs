@@ -1,6 +1,11 @@
 //! The way to a model's API. The brain calls [`Provider`]; what stands behind it speaks to one
 //! provider's API and asks nothing again by itself.
 
+pub mod address;
+pub mod anthropic;
+pub mod door;
+pub mod retry;
+
 use std::future::Future;
 use std::time::Duration;
 

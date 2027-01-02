@@ -24,7 +24,18 @@ name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
  "adam-sdk",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
