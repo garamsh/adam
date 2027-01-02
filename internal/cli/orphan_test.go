@@ -40,6 +40,7 @@ func (m *machine) runAndKill() {
 	})
 	require.Eventually(m.t, func() bool { return strings.Contains(stderr.String(), "runs with revision") },
 		30*time.Second, 10*time.Millisecond, "the body did not start: %s", &stderr)
+	m.awaitBothStarts()
 	require.NoError(m.t, cmd.Process.Kill())
 	_ = cmd.Wait()
 }

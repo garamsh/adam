@@ -489,7 +489,7 @@ impl Part {
 mod tests {
     use std::io::{self, BufRead, BufReader, Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
 
     use adam_sdk::given::{Given, Value};
@@ -548,12 +548,16 @@ mod tests {
         )
     }
 
-    fn served(busy: bool) -> io::Result<SocketAddr> {
+    /// A server that drops every connection while `gone` is set.
+    fn served(busy: bool, gone: Arc<AtomicBool>) -> io::Result<SocketAddr> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
         let running = Arc::new(AtomicUsize::new(0));
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                if gone.load(Ordering::SeqCst) {
+                    continue;
+                }
                 let running = running.clone();
                 thread::spawn(move || answer(stream, busy, &running));
             }
@@ -561,9 +565,12 @@ mod tests {
         Ok(address)
     }
 
-    /// Makes so many calls at once and returns how many were done.
-    async fn done(busy: bool, calls: usize) -> Option<usize> {
-        let url = Value::Text(format!("http://{}", served(busy).ok()?));
+    /// Follows the server until it is reached.
+    async fn followed(
+        busy: bool,
+        gone: Arc<AtomicBool>,
+    ) -> Option<(watch::Receiver<Reached>, JoinSet<()>)> {
+        let url = Value::Text(format!("http://{}", served(busy, gone).ok()?));
         let given = Given {
             settings: [("url".to_owned(), url)].into(),
             ..Given::default()
@@ -572,22 +579,28 @@ mod tests {
         let (told, mut reached) = watch::channel(Reached::default());
         let mut work = JoinSet::new();
         work.spawn(follow(server, Vec::new(), told));
-        let now = reached
-            .wait_for(|now| now.caller.is_some())
-            .await
-            .ok()?
-            .clone();
+        reached.wait_for(|now| now.caller.is_some()).await.ok()?;
+        Some((reached, work))
+    }
+
+    async fn called(now: Reached, within: Duration) -> End {
+        let (_stop, stopping) = watch::channel(None);
+        let request = Call {
+            tool: "echo".to_owned(),
+            arguments: "{}".to_owned(),
+        };
+        call(now, request, within, stopping).await
+    }
+
+    /// Makes so many calls at once and returns how many were done.
+    async fn done(busy: bool, calls: usize) -> Option<usize> {
+        let (reached, _work) = followed(busy, Arc::default()).await?;
+        let now = reached.borrow().clone();
         let mut all = JoinSet::new();
         for _ in 0..calls {
             let now = now.clone();
             all.spawn(async move {
-                let (_stop, stopping) = watch::channel(None);
-                let request = Call {
-                    tool: "echo".to_owned(),
-                    arguments: "{}".to_owned(),
-                };
-                let within = Duration::from_secs(20);
-                call(now, request, within, stopping).await.outcome == Outcome::Done
+                called(now, Duration::from_secs(20)).await.outcome == Outcome::Done
             });
         }
         let ends = all.join_all().await;
@@ -602,5 +615,29 @@ mod tests {
     #[tokio::test]
     async fn calls_do_not_keep_the_list_from_being_asked_for() {
         assert_eq!(done(false, 20).await, Some(20));
+    }
+
+    #[tokio::test]
+    async fn no_answer_in_time_is_unknown() {
+        let Some((reached, _work)) = followed(false, Arc::default()).await else {
+            panic!("the server is not reached");
+        };
+        let now = reached.borrow().clone();
+        let end = called(now, Duration::from_millis(200)).await;
+        assert_eq!((end.outcome, end.why), (Outcome::Unknown, Why::NoAnswer));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_goes_away_is_tried_again() {
+        let gone = Arc::new(AtomicBool::new(false));
+        let Some((mut reached, _work)) = followed(false, gone.clone()).await else {
+            panic!("the server is not reached");
+        };
+        for away in [true, false] {
+            gone.store(away, Ordering::SeqCst);
+            let told = reached.wait_for(|now| now.caller.is_none() == away);
+            let told = timeout(Duration::from_secs(20), told).await;
+            assert!(matches!(told, Ok(Ok(_))), "away: {away}");
+        }
     }
 }

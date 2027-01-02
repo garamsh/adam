@@ -567,7 +567,8 @@ mod tests {
     use rmcp::service::ServiceError;
 
     use super::{
-        Failed, Fit, HashSet, MAX_ANSWER, MAX_LIST, Server, ToolList, meaning, status, trim,
+        Failed, Fit, HashSet, MAX_ANSWER, MAX_LIST, Server, ServerResult, ToolList, answered,
+        meaning, status, trim,
     };
     use crate::Settings;
 
@@ -638,6 +639,46 @@ mod tests {
         };
         trim(&mut end);
         assert_eq!(end.parts, [Part::Text("before".to_owned())]);
+    }
+
+    fn result(result: serde_json::Value) -> Option<ServerResult> {
+        serde_json::from_value(result).ok()
+    }
+
+    #[test]
+    fn what_is_no_text_is_carried_as_it_is() {
+        let went = result(serde_json::json!({"content": [
+            {"type": "image", "mimeType": "image/png", "data": "AAE="},
+            {"type": "resource_link", "uri": "file:///a", "name": "a"},
+        ]}))
+        .map(answered);
+        let expected = [
+            Part::Data {
+                media_type: "image/png".to_owned(),
+                bytes: vec![0, 1].into(),
+            },
+            Part::Link("file:///a".to_owned()),
+        ];
+        assert!(
+            matches!(&went, Some(Ok(end)) if end.parts == expected),
+            "{went:?}"
+        );
+    }
+
+    #[test]
+    fn a_request_for_input_fails_the_call() {
+        let asked = serde_json::json!({"resultType": "input_required", "requestState": "s"});
+        let went = result(asked).map(answered);
+        assert!(
+            matches!(
+                &went,
+                Some(Err(Failed::Refused {
+                    reason: Reason::Asked,
+                    ..
+                }))
+            ),
+            "{went:?}"
+        );
     }
 
     #[test]
