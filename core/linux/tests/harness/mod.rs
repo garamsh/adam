@@ -66,6 +66,39 @@ fn takes(path: &Path) -> u64 {
     256 + found.blocks() * 512 + if found.is_dir() { below } else { 0 }
 }
 
+/// Writes the rows and the bytes of each table of the core's database, as a copy of its files
+/// holds them.
+fn tables(body: &Path, report: &mut String) -> Result<(), Box<dyn std::error::Error>> {
+    let copy = tempfile::tempdir()?;
+    for file in ["core.db", "core.db-wal"] {
+        if body.join(file).exists() {
+            fs::copy(body.join(file), copy.path().join(file))?;
+        }
+    }
+    let database = rusqlite::Connection::open(copy.path().join("core.db"))?;
+    for pragma in ["page_count", "freelist_count"] {
+        let pages: i64 = database.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?;
+        writeln!(report, "database {pragma}: {pages}")?;
+    }
+    let names = |sql: &str| -> Result<Vec<String>, rusqlite::Error> {
+        let mut select = database.prepare(sql)?;
+        select.query_map([], |row| row.get(0))?.collect()
+    };
+    for table in names("SELECT name FROM sqlite_schema WHERE type = 'table'")? {
+        let columns = names(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+        let bytes = columns
+            .iter()
+            .map(|column| format!("ifnull(length(\"{column}\"), 0)"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let sql = format!("SELECT count(*), CAST(total({bytes}) AS INTEGER) FROM \"{table}\"");
+        let (rows, bytes): (i64, i64) =
+            database.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        writeln!(report, "table {table}: {rows} rows, {bytes} bytes")?;
+    }
+    Ok(())
+}
+
 fn programs() -> PathBuf {
     let core = Path::new(env!("CARGO_BIN_EXE_adam-core-linux"));
     core.parent().unwrap().to_owned()
@@ -781,25 +814,55 @@ impl Body {
         self.client = client_of(&body);
     }
 
-    /// The resident memory in KiB and the open files of all processes of the body.
-    pub fn memory_and_files(&self) -> (u64, u64) {
+    /// Every process of the body: its name, its resident memory in KiB and its open files.
+    fn processes(&self) -> Vec<(String, u64, u64)> {
         let mut all = vec![self.core.0.id(), self.launcher.0.id()];
         for of in [self.launcher.0.id(), self.core.0.id()] {
             all.extend(below(of).into_iter().map(|(id, _)| id.cast_unsigned()));
         }
         all.sort_unstable();
         all.dedup();
-        let (mut memory, mut files) = (0, 0);
-        for id in all {
+        let one = |id: u32| {
             let folder = Path::new("/proc").join(id.to_string());
+            let name = fs::read_to_string(folder.join("comm")).unwrap_or_default();
             let status = fs::read_to_string(folder.join("status")).unwrap_or_default();
             let resident = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
-            memory += resident
+            let memory = resident
                 .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
                 .unwrap_or(0);
-            files += fs::read_dir(folder.join("fd")).map_or(0, |all| all.count() as u64);
+            let files = fs::read_dir(folder.join("fd")).map_or(0, |all| all.count() as u64);
+            (name.trim().to_owned(), memory, files)
+        };
+        all.into_iter().map(one).collect()
+    }
+
+    /// The resident memory in KiB and the open files of all processes of the body.
+    pub fn memory_and_files(&self) -> (u64, u64) {
+        let all = self.processes().into_iter();
+        all.fold((0, 0), |sum, one| (sum.0 + one.1, sum.1 + one.2))
+    }
+
+    /// What the body takes now, part by part, for who looks for what grows.
+    pub fn report(&self) -> String {
+        let mut report = String::new();
+        let mut processes = self.processes();
+        processes.sort();
+        for (name, memory, files) in processes {
+            let _ = writeln!(report, "process {name}: {memory} KiB, {files} files");
         }
-        (memory, files)
+        let body = self.folder.path().join("body");
+        for place in [body.clone(), body.join("launcher")] {
+            for entry in fs::read_dir(place).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let name = path.strip_prefix(&body).unwrap().display();
+                let length = entry.metadata().map_or(0, |found| found.len());
+                let _ = writeln!(report, "disk {name}: {} taken, {length} long", takes(&path));
+            }
+        }
+        if let Err(error) = tables(&body, &mut report) {
+            let _ = writeln!(report, "the database cannot be read now: {error}");
+        }
+        report
     }
 
     /// The blocks and the inodes, in bytes, that `place` of the body's folder takes.
@@ -858,13 +921,22 @@ impl Body {
     }
 
     /// The events from the first one on, up to the one that `is_last` says.
-    pub async fn read_until(&mut self, mut is_last: impl FnMut(&Data) -> bool) -> Vec<Data> {
+    pub async fn read_until(&mut self, is_last: impl FnMut(&Data) -> bool) -> Vec<Data> {
+        self.read_on(&mut 0, is_last).await
+    }
+
+    /// The events past `after`, up to the one that `is_last` says. `after` is then at that one, so
+    /// that who reads many times reads each once.
+    pub async fn read_on(
+        &mut self,
+        after: &mut u64,
+        mut is_last: impl FnMut(&Data) -> bool,
+    ) -> Vec<Data> {
         let mut seen = Vec::new();
-        let mut after = 0;
         let reading = async {
             loop {
                 let request = ReadEventsRequest {
-                    after,
+                    after: *after,
                     types: Vec::new(),
                 };
                 let opened = self.ask(|mut client| {
@@ -887,13 +959,13 @@ impl Body {
                     let event = match next.message {
                         Some(Read::Event(event)) => event,
                         Some(Read::Expired(expired)) => {
-                            after = expired.after;
+                            *after = expired.after;
                             continue;
                         }
                         None => panic!("{next:?}"),
                     };
                     println!("event: {:?}", event.data);
-                    after = event.id;
+                    *after = event.id;
                     let data = event.data.unwrap();
                     let last = is_last(&data);
                     seen.push(data);

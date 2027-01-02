@@ -1009,12 +1009,13 @@ async fn a_long_run() {
     let mut body = Body::start_keeping(keep).await;
     let (from, mut restarted) = (Instant::now(), Instant::now());
     let mut samples: [Vec<u64>; 5] = Default::default();
-    let mut number = 0;
+    let (mut number, mut after) = (0, 0);
+    let mut reported = Instant::now();
     while from.elapsed() < length {
         number += 1;
         let said = format!("run printf %s {number} > /work/number");
         body.say(&format!("long{number}"), &said).await;
-        body.read_until(|data| {
+        body.read_on(&mut after, |data| {
             matches!(data, Data::Said(said)
                 if said.say.iter().any(|say| say.answers.contains(&number)))
         })
@@ -1031,6 +1032,14 @@ async fn a_long_run() {
         for (all, one) in samples.iter_mut().zip(sample) {
             all.push(one);
         }
+        if reported.elapsed() > length / 48 {
+            reported = Instant::now();
+            let after = from.elapsed().as_secs();
+            println!(
+                "-- report after {after} s and {number} commands\n{}",
+                body.report()
+            );
+        }
         // The pace of a person or a bot.
         tokio::time::sleep(Duration::from_secs(1)).await;
         if restarted.elapsed() > between {
@@ -1045,9 +1054,14 @@ async fn a_long_run() {
         "kept of commands",
         "journal",
     ];
+    // Each is measured before one fails.
+    let mut grows = Vec::new();
     for (name, samples) in names.iter().zip(&samples) {
         println!("{name}, {} samples", samples.len());
-        assert!(levels_off(samples), "{name}: {samples:?}");
+        if !levels_off(samples) {
+            grows.push(*name);
+        }
     }
+    assert!(grows.is_empty(), "grows: {grows:?}");
     body.end().await;
 }
