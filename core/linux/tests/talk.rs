@@ -9,7 +9,7 @@
 mod package;
 
 use std::fs::File;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
@@ -556,5 +556,26 @@ async fn a_core_that_ended_right_after_a_spec_takes_out_what_it_drops() {
     };
     let waited = tokio::time::timeout(Duration::from_secs(5), told).await;
     assert_eq!(waited.unwrap(), "desk");
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_way_that_comes_after_the_spec_dropped_its_part_is_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    let (core, mut client) = Core::start(folder.path()).await;
+    let spec = Spec {
+        name: "demo".to_owned(),
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 0,
+    };
+    client.configure(configure).await.unwrap();
+
+    // It was asked for before the spec.
+    let (mut way, _urgent) = core.part("mind", true);
+    // Its end, and not a wait that ran out.
+    assert_eq!(way.read(&mut [0]).unwrap(), 0);
     core.end().await;
 }
