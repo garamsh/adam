@@ -338,7 +338,11 @@ dependencies = [
 name = "adam-mica-link"
 version = "0.0.0"
 dependencies = [
+ "adam-box",
+ "adam-conformance",
  "adam-conformance-link",
+ "adam-contract 0.0.0",
+ "adam-core-linux",
  "adam-link",
  "adam-mica-link",
  "adam-sdk",
@@ -351,13 +355,18 @@ dependencies = [
  "nix",
  "prost",
  "prost-types",
+ "rcgen",
  "reqwest",
+ "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
+ "tonic",
  "url",
 ]
 

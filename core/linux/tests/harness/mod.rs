@@ -42,7 +42,7 @@ const TEXT: &[u8] = include_bytes!("../../../../contract/kinds/packages/text.v1b
 const COMMAND: &[u8] = include_bytes!("../../../../contract/kinds/packages/command.v1beta2.binpb");
 const FILES: &[u8] = include_bytes!("../../../../contract/kinds/packages/files.v1beta2.binpb");
 const TOOL_HOST: &str = "tools.test";
-const NODE_HOST: &str = "node.test";
+const FAR_HOST: &str = "far.test";
 const TOOLS: &[u8] = include_bytes!("../../../../contract/kinds/packages/tools.v1alpha2.binpb");
 
 /// Ends what it started, by its number alone.
@@ -99,9 +99,12 @@ fn tables(body: &Path, report: &mut String) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+/// The folder of the built programs, which a test of any package is built somewhere below.
 fn programs() -> PathBuf {
-    let core = Path::new(env!("CARGO_BIN_EXE_adam-core-linux"));
-    core.parent().unwrap().to_owned()
+    let test = std::env::current_exe().unwrap();
+    let mut above = test.ancestors();
+    let built = above.find(|folder| folder.join("adam-launcher").is_file());
+    built.expect("the launcher is built").to_owned()
 }
 
 fn program(name: &str) -> Program {
@@ -147,7 +150,7 @@ struct Forwarder {
 }
 
 impl Forwarder {
-    /// Carries port 8443 to the socket `socket` in `folder`, 8444 to `tools` there, and 8445 to `node`.
+    /// Carries port 8443 to the socket `socket` in `folder`, 8444 to `tools` there, and 8445 to `far`.
     fn start(folder: &Path) -> Self {
         let program = folder.join("forward");
         let built = Command::new("go")
@@ -184,7 +187,7 @@ impl Forwarder {
                 "/forward",
                 ":8443=/reach/socket",
                 ":8444=/reach/tools",
-                ":8445=/reach/node",
+                ":8445=/reach/far",
             ],
         );
         Self { id, image }
@@ -280,9 +283,21 @@ fn with_secret(name: &str, server: &str) -> Contents {
     }
 }
 
-/// The computer of the body: a box of this machine, or one that the MICA connection reaches at the
-/// node API `node`.
-fn spec(work: &Path, model: &str, tools: Option<&str>, node: Option<&str>) -> Spec {
+/// A computer that is no box of this machine: a part reaches a server, which runs the commands in the work folder.
+#[derive(Clone, Copy)]
+pub struct Far {
+    /// The program of the part.
+    pub part: &'static str,
+    /// The program of the server, below the folder of the built programs. It takes the work folder and prints its URL.
+    pub server: &'static str,
+    /// The token that the server takes.
+    pub token: &'static str,
+    /// What the part is set to beside the `url`, the `secret` and the `folder`.
+    pub settings: &'static [(&'static str, &'static str)],
+}
+
+/// The computer of the body: a box of this machine, or the one `far` of the server at an address.
+fn spec(work: &Path, model: &str, tools: Option<&str>, far: Option<(Far, &str)>) -> Spec {
     let plugin = |name: &str, binary: &str| Plugin {
         name: name.to_owned(),
         program: Some(program(binary)),
@@ -300,19 +315,23 @@ fn spec(work: &Path, model: &str, tools: Option<&str>, node: Option<&str>) -> Sp
         }),
         ..plugin("shell", "adam-sandbox")
     };
-    let shell = match node {
+    let shell = match far {
         None => shell,
-        Some(node) => Plugin {
-            settings: Some(object([
-                ("url", text(&format!("https://{node}"))),
-                ("namespace", text("team")),
-                ("sandbox", text("computer")),
-                ("secret", text("node")),
+        Some((far, address)) => {
+            let mut settings = object([
+                ("url", text(&format!("https://{address}"))),
+                ("secret", text("far")),
                 ("folder", text(work.to_str().unwrap())),
-            ])),
-            r#box: Some(with_secret("node", node)),
-            ..plugin("shell", "adam-mica-link")
-        },
+            ]);
+            for (name, value) in far.settings {
+                settings.fields.insert((*name).to_owned(), text(value));
+            }
+            Plugin {
+                settings: Some(settings),
+                r#box: Some(with_secret("far", address)),
+                ..plugin("shell", far.part)
+            }
+        }
     };
     let mind = Plugin {
         remembers: true,
@@ -408,24 +427,24 @@ fn below(of: u32) -> Vec<(i32, String)> {
     names
 }
 
-/// The fake of MICA's node API with its computer in `folder`, and the address that it serves.
-fn start_node(folder: &Path) -> (Process, String) {
-    let mut node = Command::new(programs().join("examples/fake-node"))
+/// The server of `far` with its computer in `folder`, and the address that it serves.
+fn start_far(far: Far, folder: &Path) -> (Process, String) {
+    let mut server = Command::new(programs().join(far.server))
         .arg(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("the example fake-node of parts/mica is built");
+        .unwrap_or_else(|_| panic!("{} is built", far.server));
     let mut url = String::new();
-    BufReader::new(node.stdout.take().unwrap())
+    BufReader::new(server.stdout.take().unwrap())
         .read_line(&mut url)
         .unwrap();
     let address = url.trim().strip_prefix("http://").expect("its URL");
-    (Process(node), address.to_owned())
+    (Process(server), address.to_owned())
 }
 
 fn start_core(body: &Path) -> Process {
-    let core = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"))
+    let core = Command::new(programs().join("adam-core-linux"))
         .arg(body)
         .stdin(Stdio::null())
         .spawn()
@@ -478,11 +497,11 @@ fn logs(folder: &Path) {
 /// A body that runs, configured with its three parts. The fields are ended in the order they are written in: the core
 /// before the launcher.
 /// What the body reaches beside its model.
-#[derive(PartialEq)]
+#[derive(Clone, Copy)]
 enum Reached {
     Nothing,
     ToolServer,
-    Node,
+    Far(Far),
 }
 
 pub struct Body {
@@ -495,8 +514,8 @@ pub struct Body {
     // A folder for commands is no part of the folder that the body is in.
     work: TempDir,
     _reach: TempDir,
-    /// The fake of MICA's node API, for a body whose computer is the MICA connection's.
-    _node: Option<Process>,
+    /// The part and the server of a computer that is no box of this machine.
+    far: Option<(&'static str, Process)>,
     /// How often the program that has the stop point came to it.
     deaths: u32,
 }
@@ -523,10 +542,9 @@ impl Body {
         Self::build(&std::env::temp_dir(), stop, Reached::Nothing, None).await
     }
 
-    /// A body whose computer is the one that the MICA connection reaches, through a fake of the node
-    /// API that runs its commands on this machine, in the work folder.
-    pub async fn start_on_mica() -> Self {
-        let mut body = Self::build(&std::env::temp_dir(), None, Reached::Node, None).await;
+    /// A body whose computer is `far`.
+    pub async fn start_on(far: Far) -> Self {
+        let mut body = Self::build(&std::env::temp_dir(), None, Reached::Far(far), None).await;
         // A brain that is asked before the computer is there answers without it.
         body.read_until(|data| matches!(data, Data::Unit(unit) if unit.unit == "shell/shell"))
             .await;
@@ -540,17 +558,21 @@ impl Body {
         keep: Option<Duration>,
     ) -> Self {
         let folder = tempfile::tempdir_in(parent).unwrap();
-        // The MICA connection keeps nothing in a folder that is in memory, as /tmp may be.
+        // A part of a far computer may keep nothing in a folder that is in memory, as /tmp may be.
         let work = match reached {
-            Reached::Node => tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")),
+            Reached::Far(_) => tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")),
             Reached::Nothing | Reached::ToolServer => tempfile::tempdir(),
         };
         let work = work.unwrap();
         let body = folder.path().join("body");
         fs::DirBuilder::new().mode(0o700).create(&body).unwrap();
         fs::write(folder.path().join("key"), "not-a-key\n").unwrap();
-        // The token that the fake of the node API takes.
-        fs::write(folder.path().join("node-key"), "placeholder\n").unwrap();
+        // The token that the server of a far computer takes.
+        let token = match reached {
+            Reached::Far(far) => far.token,
+            Reached::Nothing | Reached::ToolServer => "none",
+        };
+        fs::write(folder.path().join("far-key"), format!("{token}\n")).unwrap();
 
         let reach = tempfile::tempdir().unwrap();
         // Readable by the container's user.
@@ -561,28 +583,35 @@ impl Body {
         let socket = reach.path().join("socket");
         secured(&socket, &ip, fake.address().to_owned());
         let model = format!("{ip}:8443");
-        let server = (reached == Reached::ToolServer).then(|| {
+        let server = matches!(reached, Reached::ToolServer).then(|| {
             let server = adam_conformance_link::server::serve().unwrap();
             secured(&reach.path().join("tools"), TOOL_HOST, server.to_string());
             format!("{TOOL_HOST}:8444")
         });
-        let node = (reached == Reached::Node).then(|| {
-            let (fake, address) = start_node(work.path());
-            secured(&reach.path().join("node"), NODE_HOST, address);
-            (fake, format!("{NODE_HOST}:8445"))
-        });
+        let far = match reached {
+            Reached::Far(far) => {
+                let (server, address) = start_far(far, work.path());
+                secured(&reach.path().join("far"), FAR_HOST, address);
+                Some((far, server, format!("{FAR_HOST}:8445")))
+            }
+            Reached::Nothing | Reached::ToolServer => None,
+        };
+
+        let (server_of_far, far_at) = far
+            .map(|(far, server, address)| ((far.part, server), (far, address)))
+            .unzip();
 
         // The launcher finds its sluice beside itself.
         let sluice = std::env::var("ADAM_SLUICE").expect("ADAM_SLUICE is the path of a sluice");
         let bin = folder.path().join("bin");
         fs::create_dir(&bin).unwrap();
         fs::copy(programs().join("adam-launcher"), bin.join("adam-launcher")).unwrap();
-        if reached == Reached::Nothing {
+        if matches!(reached, Reached::Nothing) {
             fs::copy(sluice, bin.join("sluice")).unwrap();
         } else {
             // A secret is for a name and for no address.
             let mut hosts = fs::read_to_string("/etc/hosts").unwrap();
-            writeln!(hosts, "\n{ip} {TOOL_HOST} {NODE_HOST}").unwrap();
+            writeln!(hosts, "\n{ip} {TOOL_HOST} {FAR_HOST}").unwrap();
             name_for_sluice(&bin, &sluice, &hosts);
         }
 
@@ -602,7 +631,6 @@ impl Body {
         let core = start_core(&body);
         // Connects at the first call, which waits until the core serves it.
         let client = client_of(&body);
-        let (node, node_at) = node.unzip();
         let mut this = Self {
             client,
             fake,
@@ -612,14 +640,16 @@ impl Body {
             folder,
             work,
             _reach: reach,
-            _node: node,
+            far: server_of_far,
             deaths: 0,
         };
         let mut spec = spec(
             this.work.path(),
             &model,
             server.as_deref(),
-            node_at.as_deref(),
+            far_at
+                .as_ref()
+                .map(|(far, address)| (*far, address.as_str())),
         );
         spec.events = keep.map(|keep| EventLimits {
             max_bytes: 0,
@@ -1150,7 +1180,6 @@ impl Body {
     /// one that is left takes up with the next launcher.
     pub async fn end(mut self) -> u32 {
         self.revive().await;
-        let this_computer = self._node.is_some();
         let launcher = self.launcher.0.id();
         let names = || {
             below(launcher)
@@ -1159,10 +1188,7 @@ impl Body {
                 .collect::<Vec<_>>()
         };
         // A launcher that came anew takes a moment to start them.
-        let computer = match this_computer {
-            false => "adam-sandbox",
-            true => "adam-mica-link",
-        };
+        let computer = self.far.as_ref().map_or("adam-sandbox", |(part, _)| part);
         let parts = ["adam-host", computer, "adam-brain-llm"];
         let all = async {
             while !parts
@@ -1229,14 +1255,14 @@ async fn start_launcher(folder: &Path) -> Process {
     let keep = fs::read_to_string(folder.join("keep-for")).ok();
     let keep = keep.map_or_else(String::new, |seconds| format!("--keep-for {seconds} "));
     let launch = format!(
-        "exec \"$0\" --dir \"$1\" {keep}--key model=3 --key notes=4 --key node=5 3<\"$2\" 4<\"$2\" 5<\"$3\""
+        "exec \"$0\" --dir \"$1\" {keep}--key model=3 --key notes=4 --key far=5 3<\"$2\" 4<\"$2\" 5<\"$3\""
     );
     let launcher = Command::new("sh")
         .args(["-c", &launch])
         .arg(folder.join("bin/adam-launcher"))
         .arg(folder.join("body"))
         .arg(folder.join("key"))
-        .arg(folder.join("node-key"))
+        .arg(folder.join("far-key"))
         .stdin(Stdio::null())
         .spawn()
         .unwrap();

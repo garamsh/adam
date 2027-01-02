@@ -211,6 +211,7 @@ test-first: fetch-sluice
 	cargo build --locked -p adam-launcher -p adam-brain-llm -p adam-sandbox -p adam-host -p adam-tools --features adam-launcher/stop-points,adam-sandbox/stop-points
 	cargo build --locked -p adam-mica-link --bin adam-mica-link --example fake-node
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --locked -p adam-core-linux --features stop-points --test first --test rows -- --ignored $(FIRST_ARGS)
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --locked -p adam-mica-link --test whole_body -- --ignored $(FIRST_ARGS)
 
 # The launcher stopped at each of its writes, which only a build with the stop points can be.
 test-rust-stops:
