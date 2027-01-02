@@ -147,6 +147,10 @@ fn main() {
             "lists_no_plugin_that_never_ran",
             lists_no_plugin_that_never_ran,
         ),
+        (
+            "a_box_s_way_out_is_its_body_s_sluice_and_has_no_secret",
+            a_box_s_way_out_is_its_body_s_sluice_and_has_no_secret,
+        ),
     ];
     let words: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
     let chosen = tests
@@ -1957,4 +1961,157 @@ fn lists_no_plugin_that_never_ran() {
     assert!(run.service.tells().is_empty());
     run.service.end_plugin(&end("p", "one", 0));
     body.ended(&mut run);
+}
+
+/// Whether a file below `folder` has `value` in it.
+fn on_disk(folder: &Path, value: &str) -> bool {
+    fs::read_dir(folder).expect("listed").any(|entry| {
+        let entry = entry.expect("listed");
+        let kind = entry.file_type().expect("a type");
+        if kind.is_dir() {
+            return on_disk(&entry.path(), value);
+        }
+        kind.is_file()
+            && fs::read(entry.path())
+                .is_ok_and(|content| content.windows(value.len()).any(|w| w == value.as_bytes()))
+    })
+}
+
+/// Two bodies with a real sluice, which `ADAM_SLUICE` names. Both name the same host, secret and
+/// placeholder, and each has its own value.
+fn a_box_s_way_out_is_its_body_s_sluice_and_has_no_secret() {
+    const SECRET_HOST: &str = "code.invalid:443";
+    const PLACEHOLDER: &str = "placeholder-0123456789";
+    let real = std::env::var_os("ADAM_SLUICE").expect("ADAM_SLUICE is the path of a sluice");
+    let body = Body::new();
+    let rules = || core::Box {
+        hosts: vec![SECRET_HOST.to_owned()],
+        secrets: vec![secret("token", SECRET_HOST, PLACEHOLDER)],
+        ..core::Box::default()
+    };
+    let program = body.program("connection", "exec sleep 300");
+    let start = |name: &str, value: &str| {
+        let folder = body.path("bodies").join(name);
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&folder)
+            .expect("made");
+        let gateway = Gateway::new(adam_sluice::Config {
+            program: PathBuf::from(&real),
+            folder: folder.join("sluice"),
+            every: None,
+        })
+        .expect("a gateway");
+        let value = zeroize::Zeroizing::new(value.into());
+        let mut run = body.launcher_changed(|config| {
+            config.folder = folder.clone();
+            config.gateway = Some(Rc::new(gateway));
+            config.secrets = [("token".to_owned(), value)].into();
+        });
+        let mut connection = plugin("connection", "one", program.clone());
+        connection.command_box = Some(core::Box {
+            folders: vec![core::Folder {
+                source: String::new(),
+                target: "/work".to_owned(),
+                writable: true,
+            }],
+            ..rules()
+        });
+        let sockets = body.start(&mut run, connection);
+        body.started(&mut run);
+        (run, sockets, folder)
+    };
+    let values = ["the-value-of-one-body", "the-value-of-the-other"];
+    let mut one = start("b", values[0]);
+    let mut two = start("c", values[1]);
+    let controls = [&one.2, &two.2].map(|folder| folder.join("sluice/control.sock"));
+    for control in &controls {
+        assert!(control.exists(), "{}", control.display());
+    }
+
+    // Where what is at the door of a box comes from.
+    const DOOR: &str = "grep ' /run/adam/gateway ' /proc/self/mountinfo | cut -d' ' -f4";
+    let (mut authorities, mut doors) = (Vec::new(), Vec::new());
+    for run in [&mut one, &mut two] {
+        // Patterns that do not find themselves in the command line of their grep. The host that
+        // is asked for is not one of the box's, so sluice itself answers and no network is needed.
+        let script = format!(
+            "env | grep ^ADAM_SECRET_
+             grep -rslI -e 'the-value-of-one-b[o]dy' -e 'the-value-of-the-o[t]her' \
+                 /proc/[0-9]*/environ /proc/[0-9]*/cmdline /run/adam /etc /home /work /tmp
+             grep -sqa 'placeholder-012345678[9]' /proc/[0-9]*/environ && echo found
+             grep -c 'PRIVATE K[E]Y' /run/adam/ca.pem
+             for f in {} {}; do test -e $f && echo SEEN $f; done
+             curl -s -o /dev/null -w '%{{http_connect}}\\n' https://other.invalid/
+             sha256sum < /run/adam/ca.pem
+             {DOOR}",
+            controls[0].display(),
+            controls[1].display(),
+        );
+        let path = run
+            .0
+            .service
+            .open_box(&command("looks", &script))
+            .expect("opened");
+        state_of(&body, &mut run.0, "looks");
+        let file = Path::new(&path).file_name().expect("a file");
+        let said = fs::read_to_string(run.2.join("launcher/outputs").join(file)).expect("read");
+        let lines: Vec<&str> = said.lines().collect();
+        let [secret, found, keys, answer, authority, door] = lines[..] else {
+            panic!("{said}");
+        };
+        assert_eq!(secret, format!("ADAM_SECRET_TOKEN={PLACEHOLDER}"));
+        // The same look finds what is there, so what it does not find is not there.
+        assert_eq!((found, keys, answer), ("found", "0", "403"), "{said}");
+        authorities.push(authority.to_owned());
+        doors.push(door.to_owned());
+    }
+    assert_ne!(authorities[0], authorities[1]);
+    assert!(
+        on_disk(&body.path("bodies"), SECRET_HOST),
+        "nothing is read"
+    );
+    for value in values {
+        assert!(
+            !on_disk(&body.path("bodies"), value),
+            "{value} is on the disk"
+        );
+    }
+
+    // A plugin has the door that was made for it and sees no other.
+    let open = body.program(
+        "open",
+        &format!("ls /run/adam/gateway; {DOOR}\nexec sleep 300"),
+    );
+    let mut with_door = plugin("open", "one", open);
+    with_door.r#box = Some(rules());
+    let _open = body.start(&mut one.0, with_door);
+    body.started(&mut one.0);
+    let log = Layout::of(&one.2).logs().join("open.log");
+    let until = Instant::now() + PATIENCE;
+    let said = loop {
+        let said = fs::read_to_string(&log).unwrap_or_default();
+        if said.lines().count() >= 2 {
+            break said;
+        }
+        assert!(Instant::now() < until, "nothing is said: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], "gateway.sock", "{said}");
+    doors.push(lines[1].to_owned());
+    doors.sort();
+    doors.dedup();
+    assert_eq!(doors.len(), 3, "each box has a door of its own: {doors:?}");
+
+    one.0.service.end_plugin(&end("open", "one", 0));
+    body.ended(&mut one.0);
+    for (mut run, control) in [(one.0, &controls[0]), (two.0, &controls[1])] {
+        run.service.end_plugin(&end("connection", "one", 0));
+        body.ended(&mut run);
+        // With nothing that runs, the sluice ends with its launcher.
+        body.runtime.block_on(run.service.close()).expect("closed");
+        UnixStream::connect(control).expect_err("the sluice is there");
+    }
 }
