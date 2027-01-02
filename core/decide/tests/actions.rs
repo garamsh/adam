@@ -737,6 +737,7 @@ fn an_end_that_is_too_large_for_its_reader_comes_without_its_detail() {
         };
         assert_eq!((end.outcome(), end.text.len()), (Outcome::Done, 200));
         assert_eq!(!end.detail.is_empty(), is_there);
+        assert_eq!(end.text.ends_with("(the detail does not fit)"), !is_there);
     }
 }
 
@@ -764,4 +765,64 @@ fn a_device_side_that_says_more_than_a_report_may_is_cut_off_and_nobody_else() {
         assert_eq!(bench.core.session(ARM), 0);
         assert_ne!(bench.core.session(MIND), 0);
     }
+}
+
+#[test]
+fn actions_of_which_nobody_can_tell_leave_room_for_others() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    let many = Device {
+        limits: Some(Limits {
+            max_open: 1_000,
+            ..limits()
+        }),
+        ..device(7, "left")
+    };
+    bench.say(ARM, register(0, vec![many]));
+    bench.user(MIND, "mind");
+    let origin = bench.origin(MIND);
+    for number in 1..=256 {
+        bench.say(MIND, W::Act(act(ActionId { origin, number }, GROW, &[])));
+    }
+    // All of them have to stop, and the device never comes back.
+    bench.core.closed(ARM);
+    bench.core.closed(MIND);
+    bench.gather();
+    bench.wait(120_000);
+    let last: Vec<u64> = bench.core.open().map(|id| id.number).collect();
+    assert_eq!(last, (193..=256).collect::<Vec<_>>());
+    bench.restart();
+    bench.wait(120_000);
+    bench.join(OTHER, "leg");
+    bench.say(OTHER, register(0, vec![device(7, "right")]));
+    bench.user(MIND, "mind");
+    let leg = bench.core.devices().find(|(_, unit, _)| *unit == "leg");
+    let device = leg.unwrap().0;
+    let id = ActionId {
+        origin: bench.origin(MIND),
+        number: 1,
+    };
+    bench.say(
+        MIND,
+        W::Act(Act {
+            device,
+            ..act(id, GROW, &[])
+        }),
+    );
+    assert!(matches!(
+        bench.reports(MIND, id).pop(),
+        Some(report::What::Sent(_))
+    ));
+}
+
+#[test]
+fn what_runs_and_is_known_to_nobody_has_to_stop() {
+    let (mut bench, id) = begin();
+    bench.say(ARM, said(id, report::What::Running(Running::default())));
+    let heard = bench.heard(ARM);
+    let is_stop = |(_, word): &(Lane, W)| {
+        matches!(word, W::Stop(Stop { what: Some(stop::What::One(one)), .. })
+            if one.key == Some(id.into()))
+    };
+    assert_eq!(heard.iter().filter(|one| is_stop(one)).count(), 2);
 }

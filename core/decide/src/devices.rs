@@ -289,7 +289,7 @@ impl Core {
             );
         }
         let checked = self.check_devices(link, &name, known.is_none(), devices)?;
-        self.make_room(&part, &name, &checked)?;
+        let mut gone = self.make_room(&part, &name, &checked)?;
 
         let first = known.is_none();
         let before = self.units.get(&name).map_or(0, |unit| unit.mark);
@@ -318,7 +318,11 @@ impl Core {
         };
         let old = self.unit_record(&name);
         self.units.insert(name.clone(), unit);
-        let mut gone = Vec::new();
+        for number in &gone {
+            if let Some(device) = self.devices.get_mut(number) {
+                device.state = DeviceState::Gone;
+            }
+        }
         for device in checked {
             if device.state == DeviceState::Gone {
                 gone.extend(self.number_of(&name, &device.name));
@@ -367,44 +371,66 @@ impl Core {
         Ok(())
     }
 
-    /// Forgets units of the part that are away until this batch has room, the one first that is away the longest.
-    /// One with an open action is not forgotten.
-    fn make_room(&mut self, part: &str, unit: &str, batch: &[Device]) -> Result<(), Refusal> {
-        loop {
-            let units = self
-                .units
-                .iter()
-                .filter(|(name, of)| of.part == part && *name != unit);
-            let devices = self.devices.values().filter(|device| {
-                let is_named = batch.iter().any(|new| new.name == device.name);
-                let of = self.units.get(&device.unit);
-                of.is_some_and(|of| of.part == part) && !(device.unit == unit && is_named)
-            });
-            if units.clone().count() < MOST_UNITS && devices.count() + batch.len() <= MOST_DEVICES {
-                return Ok(());
+    /// Forgets what is away until this batch has room: first devices of the unit that this session has not named,
+    /// then units of the part, the one first that is away the longest. Nothing with an open action is forgotten.
+    /// The numbers of these devices are given back, and when there is no room nothing is forgotten at all.
+    fn make_room(&mut self, part: &str, unit: &str, batch: &[Device]) -> Result<Vec<u32>, Refusal> {
+        let of_part = |device: &&Device| {
+            let of = self.units.get(&device.unit);
+            of.is_some_and(|of| of.part == part)
+        };
+        let is_named = |device: &Device| {
+            device.unit == unit && batch.iter().any(|new| new.name == device.name)
+        };
+        let devices = self.devices.values().filter(of_part);
+        let devices = devices.filter(|device| !is_named(device)).count() + batch.len();
+        let mut too_many = devices.saturating_sub(MOST_DEVICES);
+        let unnamed = self.devices.iter().filter(|(number, device)| {
+            device.unit == unit
+                && device.number == 0
+                && !is_named(device)
+                && !self.open.values().any(|open| open.device == **number)
+        });
+        let unnamed: Vec<u32> = unnamed.take(too_many).map(|(number, _)| *number).collect();
+        too_many -= unnamed.len();
+
+        let others = self
+            .units
+            .iter()
+            .filter(|(name, of)| of.part == part && *name != unit);
+        let mut units = others.clone().count() + 1;
+        let is_open = |name: &str| self.open.values().any(|open| open.unit == name);
+        let mut away: Vec<_> = others
+            .filter(|(name, of)| of.at.is_none() && !is_open(name))
+            .collect();
+        away.sort_by_key(|(_, of)| of.away_since_us);
+        let mut oldest = Vec::new();
+        for (name, _) in away {
+            if units <= MOST_UNITS && too_many == 0 {
+                break;
             }
-            let is_open = |name: &str| self.open.values().any(|open| open.unit == name);
-            let oldest = units
-                .filter(|(name, of)| of.at.is_none() && !is_open(name))
-                .min_by_key(|(_, of)| of.away_since_us);
-            let Some(oldest) = oldest.map(|(name, _)| name.clone()) else {
-                return refuse(
-                    RegisterWhy::TooMany,
-                    "more units or devices than the core holds",
-                );
-            };
-            for device in self
-                .devices
-                .values_mut()
-                .filter(|device| device.unit == oldest)
-            {
+            let own = self.devices.values().filter(|device| device.unit == *name);
+            too_many = too_many.saturating_sub(own.count());
+            units -= 1;
+            oldest.push(name.clone());
+        }
+        if units > MOST_UNITS || too_many > 0 {
+            return refuse(
+                RegisterWhy::TooMany,
+                "more units or devices than the core holds",
+            );
+        }
+        for name in oldest {
+            let own = self.devices.values_mut();
+            for device in own.filter(|device| device.unit == name) {
                 device.state = DeviceState::Gone;
             }
-            self.tell(&oldest);
-            self.units.remove(&oldest);
-            self.devices.retain(|_, device| device.unit != oldest);
-            self.write(Record::Forgotten(oldest), Then::Nothing);
+            self.tell(&name);
+            self.units.remove(&name);
+            self.devices.retain(|_, device| device.unit != name);
+            self.write(Record::Forgotten(name), Then::Nothing);
         }
+        Ok(unnamed)
     }
 
     /// The devices as they are with this batch. Nothing is changed yet, since of a batch that is refused

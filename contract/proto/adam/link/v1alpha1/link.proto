@@ -202,7 +202,8 @@ enum ByeWhy {
 // on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
 // in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
 // without its screen. A part has at most 64 units and 256 devices, with those that are away: the unit that is away
-// the longest is forgotten when a new one needs its place and no action of it is open.
+// the longest is forgotten when a new one needs its place and no action of it is open. Devices
+// that a unit had before this session and has not named in it go first.
 message Register {
   // In the first word of a batch.
   Unit unit = 1;
@@ -485,7 +486,8 @@ message Ended {
   Why why = 2;
   // One plain sentence. No key, no secret. At most 200 bytes.
   string text = 3;
-  // The kind's message, serialized. Empty towards a part whose Hello.max_word it does not fit.
+  // The kind's message, serialized. Towards a part whose Hello.max_word it does not fit it is empty, and the text
+  // says so.
   bytes detail = 4;
   // 0: not known. So it is in every end that the core read from its disk.
   uint64 at_us = 5;
