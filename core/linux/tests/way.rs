@@ -60,6 +60,7 @@ fn part() -> Part {
         shares_memory: false,
         remembers: false,
         may_halt: false,
+        asks_to_register: false,
         unguarded: Vec::new(),
         trusted: Vec::new(),
     }

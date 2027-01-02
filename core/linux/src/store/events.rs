@@ -1,15 +1,22 @@
 //! What happened, as a host reads it. An event is written in the transaction of what made it, so there is none
 //! without its change and no change without its event.
 
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
-use adam_contract::body::v1beta1::{Event, HaltState, InputTaken, SpecChanged, UnitState};
-use adam_contract::core::v1beta1::{Device, KindVersion, Trust};
-use adam_contract::plugin::v1beta1::{BodyHalted, HostCancel, HostSaid, Input as Taken, input};
+use adam_contract::body::v1beta1::{
+    ActionEnded, ActionSent, Event, HaltState, InputTaken, SpecChanged, UnitState,
+};
+use adam_contract::core::v1beta1::{
+    ActionContent, Device, End, EndReason, KindVersion, Outcome, Trust,
+};
+use adam_contract::plugin::v1beta1::{
+    BodyHalted, HostCancel, HostSaid, Input as Taken, LateAnswer, NotStarted, input, late_answer,
+};
 use adam_contract::text::v1beta1::Heard;
-use adam_core_decide::{Input, InputWhat, Record};
-use adam_link::Message as _;
+use adam_core_decide::{ActionId, Event as Happened, Input, InputWhat, Record};
+use adam_link::{Message as _, Why, report};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use super::StoreError;
@@ -17,6 +24,12 @@ use super::StoreError;
 /// The largest event kept without a spec that says another, in bytes of all together.
 const MAX_BYTES: u64 = 1 << 30;
 const MAX_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Longest arguments and detail that an event holds.
+const MOST_SHOWN: usize = 64 << 10;
+
+/// The name of each action type, by the name of the kind and the number of the type.
+pub(super) type Types = BTreeMap<(String, u32), String>;
 
 /// How long events are kept. 0: the value of the contract.
 #[derive(Clone, Copy, Debug, Default)]
@@ -75,7 +88,7 @@ pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreE
             let devices = devices
                 .iter()
                 .map(|(name, kind)| Device {
-                    name: name.clone(),
+                    name: format!("{unit}.{name}"),
                     unit: unit.clone(),
                     kind: Some(KindVersion {
                         name: kind.name.clone(),
@@ -101,7 +114,7 @@ pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreE
             add(tx, unit, "unit", Data::Unit(state))
         }
         Record::Input(input) => input_taken(tx, input),
-        // The events of actions need more than these records say.
+        // The events of actions need more than these records say: [`happened`] writes them.
         _ => Ok(()),
     }
 }
@@ -122,6 +135,21 @@ fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
         }),
         InputWhat::Cancel => input::What::Cancel(HostCancel::default()),
         InputWhat::Halted => input::What::Halted(BodyHalted::default()),
+        InputWhat::Late(report) => input::What::LateAnswer(LateAnswer {
+            repeat_key: report
+                .key
+                .map(|key| repeat_key(key.into()))
+                .unwrap_or_default(),
+            answer: match &report.what {
+                Some(report::What::Ended(ended)) => {
+                    Some(late_answer::Answer::Ended(end(ended, input.at_unix_ns).0))
+                }
+                Some(report::What::NotStarted(_)) => {
+                    Some(late_answer::Answer::NotStarted(NotStarted::default()))
+                }
+                _ => None,
+            },
+        }),
     };
     let taken = InputTaken {
         brain: input.part.clone(),
@@ -132,6 +160,149 @@ fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
         }),
     };
     add(tx, "core", "input", Data::Input(taken))
+}
+
+/// The events of what happened to actions.
+pub(super) fn happened(
+    tx: &Transaction<'_>,
+    types: &Types,
+    all: &[Happened],
+) -> Result<(), StoreError> {
+    for one in all {
+        match one {
+            Happened::Sent {
+                by,
+                unit,
+                device,
+                act,
+            } => {
+                let kind: Option<Vec<u8>> = tx
+                    .query_row(
+                        "SELECT kind FROM device WHERE unit = ?1 AND name = ?2",
+                        [unit, device],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let kind = kind.and_then(|kind| adam_link::Kind::decode(kind.as_slice()).ok());
+                let of_type = kind.and_then(|kind| types.get(&(kind.name, act.r#type)));
+                let cut = act.arguments.len() > MOST_SHOWN;
+                let content = ActionContent {
+                    device: format!("{unit}.{device}"),
+                    r#type: of_type.cloned().unwrap_or_default(),
+                    arguments: if cut {
+                        Default::default()
+                    } else {
+                        act.arguments.clone().into()
+                    },
+                    observation: 0,
+                };
+                let sent = ActionSent {
+                    brain: by.clone(),
+                    repeat_key: act
+                        .key
+                        .map(|key| repeat_key(key.into()))
+                        .unwrap_or_default(),
+                    sending: act.retry + 1,
+                    content: Some(content),
+                    cut,
+                };
+                add(tx, by, "action_sent", Data::ActionSent(sent))?;
+            }
+            Happened::Ended { by, id, ended } => {
+                let (end, cut) = end(ended, now_ns());
+                action_ended(tx, by, *id, end, cut)?;
+            }
+            Happened::NotStarted { by, id, why } => {
+                let reason = reason(why.why());
+                let end = End {
+                    outcome: match why.why() {
+                        Why::Late => Outcome::Expired,
+                        Why::NoDevice => Outcome::Gone,
+                        _ if matches!(reason, EndReason::Cancel | EndReason::Halt) => {
+                            Outcome::Cancelled
+                        }
+                        _ => Outcome::Failed,
+                    }
+                    .into(),
+                    reason: reason.into(),
+                    message: why.text.clone(),
+                    ended_ns: now_ns(),
+                    ..End::default()
+                };
+                action_ended(tx, by, *id, end, false)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn action_ended(
+    tx: &Transaction<'_>,
+    by: &str,
+    id: ActionId,
+    end: End,
+    cut: bool,
+) -> Result<(), StoreError> {
+    let ended = ActionEnded {
+        repeat_key: repeat_key(id),
+        end: Some(end),
+        cut,
+    };
+    add(tx, by, "action_ended", Data::ActionEnded(ended))
+}
+
+/// The key as the body contract writes it.
+fn repeat_key(id: ActionId) -> String {
+    format!("{:016x}-{}", id.origin, id.number)
+}
+
+/// An end as the body contract says it, and whether its detail is left out.
+fn end(ended: &adam_link::Ended, ended_ns: i64) -> (End, bool) {
+    let cut = ended.detail.len() > MOST_SHOWN;
+    let outcome = match ended.outcome() {
+        adam_link::Outcome::Done => Outcome::Done,
+        adam_link::Outcome::Failed => Outcome::Failed,
+        adam_link::Outcome::Stopped => Outcome::Cancelled,
+        adam_link::Outcome::Unspecified => Outcome::Uncertain,
+    };
+    let end = End {
+        outcome: outcome.into(),
+        reason: reason(ended.why()).into(),
+        message: ended.text.clone(),
+        detail: if cut {
+            Default::default()
+        } else {
+            ended.detail.clone().into()
+        },
+        ended_ns,
+        position: ended.reached,
+    };
+    (end, cut)
+}
+
+/// The nearest reason that the body contract has.
+fn reason(why: Why) -> EndReason {
+    match why {
+        Why::Kind => EndReason::Kind,
+        Why::Invalid | Why::NoType | Why::TooLarge | Why::BadPiece => EndReason::Invalid,
+        Why::Stopped | Why::StoppedBefore => EndReason::Cancel,
+        Why::Halt | Why::Halted | Why::OldEpoch => EndReason::Halt,
+        Why::NoAnswer => EndReason::NoAnswer,
+        Why::NoMemory | Why::Restarted => EndReason::MemoryLost,
+        Why::SenderGone | Why::HandedOver => EndReason::SenderGone,
+        Why::Watchdog => EndReason::Watchdog,
+        Why::Denied | Why::PieceDenied => EndReason::Denied,
+        Why::Stale => EndReason::Stale,
+        Why::Taken => EndReason::Taken,
+        _ => EndReason::Unspecified,
+    }
+}
+
+fn now_ns() -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(now.as_nanos()).unwrap_or(i64::MAX)
 }
 
 pub(super) fn spec(tx: &Transaction<'_>, revision: u64) -> Result<(), StoreError> {
@@ -147,10 +318,7 @@ fn known(tx: &Transaction<'_>, unit: &str) -> Result<bool, StoreError> {
 
 /// Writes one event and lets go of the oldest that are past what is kept. The newest is always kept.
 fn add(tx: &Transaction<'_>, source: &str, name: &str, data: Data) -> Result<(), StoreError> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let ns = i64::try_from(now.as_nanos()).unwrap_or(i64::MAX);
+    let ns = now_ns();
     let event = Event {
         source: source.to_owned(),
         r#type: name.to_owned(),

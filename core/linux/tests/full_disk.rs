@@ -48,6 +48,8 @@ fn opened(number: u64) -> Record {
         ends_with_device: false,
         under: None,
         takes_pieces: false,
+        by: "mind".into(),
+        keeps: false,
     })
 }
 

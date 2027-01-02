@@ -3,13 +3,20 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
+#[path = "../../decide/tests/body/package.rs"]
+mod package;
+
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
+use adam_contract::body::v1beta1::event::Data;
+use adam_contract::core::v1beta1::{EndReason, Outcome as ContractOutcome};
 use adam_core_decide::{
-    ActionId, Core, Input, InputKey, InputWhat, Memory, Now, Opened, Record, Settings, State,
+    ActionId, Core, End, Erasure, Event, Input, InputKey, InputWhat, Kind, Memory, Now, Opened,
+    Record, Settings, State,
 };
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
+use adam_link::{Act, Ended, Outcome, Report, Why, report};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
 
@@ -42,6 +49,8 @@ fn opened(number: u64, retry: u32) -> Record {
         ends_with_device: number.is_multiple_of(2),
         under: None,
         takes_pieces: false,
+        by: "mind".into(),
+        keeps: false,
     })
 }
 
@@ -272,6 +281,7 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
                 .iter()
                 .map(|(key, at, what)| kept_key(key, *at, what))
                 .collect(),
+            units: Vec::new(),
         })
     };
     let input = |number, key: &str, what| {
@@ -324,6 +334,8 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
             ends_with_device: false,
             under: None,
             takes_pieces: false,
+            by: "llm".to_owned(),
+            keeps: false,
         }))
         .unwrap();
     store.write(&Record::Settled(id)).unwrap();
@@ -339,6 +351,7 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
                 last_record: 3,
                 last_action: 9,
                 keys: vec![kept_key("a", 1, &said), kept_key("c", 3, &said)],
+                units: vec!["arm".to_owned()],
             }),
             state(2, true, &[]),
             state(3, false, &[]),
@@ -380,6 +393,7 @@ fn a_number_of_an_input_that_came_before_its_memory_is_not_given_again() {
             last_record: 0,
             last_action: 0,
             keys: Vec::new(),
+            units: Vec::new(),
         }))
         .unwrap();
     drop(store);
@@ -390,4 +404,256 @@ fn a_number_of_an_input_that_came_before_its_memory_is_not_given_again() {
             .any(|record| matches!(record, Record::Memory(memory) if memory.last_input == 1)),
         "{records:?}"
     );
+}
+
+fn memory(origin: u64, last_input: u64) -> Memory {
+    Memory {
+        part: "llm".to_owned(),
+        origin,
+        last_input,
+        last_record: 0,
+        last_action: 0,
+        keys: Vec::new(),
+        units: Vec::new(),
+    }
+}
+
+fn of_llm(number: u64) -> ActionId {
+    ActionId { origin: 7, number }
+}
+
+fn sent(number: u64) -> Record {
+    Record::Opened(Opened {
+        id: of_llm(number),
+        by: "llm".to_owned(),
+        unit: "arm".to_owned(),
+        device: "left".to_owned(),
+        retry: 0,
+        ends_with_device: false,
+        under: None,
+        takes_pieces: false,
+        keeps: true,
+    })
+}
+
+fn done(number: u64) -> End {
+    End {
+        id: of_llm(number),
+        retry: 0,
+        unit: "arm".to_owned(),
+        keeps: true,
+        what: report::What::Ended(Ended {
+            outcome: Outcome::Done.into(),
+            detail: b"there".to_vec(),
+            ..Ended::default()
+        }),
+    }
+}
+
+fn settles(number: u64, ids: &[u64]) -> Record {
+    Record::State(State {
+        part: "llm".to_owned(),
+        number,
+        snapshot: false,
+        data: vec![1].into(),
+        inputs: Vec::new(),
+        settles: ids.iter().map(|number| of_llm(*number)).collect(),
+    })
+}
+
+fn written(store: &mut Store, records: &[Record]) {
+    for record in records {
+        store.write(record).unwrap();
+    }
+}
+
+fn read_again(folder: &std::path::Path, store: Store) -> (Store, Vec<Record>) {
+    drop(store);
+    Store::open(folder, room()).unwrap()
+}
+
+/// What became of the actions of a part that remembers is there until the state of the part holds it.
+#[test]
+fn an_end_and_what_nobody_can_tell_are_kept_until_the_part_settles_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    let late = Input {
+        part: "llm".to_owned(),
+        number: 1,
+        key: String::new(),
+        at_unix_ns: 5,
+        source: String::new(),
+        trusted: true,
+        what: InputWhat::Late(Report {
+            key: Some(of_llm(3).into()),
+            retry: 0,
+            what: Some(done(3).what),
+        }),
+    };
+    let unknown = Record::Unknown {
+        id: of_llm(2),
+        is_settled: false,
+    };
+    written(
+        &mut store,
+        &[
+            Record::Memory(memory(7, 0)),
+            sent(1),
+            sent(2),
+            Record::Ended(done(1)),
+            unknown.clone(),
+            Record::Input(late.clone()),
+        ],
+    );
+    let (mut store, read) = read_again(folder.path(), store);
+    let of_actions = |read: &[Record]| -> Vec<Record> {
+        let is_of_action = |record: &&Record| {
+            matches!(
+                record,
+                Record::Opened(_) | Record::Unknown { .. } | Record::Ended(_)
+            )
+        };
+        read.iter().filter(is_of_action).cloned().collect()
+    };
+    assert_eq!(
+        of_actions(&read),
+        [sent(2), unknown, Record::Ended(done(1))]
+    );
+    assert!(read.contains(&Record::Input(late)), "{read:?}");
+
+    written(&mut store, &[settles(1, &[1, 2])]);
+    let (_, read) = read_again(folder.path(), store);
+    let settled = Record::Unknown {
+        id: of_llm(2),
+        is_settled: true,
+    };
+    assert_eq!(of_actions(&read), [sent(2), settled]);
+}
+
+#[test]
+fn what_is_forgotten_is_gone_and_what_is_to_be_erased_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    let said = |number| {
+        Record::Input(Input {
+            part: "llm".to_owned(),
+            number,
+            key: String::new(),
+            at_unix_ns: 5,
+            source: "person".to_owned(),
+            trusted: true,
+            what: InputWhat::Said(b"words".to_vec().into()),
+        })
+    };
+    let erasure = Erasure {
+        part: "llm".to_owned(),
+        origin: 7,
+        units: vec!["arm".to_owned(), "eye".to_owned()],
+    };
+    written(
+        &mut store,
+        &[
+            Record::Memory(memory(7, 0)),
+            said(1),
+            settles(1, &[]),
+            sent(1),
+            sent(2),
+            Record::Ended(done(1)),
+            Record::Forget {
+                memory: memory(8, 1),
+                erasure,
+            },
+            // It came after the forgetting began.
+            said(2),
+            Record::Erased {
+                unit: "eye".to_owned(),
+                origin: 7,
+            },
+        ],
+    );
+    let (_, read) = read_again(folder.path(), store);
+    let left = Erasure {
+        part: "llm".to_owned(),
+        origin: 7,
+        units: vec!["arm".to_owned()],
+    };
+    assert_eq!(
+        read,
+        [
+            sent(2),
+            // A crash before the stop is written does not leave it running.
+            Record::Stopped(of_llm(2)),
+            Record::Memory(memory(8, 2)),
+            said(2),
+            Record::Erase(left),
+        ]
+    );
+}
+
+/// The events of an action are written with the record that goes with them.
+#[test]
+fn an_action_has_its_events() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    let limb = Kind::parse(&package::limb()).unwrap();
+    store.know_kinds(std::slice::from_ref(&limb));
+    let kind = adam_link::Kind {
+        name: limb.name.clone(),
+        ..adam_link::Kind::default()
+    };
+    let unit = Record::Unit {
+        unit: "arm".to_owned(),
+        mark: 1,
+        devices: vec![("left".to_owned(), kind)],
+    };
+    written(&mut store, &[unit]);
+    let before = store.last_event().unwrap();
+    let act = Event::Sent {
+        by: "llm".to_owned(),
+        unit: "arm".to_owned(),
+        device: "left".to_owned(),
+        act: Act {
+            r#type: 1,
+            key: Some(of_llm(1).into()),
+            arguments: vec![0x08, 10],
+            ..Act::default()
+        },
+    };
+    store.write_with(&sent(1), &[act]).unwrap();
+    let ended = Event::Ended {
+        by: "llm".to_owned(),
+        id: of_llm(1),
+        ended: Ended {
+            outcome: Outcome::Stopped.into(),
+            why: Why::Halt.into(),
+            detail: vec![0; (64 << 10) + 1],
+            ..Ended::default()
+        },
+    };
+    store.happened(&[ended]).unwrap();
+    let Found::Kept(events) = store.events(before, 10).unwrap() else {
+        panic!("the events are gone");
+    };
+    let [one, other] = &events[..] else {
+        panic!("{events:?}");
+    };
+    let Some(Data::ActionSent(one)) = &one.data else {
+        panic!("{one:?}");
+    };
+    let content = one.content.as_ref().unwrap();
+    assert_eq!(
+        (&*one.brain, one.sending, &*content.device),
+        ("llm", 1, "arm.left")
+    );
+    assert_eq!(content.r#type, limb.actions[&1].rule.name);
+    let Some(Data::ActionEnded(other)) = &other.data else {
+        panic!("{other:?}");
+    };
+    assert_eq!(other.repeat_key, one.repeat_key);
+    let end = other.end.as_ref().unwrap();
+    assert_eq!(
+        (end.outcome(), end.reason()),
+        (ContractOutcome::Cancelled, EndReason::Halt)
+    );
+    assert!(other.cut && end.detail.is_empty());
 }
