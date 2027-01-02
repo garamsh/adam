@@ -4,11 +4,11 @@
 //! It does what it is told to: each line `run <script>` of a user's text after its own last answer is
 //! one call of the tool `run` with `{"command": <script>}`, and each line `call <tool> <arguments>`,
 //! with the arguments as one JSON object, is one call of that tool, all in one answer. With none it
-//! answers with a text and is done. After a call that failed or was not run it takes the newest such text only.
+//! answers with a text and is done. After a call that failed or was not run it takes the newest such text only. An answer can be made to go wrong, see [`Trouble`].
 
+use std::collections::VecDeque;
 use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -16,12 +16,45 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
+/// The start of the id of a call of an answer that was cut off.
+const CUT: &str = "cut-";
+/// The script of that call. A brain that runs it has run what it may not.
+pub const CUT_SCRIPT: &str = "cut-off";
+
+/// What goes wrong with one request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The stream ends in the middle of the answer.
+    BrokenStream,
+    /// The status 429.
+    TooManyRequests,
+    /// The status 500.
+    ServerError,
+    /// The status 529.
+    Overloaded,
+    /// The status 401.
+    KeyRefused,
+    /// The status 402.
+    BalanceEmpty,
+    /// The status 429 with the code of a spending limit, which asking again does not end.
+    SpendLimit,
+    /// The status 404, which says nothing of the account.
+    Rejected,
+    /// The answer is longer than the request allows: it stops at `max_tokens`, with a call in it.
+    CutOff,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    troubles: VecDeque<Trouble>,
+    requests: u32,
+}
 
 /// A fake model that runs until it is dropped.
 #[derive(Debug)]
 pub struct FakeModel {
     address: String,
-    requests: Arc<AtomicU32>,
+    state: Arc<Mutex<State>>,
     served: JoinHandle<()>,
 }
 
@@ -30,20 +63,20 @@ impl FakeModel {
     pub async fn start(key: &str) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?.to_string();
-        let requests = Arc::new(AtomicU32::new(0));
-        let (key, counted) = (key.to_owned(), Arc::clone(&requests));
+        let state = Arc::new(Mutex::new(State::default()));
+        let (key, shared) = (key.to_owned(), Arc::clone(&state));
         let served = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
-                let (key, counted) = (key.clone(), Arc::clone(&counted));
+                let (key, state) = (key.clone(), Arc::clone(&shared));
                 // A brain that is killed leaves its connection.
                 tokio::spawn(async move {
-                    let _ = serve(socket, &key, &counted).await;
+                    let _ = serve(socket, &key, &state).await;
                 });
             }
         });
         Ok(Self {
             address,
-            requests,
+            state,
             served,
         })
     }
@@ -53,9 +86,14 @@ impl FakeModel {
         &self.address
     }
 
+    /// The next requests for an answer go wrong in this way, one each, in order.
+    pub fn trouble(&self, troubles: &[Trouble]) {
+        lock(&self.state).troubles.extend(troubles);
+    }
+
     /// The requests for an answer that came.
     pub fn requests(&self) -> u32 {
-        self.requests.load(Ordering::Relaxed)
+        lock(&self.state).requests
     }
 }
 
@@ -65,8 +103,12 @@ impl Drop for FakeModel {
     }
 }
 
+fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// One request and its answer. The connection is closed after it.
-async fn serve(mut socket: TcpStream, key: &str, requests: &AtomicU32) -> io::Result<()> {
+async fn serve(mut socket: TcpStream, key: &str, state: &Mutex<State>) -> io::Result<()> {
     let mut read = Vec::new();
     let (head, body) = loop {
         if let Some(found) = whole(&read) {
@@ -84,19 +126,24 @@ async fn serve(mut socket: TcpStream, key: &str, requests: &AtomicU32) -> io::Re
     let carries_key = header(&head, "x-api-key").or(bearer) == Some(key);
     let answer = match (method, path) {
         (Some("POST"), "/v1/messages" | "/v1/messages/count_tokens") if !carries_key => {
-            error(401, "authentication_error")
+            error(401, "authentication_error", "")
         }
         (Some("POST"), "/v1/messages/count_tokens") => respond(
             200,
             "application/json",
+            "",
             &json!({"input_tokens": 1}).to_string(),
         ),
         (Some("POST"), "/v1/messages") => {
-            requests.fetch_add(1, Ordering::Relaxed);
+            let trouble = {
+                let mut state = lock(state);
+                state.requests += 1;
+                state.troubles.pop_front()
+            };
             let request = serde_json::from_slice(body).unwrap_or_default();
-            answer(&request)
+            answer(&request, trouble)
         }
-        _ => error(404, "not_found_error"),
+        _ => error(404, "not_found_error", ""),
     };
     socket.write_all(answer.as_bytes()).await?;
     socket.shutdown().await
@@ -118,36 +165,49 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn respond(status: u16, kind: &str, body: &str) -> String {
-    format!("HTTP/1.1 {status} Fake\r\ncontent-type: {kind}\r\nconnection: close\r\n\r\n{body}")
+fn respond(status: u16, kind: &str, headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status} Fake\r\ncontent-type: {kind}\r\n{headers}connection: close\r\n\r\n{body}"
+    )
 }
 
-fn error(status: u16, kind: &str) -> String {
+fn error(status: u16, kind: &str, headers: &str) -> String {
     let error = json!({"type": kind, "message": "made up"});
+    respond_error(status, headers, &error)
+}
+
+fn respond_error(status: u16, headers: &str, error: &Value) -> String {
     let body = json!({"type": "error", "error": error});
-    respond(status, "application/json", &body.to_string())
+    respond(status, "application/json", headers, &body.to_string())
 }
 
 /// A call that the model was told to make: the tool and its arguments.
 type Call = (String, Value);
 
-/// The calls of the lines that came after its own last answer. When a call of that answer failed or was not
-/// run, only the newest text with such a line counts, as a model drops what it was told before a stop.
+/// The calls of the lines that came after its own last answer. An answer that was cut off does not
+/// count: its calls were not run. When a call of that answer failed or was not run, only the newest
+/// text with such a line counts, as a model drops what it was told before a stop.
 fn asked(request: &Value) -> Vec<Call> {
     let mut texts: Vec<Vec<Call>> = Vec::new();
     let mut failed = false;
     for message in request["messages"].as_array().into_iter().flatten() {
         let blocks = message["content"].as_array();
         if message["role"] == "assistant" {
-            texts.clear();
-            failed = false;
+            if !blocks
+                .into_iter()
+                .flatten()
+                .any(|block| is_cut(&block["id"]))
+            {
+                texts.clear();
+                failed = false;
+            }
             continue;
         }
         if let Some(text) = message["content"].as_str() {
             texts.push(calls_of(text));
         }
         for block in blocks.into_iter().flatten() {
-            failed |= block["is_error"] == true;
+            failed |= block["is_error"] == true && !is_cut(&block["tool_use_id"]);
             texts.extend(block["text"].as_str().map(calls_of));
         }
     }
@@ -159,6 +219,10 @@ fn asked(request: &Value) -> Vec<Call> {
     }
 }
 
+fn is_cut(id: &Value) -> bool {
+    id.as_str().is_some_and(|id| id.starts_with(CUT))
+}
+
 fn calls_of(text: &str) -> Vec<Call> {
     text.lines().filter_map(call_of).collect()
 }
@@ -166,26 +230,53 @@ fn calls_of(text: &str) -> Vec<Call> {
 /// A line that is none of the two forms, as one with arguments that are no JSON object, is no call.
 fn call_of(line: &str) -> Option<Call> {
     if let Some(script) = line.strip_prefix("run ") {
-        return Some(("run".to_owned(), json!({"command": script})));
+        return Some(run_of(script));
     }
     let (tool, arguments) = line.strip_prefix("call ")?.split_once(' ')?;
     let arguments: Value = serde_json::from_str(arguments).ok()?;
     arguments.is_object().then(|| (tool.to_owned(), arguments))
 }
 
-fn answer(request: &Value) -> String {
+fn run_of(script: &str) -> Call {
+    ("run".to_owned(), json!({"command": script}))
+}
+
+fn answer(request: &Value, trouble: Option<Trouble>) -> String {
+    match trouble {
+        Some(Trouble::TooManyRequests) => {
+            return error(429, "rate_limit_error", "retry-after-ms: 20\r\n");
+        }
+        Some(Trouble::ServerError) => return error(500, "api_error", ""),
+        Some(Trouble::Overloaded) => return error(529, "overloaded_error", ""),
+        Some(Trouble::KeyRefused) => return error(401, "authentication_error", ""),
+        Some(Trouble::BalanceEmpty) => return error(402, "billing_error", ""),
+        Some(Trouble::Rejected) => return error(404, "not_found_error", ""),
+        Some(Trouble::SpendLimit) => {
+            let details = json!({"error_code": "enforced_spend_limit_reached"});
+            let error =
+                json!({"type": "rate_limit_error", "message": "made up", "details": details});
+            return respond_error(429, "", &error);
+        }
+        _ => {}
+    }
     let turn = request["messages"].as_array().map_or(0, Vec::len);
-    let calls = asked(request);
-    let stop = if calls.is_empty() {
-        "end_turn"
-    } else {
-        "tool_use"
+    let (calls, id, stop) = match trouble {
+        Some(Trouble::CutOff) => (vec![run_of(CUT_SCRIPT)], CUT, "max_tokens"),
+        _ => {
+            let calls = asked(request);
+            let stop = if calls.is_empty() {
+                "end_turn"
+            } else {
+                "tool_use"
+            };
+            (calls, "call-", stop)
+        }
     };
     let mut blocks: Vec<(Value, Value)> = calls
         .iter()
         .enumerate()
         .map(|(at, (tool, arguments))| {
-            let id = format!("call-{turn}-{at}");
+            let id = format!("{id}{turn}-{at}");
             let start = json!({"type": "tool_use", "id": id, "name": tool, "input": {}});
             let input = arguments.to_string();
             (
@@ -211,6 +302,9 @@ fn answer(request: &Value) -> String {
     }
     events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": usage}));
     events.push(json!({"type": "message_stop"}));
+    if trouble == Some(Trouble::BrokenStream) {
+        events.truncate(3);
+    }
     let body: String = events
         .iter()
         .map(|event| {
@@ -218,5 +312,5 @@ fn answer(request: &Value) -> String {
             format!("event: {name}\ndata: {event}\n\n")
         })
         .collect();
-    respond(200, "text/event-stream", &body)
+    respond(200, "text/event-stream", "", &body)
 }
