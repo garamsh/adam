@@ -6,7 +6,6 @@
 #[path = "../../decide/tests/body/package.rs"]
 mod package;
 
-use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -20,9 +19,8 @@ use adam_core_decide::{
     Record, Settings, State,
 };
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
-use adam_core_linux::way::Run;
 use adam_link::{Act, Ended, Message as _, NotStarted, Outcome, Report, Why, report};
-use rusqlite::types::Value;
+use rusqlite::config::DbConfig;
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
 
@@ -181,127 +179,39 @@ fn a_halt_that_is_given_again_does_not_take_back_a_later_one() {
     assert_eq!(read, [halt(2), Record::Resumed(0)]);
 }
 
-/// A store as v0.2.0-dev.1 wrote it: its own code made it, and `sqlite3 .dump` of it is this.
-const DEV_1: &str = include_str!("store/dev1.sql");
-/// What builds after it added without a new number of the layout.
-const AFTER_DEV_1: &str = "CREATE TABLE forgotten (key TEXT PRIMARY KEY, asked TEXT NOT NULL, brain TEXT NOT NULL,
-    origin INTEGER NOT NULL, last_input INTEGER NOT NULL, events_up_to INTEGER NOT NULL, wiped INTEGER NOT NULL);";
-/// The tables of the layout with the number 2. A change of them is a new number, a way from each older one in
-/// `Store::open`, and a file of its own.
+/// The tables of the layout with the number 2. A change of them is a new number and a file of its own, and from
+/// v0.2.0 on a way from each older one in `Store::open`.
 const LAYOUT: (i64, &str) = (2, include_str!("store/layout2.sql"));
 
 fn database(folder: &Path) -> rusqlite::Connection {
     rusqlite::Connection::open(folder.join("core.db")).unwrap()
 }
 
-/// Each row of `table`, with the named columns.
-fn rows(db: &rusqlite::Connection, table: &str, columns: &[String]) -> Vec<Vec<Value>> {
-    let columns = columns
-        .iter()
-        .map(|column| format!("\"{column}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!("SELECT {columns} FROM \"{table}\" ORDER BY {columns}");
-    let mut all = db.prepare(&sql).unwrap();
-    let count = all.column_count();
-    let all = all.query_map([], |row| (0..count).map(|at| row.get(at)).collect());
-    all.unwrap().collect::<Result<_, _>>().unwrap()
-}
-
-/// Each table with its columns: name, type, whether it may be NULL, its default and its place in the key.
-fn shape(db: &rusqlite::Connection) -> BTreeMap<String, Vec<(String, String)>> {
-    let sql = "SELECT t.name, c.name, c.type || ' ' || c.\"notnull\" || ' ' || ifnull(c.dflt_value, '-') || ' ' || c.pk
-        FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type = 'table' ORDER BY t.name, c.cid";
-    let mut all = db.prepare(sql).unwrap();
-    let mut shape = BTreeMap::<String, Vec<(String, String)>>::new();
-    let mut found = all.query([]).unwrap();
-    while let Some(row) = found.next().unwrap() {
-        let column = (row.get(1).unwrap(), row.get(2).unwrap());
-        shape.entry(row.get(0).unwrap()).or_default().push(column);
-    }
-    shape
-}
-
 #[test]
-fn a_store_of_layout_1_is_opened_with_all_that_it_holds_and_nothing_that_it_deleted() {
-    const DELETED: &[u8] = b"DELETED-BEFORE";
-    let fresh = tempfile::tempdir().unwrap();
-    drop(Store::open(fresh.path(), room()).unwrap());
-    for added in ["", AFTER_DEV_1] {
+fn a_store_of_another_layout_is_refused_and_left_as_it_is() {
+    // The one of v0.2.0-dev.1, and one of a later version.
+    for other in [1, LAYOUT.0 + 1] {
         let folder = tempfile::tempdir().unwrap();
+        drop(Store::open(folder.path(), room()).unwrap());
         let db = database(folder.path());
-        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA secure_delete = OFF;")
+        // The number is left in the log, as a core that was killed leaves what it wrote last.
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
             .unwrap();
-        db.execute_batch(DEV_1).unwrap();
-        db.execute_batch(added).unwrap();
-        // Enough that free pages are left of it.
-        for number in 0..2000 {
-            let text = DELETED.repeat(300);
-            db.execute(
-                "INSERT INTO state VALUES ('gone', ?1, 0, ?2)",
-                (number, text),
-            )
-            .unwrap();
-        }
-        db.execute_batch(
-            "DELETE FROM state WHERE part = 'gone' AND number % 2 = 0; DELETE FROM state WHERE part = 'gone';",
-        )
-        .unwrap();
-        let held: Vec<_> = shape(&db)
-            .into_iter()
-            .map(|(table, columns)| {
-                let columns: Vec<String> = columns.into_iter().map(|(name, _)| name).collect();
-                let rows = rows(&db, &table, &columns);
-                (table, columns, rows)
-            })
-            .collect();
+        db.pragma_update(None, "user_version", other).unwrap();
         drop(db);
-        let holds = || {
-            let files = std::fs::read_dir(folder.path()).unwrap();
-            files
-                .map(|file| file.unwrap().path())
-                .filter(|path| path.is_file())
-                .any(|path| {
-                    let bytes = std::fs::read(path).unwrap();
-                    bytes.windows(DELETED.len()).any(|at| at == DELETED)
-                })
+        let files = || {
+            ["core.db", "core.db-wal"].map(|name| std::fs::read(folder.path().join(name)).unwrap())
         };
-        assert!(holds(), "the old store has nothing left to be rid of");
-        // What a core left that ended while it wrote the file anew.
-        let half = ["core.db.new", "core.db.new-journal"].map(|name| folder.path().join(name));
-        for path in &half {
-            std::fs::write(path, b"half of a file").unwrap();
-        }
+        let before = files();
+        assert!(!before[1].is_empty());
 
-        let (store, records) = Store::open(folder.path(), room()).unwrap();
-        let Found::Kept(events) = store.events(0, 100).unwrap() else {
-            panic!("its events are gone");
+        let Err(refused) = Store::open(folder.path(), room()) else {
+            panic!("the store of layout {other} is opened");
         };
-        let types: Vec<&str> = events.iter().map(|event| event.r#type.as_str()).collect();
-        assert_eq!(types, ["unit", "input", "halt"]);
-        drop(store);
-        assert!(!holds());
-        assert!(!half.iter().any(|path| path.exists()));
-        let db = database(folder.path());
-        for (table, columns, before) in &held {
-            assert_eq!(&rows(&db, table, columns), before, "{table}");
-        }
-        assert_eq!(shape(&db), shape(&database(fresh.path())));
-        drop(db);
-        let unsaid = Record::Halted {
-            number: 1,
-            by: String::new(),
-            reason: String::new(),
-        };
-        assert_eq!(records[0], unsaid);
-        let of = |is: fn(&Record) -> bool| records.iter().filter(|record| is(record)).count();
-        assert_eq!(of(|record| matches!(record, Record::Unit { .. })), 1);
-        assert_eq!(of(|record| matches!(record, Record::Opened(_))), 2);
-        assert_eq!(of(|record| matches!(record, Record::Memory(_))), 1);
-        assert_eq!(of(|record| matches!(record, Record::Input(_))), 1);
-        assert_eq!(of(|record| matches!(record, Record::State(_))), 1);
-        // The body starts, which reads every table that it has.
-        Run::open(folder.path(), |_| Ok(Vec::new())).unwrap();
+        assert!(matches!(refused, StoreError::OtherLayout { found, .. } if found == other));
+        let said = refused.to_string();
+        assert!(said.contains("new folder"), "{said}");
+        assert_eq!(files(), before);
     }
 }
 
