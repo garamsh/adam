@@ -14,8 +14,7 @@ use adam_link as wire;
 use adam_link::word::Word as W;
 use bytes::Bytes;
 use prost::Message;
-use tokio::task::AbortHandle;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use super::{Activity, Attachment, Cause, Input, Inputted, News, Request, Told, Write};
 use crate::brain::NotStored;
@@ -42,15 +41,6 @@ struct Said {
 }
 
 #[derive(Debug)]
-struct Saying(AbortHandle);
-
-impl Drop for Saying {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-#[derive(Debug)]
 pub(super) struct Brain {
     /// The kinds that the part uses.
     uses: Vec<Arc<Family>>,
@@ -63,10 +53,11 @@ pub(super) struct Brain {
     origin: u64,
     max_word: usize,
     clock: (u64, Instant),
-    /// Says `Alive` also while the brain does not read, as it may not for as long as a model
-    /// takes to answer.
-    _alive: Saying,
+    /// `Alive` is said by the loop that does the work and never beside it, so a brain that hangs
+    /// is seen to.
+    alive_every: Duration,
     heard: Instant,
+    said: Instant,
     waiting: VecDeque<Told>,
     devices: BTreeMap<u32, Said>,
     /// The unit of the batch of devices that has not ended.
@@ -133,18 +124,6 @@ impl Brain {
         }
         let takes = core.can.contains(&wire::Addition::Flow.into());
         let now = Instant::now();
-        let every = Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4);
-        let alive = tokio::spawn({
-            let out = out.clone();
-            async move {
-                loop {
-                    sleep(every).await;
-                    if out.queue(W::Alive(wire::Alive::default())).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
         Ok(Self {
             uses: families,
             sure,
@@ -154,8 +133,9 @@ impl Brain {
             origin: core.origin,
             max_word: core.max_word as usize,
             clock: (core.now_us, now),
-            _alive: Saying(alive.abort_handle()),
+            alive_every: Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4),
             heard: now,
+            said: now,
             waiting: VecDeque::new(),
             devices: BTreeMap::new(),
             unit: None,
@@ -183,10 +163,15 @@ impl Brain {
             if let Some(told) = self.waiting.pop_front() {
                 return Ok(told);
             }
+            if self.said.elapsed() >= self.alive_every {
+                self.said = Instant::now();
+                self.out.queue(W::Alive(wire::Alive::default()))?;
+            }
             let word = tokio::select! {
                 biased;
                 word = self.urgent.next() => word?,
                 word = self.sure.next() => word?,
+                () = sleep_until(self.said + self.alive_every) => continue,
                 () = sleep_until(self.heard + LOST_AFTER) => return Err(SessionError::CoreLost),
             };
             self.heard = Instant::now();

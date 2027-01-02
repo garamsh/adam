@@ -333,6 +333,8 @@ pub enum Told {
 /// - A halt is heard as [`Told::Halt`] beside the devices that are [`State::Halted`];
 ///   [`Told::Release`] is not said, and the devices say what the brain holds.
 /// - [`Brain::next`] fails with [`SessionError::CoreLost`] when the core is silent or begins anew.
+/// - The core takes the brain for lost when [`Brain::next`] is not waited on: a brain waits on it
+///   beside whatever else it waits on, such as the answer of a model.
 #[derive(Debug)]
 pub struct Brain(Carried);
 
