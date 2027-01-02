@@ -2,7 +2,7 @@
 
 Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
 
-Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. The new versions of the common kinds and their packages are in `contract/kinds` (`adam-kinds`), which `cargo deny` keeps the core from depending on. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)). The Rust SDK (`sdk/rust`) speaks it for a part that gives devices, over `Link::words`; it does not yet say `under`. The core does not speak it yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. The new versions of the common kinds and their packages are in `contract/kinds` (`adam-kinds`), which `cargo deny` keeps the core from depending on. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)). The Rust SDK (`sdk/rust`) speaks it for a part that gives devices, over `Link::words`; it does not yet say `under`. The PC sandbox (`parts/sandbox`) and the connection to a tool server (`parts/tools`) are such parts, and no other part speaks the contract yet. No core program speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
 
 ## Current decisions
 
@@ -22,6 +22,7 @@ Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/
 - A part that does both has one link. Who sends a word says for which side it is meant. When the link ends, what it gave is away and what it held is released.
 - **The spec joins uses to parts.** Where one part alone uses something, it gets all there is and the spec says nothing. Where several do, each names under `uses` the part behind its own word for a thing, and the core calls the unit by that word towards it. Nothing in the spec changes, joins or filters a value: that is a part's work.
 - What does not fit ends with a `Bye` at the start that names both kinds. So does a circle of parts that act on each other. A circle in which they only read each other is allowed.
+- **A part that the Linux core starts says `Hello` within 10 s**, of being started and of the end of a session, or it is ended and started again. One that takes long to get ready says `Hello` first and registers its devices after.
 
 ### Words
 
@@ -86,6 +87,7 @@ The rest are additions. A side sends one only when the other named it.
 - The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
 - The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
 - **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
+- **What a brain says to the owner is an action `say`** on a device of the part that the spec names under `host.from`. When it ends done, the host reads its text as `Said`, once for its key; one that did not start, failed or was stopped is not said. One of which nobody can tell is read when it turns out done. The action goes out only once its text is on the disk. Only the code of the Body contract reads the text.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
 - **A state has a limit**, in bytes and in records after its snapshot. A record for which there is no room is refused, and the part writes a snapshot before it gives that record again. All that answers a `Hello` fits at once on the way, so a part that remembers takes words of 8 KiB at least.
 - **No action is started twice.** The numbers that a part has used count beyond its session and beyond a start of the core. To a used one the core answers as to an `Ask`, unless the action never started. `Ready.next_action` says where a part goes on that does not remember its last number. It counts the actions that left no record too: one whose number is more than 1,024 beyond the last on the disk goes to the disk as well, and after a start of the core the number is beyond that distance.
@@ -140,8 +142,8 @@ Of this section, the message `Start` is defined and the Rust SDK reads it; no pr
 
 - A part that runs as a process of its own inherits four descriptors: **3** the socket of ordinary words, **4** the socket of urgent words (`Stop`, `Stopped`), **5** a file with one `Start` (`adam/start/v1alpha1/start.proto`), **6** a file with the key of a model's API, empty for a part without one. No environment variable says any of it. A part that misses one does not start, and passes none of them on.
 - `Start` carries the part's name, its settings, its endpoints, the names, hosts and placeholders of its secrets, and whether the internet is limited. It has no field for a role: what a brain is told is in its settings, which it reads in its own shape and of which it refuses a name it does not know. The kinds a part may use are the core's alone.
-- **A part says its `Hello` within 10 s** after it was started, and again within 10 s after a session has ended. Until then the core takes it for one that runs, and after that for one that does not.
 - A part reads `Start` before any version is agreed. So `Start` only gains fields, no field of it changes what it means, and a part ignores a field that it does not know.
+- **A part says its `Hello` within 10 s** after it was started, and again within 10 s after a session has ended. Until then the core takes it for one that runs, and after that for one that does not.
 
 ### Frames
 

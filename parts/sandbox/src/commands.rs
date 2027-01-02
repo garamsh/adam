@@ -8,12 +8,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_contract::core::v1beta1 as core_wire;
-use adam_contract::launcher::v1beta1 as wire;
+use adam_contract::launcher::v1beta2 as wire;
 use adam_sdk::connection::{Reporter, Sending};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::Key;
-use adam_sdk::kinds::command::{self, How, Ran, Start, StartFailure};
+use adam_sdk::kinds::messages::command::{
+    Start, StartEnd, StartFailure, StartFailureReason, StartRunning, start_end::How,
+};
+use adam_sdk::session::SessionError;
 use bytes::Bytes;
+use prost::Message as _;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep};
@@ -211,14 +215,44 @@ pub(crate) fn look_request(name: &Name) -> wire::sandbox_to_launcher::Request {
     wire::sandbox_to_launcher::Request::LookAtBox(wire::LookAtBox { name: name.wire() })
 }
 
-/// The detail of a `start` that runs.
-fn running(state: &wire::BoxState) -> Bytes {
-    command::running(&state.output_path)
+/// Tells that an action never started, or that it ended when it was said before to go on, as one
+/// that was asked about and had not begun: after that it cannot be said that it never started.
+pub(crate) async fn not_begun(
+    reporter: &Reporter,
+    sending: &Sending,
+    why: Why,
+    text: String,
+) -> Result<(), SessionError> {
+    match reporter.not_started(sending, why, text.clone()).await {
+        Err(SessionError::Misuse(_)) => {
+            let end = match why {
+                Why::Invalid => End::new(Outcome::Failed, Why::Unspecified, text),
+                _ => End::new(
+                    Outcome::Stopped,
+                    Why::Stopped,
+                    "it was let go before it began",
+                ),
+            };
+            reporter.ended(sending, end).await
+        }
+        told => told,
+    }
 }
 
-fn failed_start(reason: StartFailure, message: impl Into<String>) -> End {
+/// The detail of a `start` that runs.
+pub(crate) fn running(state: &wire::BoxState) -> Bytes {
+    let running = StartRunning {
+        output_path: state.output_path.clone(),
+    };
+    running.encode_to_vec().into()
+}
+
+fn failed_start(reason: StartFailureReason, message: impl Into<String>) -> End {
     let mut end = End::new(Outcome::Failed, Why::Kind, message);
-    end.detail = reason.encode();
+    let failure = StartFailure {
+        reason: reason.into(),
+    };
+    end.detail = failure.encode_to_vec().into();
     end
 }
 
@@ -244,16 +278,16 @@ fn end_of(state: &wire::BoxState) -> Option<End> {
             return match not.cause() {
                 Cause::Asked | Cause::Expired => None,
                 Cause::Cancelled => Some(stopped(&state.why, reason)),
-                Cause::Folder => Some(failed_start(StartFailure::Folder, reason)),
-                Cause::NoRoom => Some(failed_start(StartFailure::NoRoom, reason)),
-                Cause::Unspecified => Some(failed_start(StartFailure::Unspecified, reason)),
+                Cause::Folder => Some(failed_start(StartFailureReason::Folder, reason)),
+                Cause::NoRoom => Some(failed_start(StartFailureReason::NoRoom, reason)),
+                Cause::Unspecified => Some(failed_start(StartFailureReason::Unspecified, reason)),
             };
         }
         Some(State::Ended(ended)) => ended.how,
         _ => None,
     };
     let how = match ended {
-        Some(core_wire::process_end::How::ExitStatus(status)) => How::Exit(status),
+        Some(core_wire::process_end::How::ExitStatus(status)) => How::ExitStatus(status),
         Some(core_wire::process_end::How::Signal(signal)) => How::Signal(signal),
         Some(core_wire::process_end::How::Lost(_)) | None => {
             let message = "the command started, and nobody saw how it ended";
@@ -262,19 +296,19 @@ fn end_of(state: &wire::BoxState) -> Option<End> {
     };
     // An output that cannot be read leaves the end without its first and last bytes.
     let (head, tail) = ends(&state.output_path, state.output_bytes).unwrap_or_default();
-    let detail = Ran {
-        how,
+    let detail = StartEnd {
+        how: Some(how),
         output_path: state.output_path.clone(),
         output_bytes: state.output_bytes,
-        head: head.into(),
-        tail: tail.into(),
+        head,
+        tail,
         dropped_bytes: state.dropped_bytes,
     };
     let mut end = match state.why.as_str() {
         "" => End::done(Bytes::new()),
         why => stopped(why, "the command was stopped".to_owned()),
     };
-    end.detail = detail.encode();
+    end.detail = detail.encode_to_vec().into();
     Some(end)
 }
 
@@ -307,31 +341,25 @@ impl Runner {
         given: oneshot::Sender<()>,
     ) {
         let name = Name::of(&sending);
-        if self.give(&sending, Some(open), Some(before)).await {
+        if self.give(&sending, open, before).await {
             drop(given);
             self.watch(&name, &sending).await;
         }
     }
 
     /// Gives a command to the launcher. `false` when the command needs nothing more.
-    async fn give(
-        &self,
-        sending: &Sending,
-        mut open: Option<Open>,
-        before: Option<oneshot::Receiver<()>>,
-    ) -> bool {
+    async fn give(&self, sending: &Sending, open: Open, mut before: oneshot::Receiver<()>) -> bool {
         let name = Name::of(sending);
         let Some(news) = self.with(&name, |command| command.news.clone()) else {
             return false;
         };
-        if let Some(mut before) = before {
-            while !self.settled(&name) {
-                tokio::select! {
-                    _ = &mut before => break,
-                    () = news.notified() => {}
-                }
+        while !self.settled(&name) {
+            tokio::select! {
+                _ = &mut before => break,
+                () = news.notified() => {}
             }
         }
+        let mut open = Some(open);
         while !self.settled(&name) {
             let Some(stop) = self.with(&name, |command| command.stop) else {
                 return false;
@@ -356,7 +384,7 @@ impl Runner {
                 Err(_) => self.boxes.wait().await,
                 Ok(Answer::BoxExists(_)) => open = None,
                 Ok(Answer::BoxNotOpened(refused)) => {
-                    let end = failed_start(StartFailure::Unspecified, refused.reason);
+                    let end = failed_start(StartFailureReason::Unspecified, refused.reason);
                     self.done(&name, sending, Some(end)).await;
                     return false;
                 }
@@ -419,10 +447,11 @@ impl Runner {
                 .map_or(0, |file| file.read_at(&mut buffer, at).unwrap_or_default());
             if read > 0 {
                 let printed = &buffer[..read];
-                match command::write_output(&self.reporter, sending, at, printed).await {
-                    Ok(next) => at = next,
-                    Err(_) => return,
+                let bytes = Bytes::copy_from_slice(printed);
+                if self.reporter.bytes(sending, at, bytes).await.is_err() {
+                    return;
                 }
+                at += read as u64;
                 look = SHORT_LOOK;
                 continue;
             }
@@ -451,35 +480,10 @@ impl Runner {
         let _ = match end {
             None => {
                 let reporter = &self.reporter;
-                reporter.not_started(sending, Why::Unspecified, "").await
+                not_begun(reporter, sending, Why::Unspecified, String::new()).await
             }
             Some(end) => self.reporter.ended(sending, end).await,
         };
-    }
-
-    /// Answers the core's question of a command that this process did not start.
-    pub(crate) async fn answer(self, sending: Sending) {
-        let name = Name::of(&sending);
-        if !self.give(&sending, None, None).await {
-            return;
-        }
-        let Some(state) = self.with(&name, |command| command.state.clone().unwrap_or_default())
-        else {
-            return;
-        };
-        if rank(Some(&state)) == 2 {
-            let told = self.reporter.running(&sending, running(&state)).await;
-            if told.is_ok() {
-                self.watch(&name, &sending).await;
-            }
-            return;
-        }
-        let end = end_of(&state).map(|end| match end.outcome {
-            // The answer that nobody can tell has no room for more than that.
-            Outcome::Unknown => End::new(Outcome::Unknown, Why::Unspecified, ""),
-            _ => end,
-        });
-        self.done(&name, &sending, end).await;
     }
 }
 
@@ -530,15 +534,15 @@ mod tests {
         state.output_path = file.path().display().to_string();
         state.output_bytes = 11;
         let detail = end_of(&state).map(|end| end.detail);
-        let expected = Ran {
-            how: How::Exit(0),
+        let expected = StartEnd {
+            how: Some(How::ExitStatus(0)),
             output_path: state.output_path.clone(),
             output_bytes: 11,
-            head: Bytes::from_static(b"first\nlast\n"),
-            tail: Bytes::from_static(b"first\nlast\n"),
+            head: b"first\nlast\n".to_vec(),
+            tail: b"first\nlast\n".to_vec(),
             dropped_bytes: 0,
         };
-        assert_eq!(detail, Some(expected.encode()));
+        assert_eq!(detail, Some(Bytes::from(expected.encode_to_vec())));
     }
 
     #[test]

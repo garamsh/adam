@@ -10,11 +10,10 @@ mod reserve;
 
 use std::path::{Path, PathBuf};
 
-use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Kind, Opened, Record};
+use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Opened, Record};
 use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
-use events::Types;
 pub use events::{Found, Keep};
 use reserve::Reserve;
 
@@ -82,6 +81,14 @@ CREATE TABLE ending (
     what BLOB NOT NULL,
     -- SHA-256 of what the action asked for.
     digest BLOB NOT NULL,
+    PRIMARY KEY (origin, number)
+);
+-- What a part says to the owner in an action that has not ended. `say`: the action's arguments.
+CREATE TABLE speech (
+    origin INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    brain TEXT NOT NULL,
+    say BLOB NOT NULL,
     PRIMARY KEY (origin, number)
 );
 -- The units that may keep something of actions of a part.
@@ -221,7 +228,6 @@ pub struct Store {
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
-    types: Types,
 }
 
 impl Store {
@@ -261,6 +267,12 @@ impl Store {
                 )));
             }
         }
+        // What was said in an action that is not open any more will not be heard to its end.
+        tx.execute(
+            "DELETE FROM speech WHERE NOT EXISTS (SELECT 1 FROM action WHERE action.origin = speech.origin
+            AND action.number = speech.number)",
+            [],
+        )?;
         let records = read(&tx)?;
         tx.commit()?;
         let store = Self {
@@ -268,7 +280,6 @@ impl Store {
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), room.ends),
             for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
-            types: Types::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match store.take_room() {
@@ -292,7 +303,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Full`] when there is no room for the record. Neither is there then.
+    /// [`StoreError::Full`] when there is no room for the record, or when it is the record of an action that says
+    /// something to the owner and there is no room for what it says: such an action does not go out without it.
+    /// Neither is there then.
     pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<bool, StoreError> {
         let may = may_use(record);
         match may {
@@ -301,18 +314,23 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
-        let types = std::mem::take(&mut self.types);
         if !happened.is_empty() {
             let both = self.attempt(&|tx| {
-                events::happened(tx, &types, happened)?;
-                apply(tx, record)
+                events::happened(tx, happened)?;
+                apply(tx, record, &[])
             });
             if !matches!(both, Err(StoreError::Full)) {
-                self.types = types;
                 return both.map(|()| true);
             }
+            if let Record::Opened(opened) = record {
+                for event in happened {
+                    if events::says(&self.db, event, opened.id)? {
+                        return both.map(|()| true);
+                    }
+                }
+            }
         }
-        let change = |tx: &Transaction<'_>| apply(tx, record);
+        let change = |tx: &Transaction<'_>| apply(tx, record, happened);
         let mut done = self.attempt(&change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
@@ -323,7 +341,6 @@ impl Store {
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
             done = self.attempt(&change);
         }
-        self.types = types;
         done.map(|()| happened.is_empty())
     }
 
@@ -334,20 +351,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for them.
     pub fn happened(&mut self, happened: &[Event]) -> Result<(), StoreError> {
         self.take_room()?;
-        let types = std::mem::take(&mut self.types);
-        let done = self.attempt(&|tx| events::happened(tx, &types, happened));
-        self.types = types;
-        done
-    }
-
-    /// Says which kinds there are, so that an event names the type of its action.
-    pub fn know_kinds(&mut self, kinds: &[Kind]) {
-        for kind in kinds {
-            for (number, action) in &kind.actions {
-                let of = (kind.name.clone(), *number);
-                self.types.insert(of, action.rule.name.clone());
-            }
-        }
+        self.attempt(&|tx| events::happened(tx, happened))
     }
 
     /// The spec in force, as it was given, and its revision.
@@ -433,7 +437,8 @@ type Change<'a> = dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + 'a;
 
 /// Changes the state as the record says. A record that the core gives again after a full disk can be older than
 /// one that is written, so no number goes back.
-fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
+/// `waiting`: the events that are not written yet.
+fn apply(tx: &Transaction<'_>, record: &Record, waiting: &[Event]) -> Result<(), StoreError> {
     // Before the tables change: an event says what is new.
     events::record(tx, record)?;
     match record {
@@ -487,6 +492,12 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             )?;
         }
         Record::Settled(id) => {
+            // The core lets go of it, so what it was saying is not heard to its end. Where its end waits to be
+            // written, that write still finds it.
+            let ends = |event: &Event| matches!(event, Event::Ended { id: of, .. } if of == id);
+            if !waiting.iter().any(ends) {
+                forget_action(tx, "speech", *id)?;
+            }
             forget_action(tx, "action", *id)?;
             forget_action(tx, "ending", *id)?;
         }
@@ -500,6 +511,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
         Record::Ended(end) => ended(tx, end)?,
         Record::Forget { memory, erasure } => {
             memory::forget(tx, memory, erasure.origin)?;
+            forget_speech(tx, erasure.origin)?;
             // A crash before the stops are written does not leave them running.
             tx.execute(
                 "UPDATE action SET stop = 1 WHERE origin = ?1",
@@ -509,6 +521,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
         }
         // A forgetting that the disk refused comes as this one once a newer memory is written.
         Record::Erase(erasure) => {
+            forget_speech(tx, erasure.origin)?;
             tx.execute(
                 "DELETE FROM ending WHERE origin = ?1",
                 [erasure.origin.cast_signed()],
@@ -538,6 +551,15 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             )?;
         }
     }
+    Ok(())
+}
+
+/// Nothing that a forgotten memory was saying is kept.
+fn forget_speech(tx: &Transaction<'_>, origin: u64) -> Result<(), StoreError> {
+    tx.execute(
+        "DELETE FROM speech WHERE origin = ?1",
+        [origin.cast_signed()],
+    )?;
     Ok(())
 }
 
