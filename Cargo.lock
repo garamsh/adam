@@ -116,12 +116,16 @@ dependencies = [
 name = "adam-conformance-link"
 version = "0.0.0"
 dependencies = [
+ "adam-contract 0.0.0",
  "adam-core-decide",
+ "adam-kinds",
  "adam-link",
  "command-fds",
  "prost",
+ "prost-types",
  "protox",
  "rustix",
+ "serde_json",
  "sha2",
  "tempfile",
 ]
@@ -374,6 +378,7 @@ dependencies = [
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",
@@ -478,6 +483,7 @@ dependencies = [
 name = "adam-tools"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",

@@ -7,6 +7,7 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
+#[expect(dead_code, reason = "the rows kill more than this test does")]
 mod harness;
 
 use std::collections::BTreeMap;

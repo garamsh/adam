@@ -311,7 +311,7 @@ async fn read_until(
     client: &mut BodyServiceClient<Channel>,
     fake: &FakeModel,
     body: &Path,
-    is_last: impl Fn(&Data) -> bool,
+    mut is_last: impl FnMut(&Data) -> bool,
 ) -> Vec<Data> {
     let request = ReadEventsRequest {
         after: 0,
@@ -376,7 +376,12 @@ pub struct Body {
 
 impl Body {
     pub async fn start() -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        Self::start_in(&std::env::temp_dir()).await
+    }
+
+    /// A body whose own folder is below `parent`.
+    pub async fn start_in(parent: &Path) -> Self {
+        let folder = tempfile::tempdir_in(parent).unwrap();
         let work = tempfile::tempdir().unwrap();
         let body = folder.path().join("body");
         fs::DirBuilder::new().mode(0o700).create(&body).unwrap();
@@ -425,6 +430,11 @@ impl Body {
     }
 
     pub async fn say(&mut self, key: &str, said: &str) {
+        self.try_say(key, said).await.unwrap();
+    }
+
+    /// Says it, and gives what the body answered when it did not take it.
+    pub async fn try_say(&mut self, key: &str, said: &str) -> Result<(), tonic::Code> {
         let say = SayRequest {
             key: key.to_owned(),
             brain: String::new(),
@@ -434,11 +444,12 @@ impl Body {
                 ..Heard::default()
             }),
         };
-        self.client.say(say).await.unwrap();
+        let taken = self.client.say(say).await;
+        taken.map(drop).map_err(|status| status.code())
     }
 
     /// The events from the first one on, up to the one that `is_last` says.
-    pub async fn read_until(&mut self, is_last: impl Fn(&Data) -> bool) -> Vec<Data> {
+    pub async fn read_until(&mut self, is_last: impl FnMut(&Data) -> bool) -> Vec<Data> {
         let folder = self.folder.path().join("body");
         read_until(&mut self.client, &self.fake, &folder, is_last).await
     }
@@ -450,6 +461,34 @@ impl Body {
         self.core.0.wait().unwrap();
         self.core = start_core(&body);
         self.client = client_of(&body).await;
+    }
+
+    /// `kill -9` of the launcher. The core ends with it, and both are then started again.
+    pub async fn kill_launcher(&mut self) {
+        self.launcher.0.kill().unwrap();
+        self.launcher.0.wait().unwrap();
+        let ended = async {
+            while self.core.0.try_wait().unwrap().is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(20), ended).await;
+        waited.expect("the core did not end with its launcher");
+        self.launcher = start_launcher(self.folder.path()).await;
+        let body = self.folder.path().join("body");
+        self.core = start_core(&body);
+        self.client = client_of(&body).await;
+    }
+
+    /// `kill -9` of the part that runs the program `name`, which whoever runs the body starts again.
+    pub fn kill_part(&self, name: &str) {
+        let running = below(self.launcher.0.id());
+        let (id, _) = running
+            .iter()
+            .find(|(_, it)| it == name)
+            .unwrap_or_else(|| panic!("no {name} in {running:?}"));
+        let id = rustix::process::Pid::from_raw(*id).unwrap();
+        rustix::process::kill_process(id, rustix::process::Signal::KILL).unwrap();
     }
 
     /// Takes every part out of the spec and waits until they are gone. The parts are ended before the launcher is:

@@ -9,8 +9,12 @@ use crate::check::{Failure, Outcome, ensure};
 use crate::play::{Core, LOST_AFTER, PATIENCE};
 use crate::subject::Subject;
 
+pub mod brain;
+pub mod command;
 pub mod core;
 pub mod device;
+pub mod files;
+pub mod tools;
 pub mod user;
 
 fn hello_comes_first(subject: &Subject, folder: &Path) -> Outcome {
