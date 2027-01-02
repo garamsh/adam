@@ -84,6 +84,14 @@ CREATE TABLE ending (
     digest BLOB NOT NULL,
     PRIMARY KEY (origin, number)
 );
+-- What a part says to the owner in an action that has not ended. `say`: the action's arguments.
+CREATE TABLE speech (
+    origin INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    brain TEXT NOT NULL,
+    say BLOB NOT NULL,
+    PRIMARY KEY (origin, number)
+);
 -- The units that may keep something of actions of a part.
 CREATE TABLE memory_unit (part TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (part, unit));
 -- What is still to be erased of memories that are forgotten.
@@ -500,6 +508,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
         Record::Ended(end) => ended(tx, end)?,
         Record::Forget { memory, erasure } => {
             memory::forget(tx, memory, erasure.origin)?;
+            forget_speech(tx, erasure.origin)?;
             // A crash before the stops are written does not leave them running.
             tx.execute(
                 "UPDATE action SET stop = 1 WHERE origin = ?1",
@@ -509,6 +518,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
         }
         // A forgetting that the disk refused comes as this one once a newer memory is written.
         Record::Erase(erasure) => {
+            forget_speech(tx, erasure.origin)?;
             tx.execute(
                 "DELETE FROM ending WHERE origin = ?1",
                 [erasure.origin.cast_signed()],
@@ -538,6 +548,15 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             )?;
         }
     }
+    Ok(())
+}
+
+/// Nothing that a forgotten memory was saying is kept.
+fn forget_speech(tx: &Transaction<'_>, origin: u64) -> Result<(), StoreError> {
+    tx.execute(
+        "DELETE FROM speech WHERE origin = ?1",
+        [origin.cast_signed()],
+    )?;
     Ok(())
 }
 

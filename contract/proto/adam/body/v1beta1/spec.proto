@@ -45,6 +45,9 @@ message Host {
   string to = 1;
   // The sources whose texts may be an instruction, such as `person`.
   repeated string trusted_sources = 2;
+  // The part that takes what a brain says to the owner: `Said` is there for each `say` on one of its devices
+  // that ends done, where the device's kind is one of `kinds`. Empty: there is no `Said`.
+  string from = 3;
 }
 
 // A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and

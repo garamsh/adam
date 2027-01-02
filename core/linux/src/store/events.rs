@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{
-    ActionEnded, ActionSent, Event, HaltState, InputTaken, SpecChanged, UnitState,
+    ActionEnded, ActionSent, Event, HaltState, InputTaken, Said, Spec, SpecChanged, UnitState,
 };
 use adam_contract::core::v1beta1::{
     ActionContent, Device, End, EndReason, KindVersion, Outcome, Trust,
@@ -14,7 +14,7 @@ use adam_contract::core::v1beta1::{
 use adam_contract::plugin::v1beta1::{
     BodyHalted, HostCancel, HostSaid, Input as Taken, LateAnswer, NotStarted, input, late_answer,
 };
-use adam_contract::text::v1beta1::Heard;
+use adam_contract::text::v1beta1::{Heard, Say};
 use adam_core_decide::{ActionId, Event as Happened, Input, InputWhat, Record};
 use adam_link::{Message as _, Why, report};
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -114,6 +114,11 @@ pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreE
             add(tx, unit, "unit", Data::Unit(state))
         }
         Record::Input(input) => input_taken(tx, input),
+        // Written alone where the disk had no room for the events beside it: what was said does not wait for them.
+        Record::Ended(over) => {
+            let done = matches!(&over.what, report::What::Ended(ended) if ended.outcome() == adam_link::Outcome::Done);
+            spoken(tx, over.id, done)
+        }
         // The events of actions need more than these records say: [`happened`] writes them.
         _ => Ok(()),
     }
@@ -186,6 +191,22 @@ pub(super) fn happened(
                     .optional()?;
                 let kind = kind.and_then(|kind| adam_link::Kind::decode(kind.as_slice()).ok());
                 let of_type = kind.and_then(|kind| types.get(&(kind.name, act.r#type)));
+                let from_part = unit.split('/').next();
+                if of_type.is_some_and(|name| name == "say")
+                    && from_part == speaker(tx)?.as_deref()
+                    && let Some(key) = act.key
+                {
+                    let id = ActionId::from(key);
+                    tx.execute(
+                        "INSERT OR REPLACE INTO speech VALUES (?1, ?2, ?3, ?4)",
+                        (
+                            id.origin.cast_signed(),
+                            id.number.cast_signed(),
+                            by,
+                            &act.arguments,
+                        ),
+                    )?;
+                }
                 let cut = act.arguments.len() > MOST_SHOWN;
                 let content = ActionContent {
                     device: format!("{unit}.{device}"),
@@ -210,10 +231,13 @@ pub(super) fn happened(
                 add(tx, by, "action_sent", Data::ActionSent(sent))?;
             }
             Happened::Ended { by, id, ended } => {
+                // Before its end, as a host has always seen it.
+                spoken(tx, *id, ended.outcome() == adam_link::Outcome::Done)?;
                 let (end, cut) = end(ended, now_ns());
                 action_ended(tx, by, *id, end, cut)?;
             }
             Happened::NotStarted { by, id, why } => {
+                spoken(tx, *id, false)?;
                 let reason = reason(why.why());
                 let end = End {
                     outcome: match why.why() {
@@ -235,6 +259,43 @@ pub(super) fn happened(
         }
     }
     Ok(())
+}
+
+/// The part whose devices take what is said to the owner.
+fn speaker(tx: &Transaction<'_>) -> Result<Option<String>, StoreError> {
+    let spec: Option<Vec<u8>> = tx
+        .query_row("SELECT bytes FROM spec", [], |row| row.get(0))
+        .optional()?;
+    let host = spec.and_then(|bytes| Spec::decode(bytes.as_slice()).ok()?.host);
+    Ok(host.map(|host| host.from).filter(|from| !from.is_empty()))
+}
+
+/// An action that says something to the owner is over. What was said as a whole is there, once: the write that
+/// says so takes it out of what is still being said.
+fn spoken(tx: &Transaction<'_>, id: ActionId, done: bool) -> Result<(), StoreError> {
+    let found: Option<(String, Vec<u8>)> = tx
+        .query_row(
+            "DELETE FROM speech WHERE origin = ?1 AND number = ?2 RETURNING brain, say",
+            (id.origin.cast_signed(), id.number.cast_signed()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((brain, say)) = found else {
+        return Ok(());
+    };
+    // Arguments that are no text are an action's alone.
+    let Ok(say) = Say::decode(say.as_slice()) else {
+        return Ok(());
+    };
+    if !done {
+        return Ok(());
+    }
+    let said = Said {
+        brain: brain.clone(),
+        repeat_key: repeat_key(id),
+        say: Some(say),
+    };
+    add(tx, &brain, "said", Data::Said(said))
 }
 
 fn action_ended(
