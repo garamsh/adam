@@ -1,21 +1,21 @@
 //! `adam-conformance-link suite <side> -- <program>` checks a program, and `fake <side> [--broken <how>]` is
-//! one to check. A side is `device` or `user`.
+//! one to check. A side is `device`, `user` or `core`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use adam_conformance_link::check::Check;
-use adam_conformance_link::fake::{device, user};
+use adam_conformance_link::fake::{core, device, user};
 use adam_conformance_link::part::Part;
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::way::Way;
 use adam_conformance_link::{inherited, suite};
 
 const USAGE: &str = "usage:
-  adam-conformance-link suite device|user [--only <words>] -- <program> [argument..]
+  adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
   adam-conformance-link suite command [--only <words>] [--setting <name>=<value>].. -- <program> [argument..]
-  adam-conformance-link fake device|user [--broken <how>] --dir <folder>";
+  adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +27,7 @@ fn main() -> ExitCode {
             let checks: &[Check] = match *side {
                 "device" => &suite::device::CHECKS,
                 "user" => &suite::user::CHECKS,
+                "core" => &suite::core::CHECKS,
                 _ => return usage(),
             };
             match rest {
@@ -46,8 +47,17 @@ fn main() -> ExitCode {
             Ok(broken) => run(|way| user::run(way, Some(broken))),
             Err(code) => code,
         },
+        ["fake", "core", "--dir", _] => core_side(None),
+        ["fake", "core", "--broken", how, "--dir", _] => match named(&core::Broken::ALL, how) {
+            Ok(broken) => core_side(Some(broken)),
+            Err(code) => code,
+        },
         _ => usage(),
     }
+}
+
+fn core_side(broken: Option<core::Broken>) -> ExitCode {
+    run(|room| core::run(room, inherited::second_way()?, broken))
 }
 
 fn usage() -> ExitCode {

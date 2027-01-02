@@ -1,5 +1,5 @@
-//! The program under test. It gets the two streams of its way as a plugin of today gets its sockets: on
-//! descriptor 3 the one for its words, on 4 the urgent one. `--dir <folder>` is where it may keep what has to
+//! The program under test. It gets the two streams of a way as a plugin of today gets its sockets: on
+//! descriptor 3 the one for its words, on 4 the urgent one, and a second way on 5 and 6. `--dir <folder>` is where it may keep what has to
 //! outlive it.
 
 use std::io;
@@ -29,29 +29,46 @@ pub struct Running(pub(crate) Child);
 impl Subject {
     /// Starts it, and gives the other end of its way.
     pub fn start(&self, folder: &Path) -> io::Result<(Running, Way)> {
-        let (sure, its_sure) = UnixStream::pair()?;
-        let (urgent, its_urgent) = UnixStream::pair()?;
-        // As little as the system allows, so that a program whose words are not read soon has to wait.
-        set_socket_send_buffer_size(&its_sure, 1).map_err(io::Error::from)?;
+        let (running, [way]) = self.start_ways(folder)?;
+        Ok((running, way))
+    }
+
+    /// Starts it with so many ways: the streams of each on two descriptors in order, from 3 on.
+    pub fn start_ways<const N: usize>(&self, folder: &Path) -> io::Result<(Running, [Way; N])> {
+        let (mut ways, mut mappings) = (Vec::new(), Vec::new());
+        let mut child_fd = 3;
+        for _ in 0..N {
+            let (sure, its_sure) = UnixStream::pair()?;
+            let (urgent, its_urgent) = UnixStream::pair()?;
+            // As little as the system allows, so that a program whose words are not read soon has to wait.
+            set_socket_send_buffer_size(&its_sure, 1).map_err(io::Error::from)?;
+            for its in [its_sure, its_urgent] {
+                mappings.push(FdMapping {
+                    parent_fd: OwnedFd::from(its),
+                    child_fd,
+                });
+                child_fd += 1;
+            }
+            ways.push((sure, urgent));
+        }
         let child = Command::new(&self.program)
             .args(&self.arguments)
             .arg("--dir")
             .arg(folder)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .fd_mappings(vec![
-                FdMapping {
-                    parent_fd: OwnedFd::from(its_sure),
-                    child_fd: 3,
-                },
-                FdMapping {
-                    parent_fd: OwnedFd::from(its_urgent),
-                    child_fd: 4,
-                },
-            ])
+            .fd_mappings(mappings)
             .map_err(io::Error::other)?
             .spawn()?;
-        Ok((Running(child), Way::new(sure, urgent)?))
+        let running = Running(child);
+        let ways: io::Result<Vec<Way>> = ways
+            .into_iter()
+            .map(|(sure, urgent)| Way::new(sure, urgent))
+            .collect();
+        let ways = ways?
+            .try_into()
+            .map_err(|_| io::Error::other("not as many ways as asked for"))?;
+        Ok((running, ways))
     }
 }
 

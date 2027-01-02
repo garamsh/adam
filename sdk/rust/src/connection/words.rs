@@ -43,7 +43,7 @@ const MOST_UNSURE_DEVICES: usize = 64;
 const OPEN_WHERE_NOT_SAID: u32 = 64;
 /// The smallest largest word that a core may name.
 const LEAST_WORD: u32 = 256;
-/// What a word holds beside the data of a piece.
+/// What a word holds beside the data of a piece or of an event.
 const BESIDE_DATA: usize = 64;
 /// What a piece takes of the core's room beside its data.
 const BESIDE_ROOM: usize = 16;
@@ -650,10 +650,12 @@ impl Reporter {
         }
         {
             let mut book = self.book();
-            if book.away {
+            // With no session, or before it has taken the unit again, the piece is lost.
+            if !book.said_of(id) {
                 book.cut(id);
+                return Ok(());
             }
-            if book.flow.room == 0 || !book.said_of(id) {
+            if book.flow.room == 0 {
                 return Ok(());
             }
             // Half of the room at most, so that the core says what it applied before this side
@@ -867,7 +869,30 @@ impl Reporter {
         if !self.book().takes_of(observation.device) {
             return Ok(());
         }
-        self.say(W::Event(event)).await
+        self.say_event(event).await
+    }
+
+    /// Says an event, in as many words as it takes. No other event may come between them, so they
+    /// are queued while the book is held.
+    async fn say_event(&self, mut event: wire::Event) -> Result<(), SessionError> {
+        let wait = {
+            let book = self.book();
+            if book.away {
+                return Ok(());
+            }
+            let most = book.max_word.saturating_sub(BESIDE_DATA);
+            let mut rest = Bytes::from(std::mem::take(&mut event.data));
+            loop {
+                let mut part = event.clone();
+                part.data = rest.split_to(rest.len().min(most)).into();
+                part.more = !rest.is_empty();
+                let wait = book.sure.queue(W::Event(part))?;
+                if rest.is_empty() {
+                    break wait;
+                }
+            }
+        };
+        written(wait).await
     }
 
     /// Nothing answers a `Settle`: the core sends it again until the part is done with it.
@@ -1097,8 +1122,9 @@ impl Connection {
                 devices.push(wire::Device {
                     number: offer.number,
                     name: offer.name.clone(),
-                    kind: Some(kind.version()),
+                    // Empty: nothing is said of this one device.
                     description: String::new(),
+                    kind: Some(kind.version()),
                     values: Some(offer.values.to_vec()),
                     limits: Some(wire::Limits {
                         watchdog_ms: u32::try_from(offer.limits.watchdog_ms).unwrap_or(u32::MAX),

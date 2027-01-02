@@ -1,8 +1,9 @@
-//! The messages of the common kinds as types of the SDK. `command` and `files` are here; the others
-//! follow.
+//! The messages of the common kinds as types of the SDK. `command`, `files`, `text` and
+//! `tools` are here; the others follow.
 
 pub mod command;
 pub mod files;
+pub mod text;
 pub mod tools;
 
 /// The messages of the common kinds as the Link contract has them: what [`Link::words`] brings as
@@ -11,5 +12,5 @@ pub mod tools;
 ///
 /// [`Link::words`]: crate::link::Link::words
 pub mod messages {
-    pub use adam_kinds::{command, files};
+    pub use adam_kinds::{command, files, tools};
 }

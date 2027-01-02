@@ -109,9 +109,9 @@ jobs:
             targets: test-rust
           - shard: rest
             tests: --workspace --exclude adam-conformance
-            targets: test-rust test-rust-root build-rust
+            targets: test-rust test-rust-stops test-rust-root build-rust
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,6 +126,11 @@ jobs:
           # Both read one cache. The job that builds the most writes it.
           shared-key: test-rust
           save-if: ${{ github.event_name == 'push' && matrix.shard == 'rest' }}
+      # The tests of run/box hold its boxes against those of the Go package.
+      # The release of sluice that the tests of run/sluice run is read from go.mod.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       # The stability tests make a small disk with bubblewrap.
       - uses: ./.github/actions/boxes
       - name: Test the crates
@@ -194,10 +199,6 @@ jobs:
         include:
           - rows: restart_at_each_write
           - skip: restart_at_each_write
-          # The row of a tool server with the connection of parts/tools, until it takes the place of
-          # the Go one (#226).
-          - tools: rust
-            rows: the_tool_server_connection_dies_and_hangs
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -222,7 +223,6 @@ jobs:
           THREADS: 3
           ROWS: ${{ matrix.rows }}
           SKIP: ${{ matrix.skip }}
-          TOOLS: ${{ matrix.tools }}
         run: make test-stability
 
   audit:
@@ -312,7 +312,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.slow == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -323,6 +323,9 @@ jobs:
           test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
           echo "runner image: $ImageOS $ImageVersion"
           echo "kernel: $(uname -r), security modules: $(cat /sys/kernel/security/lsm)"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

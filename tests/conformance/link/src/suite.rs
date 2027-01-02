@@ -11,6 +11,7 @@ use crate::subject::Subject;
 
 pub mod brain;
 pub mod command;
+pub mod core;
 pub mod device;
 pub mod files;
 pub mod user;

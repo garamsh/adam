@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use adam_sdk::given::{Given, Value};
+use adam_sdk::given::{Part, Value};
 use reqwest::Url;
 
 /// How long a call waits for its answer unless the spec says otherwise.
@@ -55,8 +55,8 @@ impl Settings {
     /// # Errors
     ///
     /// When a setting is missing or is not what it has to be.
-    pub fn read(given: &Given) -> Result<Self, Invalid> {
-        let values = &given.settings;
+    pub fn read(part: &Part) -> Result<Self, Invalid> {
+        let values = &part.settings;
         only(values, &["url", "call_timeout_ms", "only_reads", "key"])?;
         let url = match values.get("url") {
             Some(Value::Text(url)) if !url.is_empty() => url,
@@ -96,12 +96,12 @@ impl Settings {
         };
         let key = match values.get("key") {
             None => None,
-            Some(Value::Map(key)) => Some(read_key(key, &url, given)?),
+            Some(Value::Map(key)) => Some(read_key(key, &url, part)?),
             Some(_) => return Err(invalid("the setting key is not an object")),
         };
         Ok(Self {
             url,
-            gateway: given.endpoints.get(GATEWAY).map(PathBuf::from),
+            gateway: part.endpoints.get(GATEWAY).map(PathBuf::from),
             key,
             call_timeout,
             only_reads,
@@ -114,7 +114,7 @@ impl Settings {
 fn read_key(
     key: &BTreeMap<String, Value>,
     url: &Url,
-    given: &Given,
+    part: &Part,
 ) -> Result<(String, String), Invalid> {
     only(key, &["secret", "header", "prefix"])?;
     let text = |name: &str, otherwise: &str| match key.get(name) {
@@ -133,7 +133,7 @@ fn read_key(
         url.host_str().unwrap_or_default(),
         url.port().unwrap_or(443)
     );
-    let found = given.secrets.iter().find(|one| one.name == secret);
+    let found = part.secrets.iter().find(|one| one.name == secret);
     let Some(found) = found else {
         return Err(invalid(format!("the box has no secret {secret:?}")));
     };
@@ -149,8 +149,8 @@ mod tests {
 
     use super::*;
 
-    fn given(settings: &[(&str, Value)]) -> Given {
-        Given {
+    fn given(settings: &[(&str, Value)]) -> Part {
+        Part {
             settings: settings
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), value.clone()))
@@ -160,7 +160,7 @@ mod tests {
                 hosts: vec!["tools.test:443".to_owned()],
                 placeholder: "placeholder".to_owned(),
             }],
-            ..Given::default()
+            ..Part::default()
         }
     }
 

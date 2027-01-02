@@ -3,7 +3,7 @@
 A suite of the [Link contract](../../../docs/architecture/link.md), played from outside, and stand-ins that show
 that each check notices. The suites of the contracts of today are one folder up, and stay as they are.
 
-Built are the side with devices and the using side. The suite plays the core, and looks only at what the program says.
+Built are the side with devices, the using side and the core. The suite plays the other end of the way, the core or the parts, and looks only at what the program says.
 
 ## How a program is started
 
@@ -29,6 +29,15 @@ It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked
 [its four descriptors](../../../docs/architecture/link.md), and is its core and its launcher: commands run on the
 machine that the suite runs on, as its user, in a folder of the check's own, with a second folder that is given to read. `--setting <name>=<value>` gives a
 setting of the part, in which `{folder}` is that folder.
+
+## What a core under test has to have
+
+It is started with two ways, the streams of the first on the descriptors 3 and 4 and of the second on 5 and 6. It
+names the part of the first `room` and of the second `mind`, joins the mind to all that the room gives, and lets
+the mind halt the body. It knows nothing of `never.seen/lamp/v1`: the room brings the package.
+
+`suite core` checks it, and `fake core` is `adam-core-decide` over these ways with a disk that is only memory.
+Nothing kills a core yet, since the fake keeps nothing over a kill.
 
 ## Faults that came back
 

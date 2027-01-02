@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-part = { package = "adam-sdk", version = "0.0.0", path = "../../sdk/rust" }
 adam-sdk = { package = "adam-sdk-old", version = "0.0.0", path = "../../old/sdk" }
 bytes = "1.12.2"
 command-fds = "0.3.4"

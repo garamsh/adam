@@ -19,6 +19,11 @@ syntax = "proto3";
 // v1beta2 is v1beta1 for the new body: what a plugin is told at its start is
 // adam.start.v1alpha1.Start, and nothing is taken from adam.plugin. The new launcher and the new
 // core speak this one only.
+//
+// The plugins and the core. When the core's connection is gone and no new one comes within a fixed
+// time, the launcher ends every plugin; so does a launcher that took plugins up and hears from no
+// core in that time. A core that is back sooner finds them, and ends what is left and starts anew.
+// The boxes of commands are not plugins: they go on without a core.
 package adam.launcher.v1beta2;
 
 import "adam/core/v1beta1/box.proto";
