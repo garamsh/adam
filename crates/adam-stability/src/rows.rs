@@ -19,6 +19,7 @@ use tokio::time::{Instant, sleep, timeout};
 use crate::check::{Failure, Run, judge, judge_ends};
 use crate::fake::ApiFailure;
 use crate::fault::Fault;
+use crate::model::{Call, Outcome as Told};
 use crate::needs::Missing;
 use crate::script::{HELD_FROM, INPUTS, LEFT, LONG_EVERY, REFUSED, Task};
 use crate::stop::{Program, SUPERVISOR_POINT};
@@ -30,6 +31,13 @@ mod broken;
 
 /// How long a body has to get through what it was given.
 const SETTLE: Duration = Duration::from_secs(600);
+
+/// How many kills may follow one another closely. A brain that dies five times at the same record
+/// stops, and reports it.
+const KILLS_IN_A_ROW: u32 = 4;
+
+/// How long a body is then left for its brain to get further.
+const GETS_FURTHER: Duration = Duration::from_secs(10);
 
 /// How soon a plugin that hangs is ended.
 const PLUGIN_HANGS: Duration = Duration::from_secs(10);
@@ -246,6 +254,9 @@ async fn killed_run(
         if !found.is_empty() {
             kill(body, target, &found).await?;
             done += 1;
+            if done % KILLS_IN_A_ROW == 0 {
+                sleep(GETS_FURTHER).await;
+            }
         }
     }
     ensure!(done > 0, "no kill of {target:?} fell into the run");
@@ -932,8 +943,8 @@ pub async fn no_action_twice<S: Subject>(mut start: impl FnMut() -> Result<S, Er
             verdict(&mut body, &tasks, Kept::after(target)).await?;
             let uncertain = ends(&body.events().await?).contains(&Outcome::Uncertain);
             ensure!(
-                uncertain || body.requests() == reference,
-                "nothing was uncertain, and the model was asked otherwise"
+                uncertain || lost_a_command(&body.exchanges()) || body.requests() == reference,
+                "nothing was uncertain or lost, and the model was asked otherwise"
             );
             Ok(())
         };
@@ -943,6 +954,14 @@ pub async fn no_action_twice<S: Subject>(mut start: impl FnMut() -> Result<S, Er
             .map_err(|error| format!("kills of {target:?}: {error}"))?;
     }
     Ok(())
+}
+
+/// Whether a command that was called still running turned out not started. The brain tells the model
+/// of it, which a run without a kill never does.
+fn lost_a_command(exchanges: &[(Call, Option<Told>)]) -> bool {
+    exchanges.iter().any(|(_, told)| {
+        matches!(told, Some(Told::Ended(said)) if said.ends_with("not started after all."))
+    })
 }
 
 /// The nth task after the script whose command outlasts `run`.
