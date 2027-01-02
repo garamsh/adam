@@ -7,12 +7,18 @@
 use std::thread;
 use std::time::Duration;
 
-use adam_contract::body::v1beta1::{Plugin, Spec};
+use adam_contract::body::v1beta1::{
+    BodyHalted, Event, InputTaken, LateAnswer, NotStarted, Plugin, Said, Spec, event, input,
+    late_answer,
+};
+use adam_contract::text::v1beta2 as text;
 use adam_contract_v010::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract_v010::body::v1beta1::{
     CancelRequest, ConfigureRequest, GetStatusRequest, ReadEventsRequest, SayRequest, event::Data,
     read_events_response::Message as Read,
 };
+use adam_contract_v010::plugin::v1beta1::input::What;
+use adam_contract_v010::plugin::v1beta1::late_answer::Answer;
 use adam_contract_v010::text::v1beta1::Heard;
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::way::Run;
@@ -82,7 +88,19 @@ async fn the_client_of_v0_1_0_talks_to_the_core() {
             panic!("{:?}", event.data);
         };
         assert_eq!(taken.brain, "llm");
-        assert_eq!(taken.input.unwrap().number, number);
+        let input = taken.input.unwrap();
+        assert_eq!(input.number, number);
+        match input.what {
+            Some(What::Said(given)) => {
+                let text = given.heard.unwrap().text;
+                assert_eq!(
+                    (number, given.source.as_str(), text.as_str()),
+                    (said, "person", "hello")
+                );
+            }
+            Some(What::Cancel(_)) => assert_eq!(number, cancelled),
+            other => panic!("{other:?}"),
+        }
     }
     let status = client.get_status(GetStatusRequest {}).await.unwrap();
     let status = status.into_inner().status.unwrap();
@@ -100,4 +118,72 @@ async fn the_client_of_v0_1_0_talks_to_the_core() {
     let _ = server.await;
     remote.end();
     run.join().unwrap();
+}
+
+/// What the events hold of the messages that moved into the Body contract, and what is said in them.
+#[test]
+fn the_client_of_v0_1_0_reads_the_moved_messages() {
+    let read = |data: event::Data| {
+        let event = Event {
+            data: Some(data),
+            ..Event::default()
+        };
+        let old = adam_contract_v010::body::v1beta1::Event::decode(&*event.encode_to_vec());
+        old.unwrap().data.unwrap()
+    };
+    let taken = |what: input::What| {
+        let data = event::Data::Input(InputTaken {
+            brain: "llm".to_owned(),
+            input: Some(adam_contract::body::v1beta1::Input {
+                number: 7,
+                at_ns: 8,
+                what: Some(what),
+            }),
+        });
+        let Data::Input(old) = read(data) else {
+            panic!("not an input");
+        };
+        let input = old.input.unwrap();
+        assert_eq!((input.number, input.at_ns), (7, 8));
+        input.what.unwrap()
+    };
+
+    let What::Halted(halted) = taken(input::What::Halted(BodyHalted {
+        by: "host".to_owned(),
+        reason: "stop".to_owned(),
+    })) else {
+        panic!("not a halt");
+    };
+    assert_eq!(
+        (halted.by.as_str(), halted.reason.as_str()),
+        ("host", "stop")
+    );
+
+    let What::LateAnswer(late) = taken(input::What::LateAnswer(LateAnswer {
+        repeat_key: "k".to_owned(),
+        answer: Some(late_answer::Answer::NotStarted(NotStarted {})),
+    })) else {
+        panic!("not a late answer");
+    };
+    assert_eq!(late.repeat_key, "k");
+    assert!(matches!(late.answer, Some(Answer::NotStarted(_))));
+
+    let data = event::Data::Said(Said {
+        brain: "llm".to_owned(),
+        repeat_key: "k".to_owned(),
+        say: Some(text::Say {
+            text: "done".to_owned(),
+            purpose: text::Purpose::Report.into(),
+            answers: vec![7],
+            cause: text::Cause::UsageLimit.into(),
+        }),
+    });
+    let Data::Said(old) = read(data) else {
+        panic!("not said");
+    };
+    let say = old.say.unwrap();
+    assert_eq!(
+        (say.text.as_str(), say.purpose, say.answers, say.cause),
+        ("done", 2, vec![7], 3)
+    );
 }

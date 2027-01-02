@@ -24,7 +24,7 @@ use rustix::process::{Pid, Resource, Signal, getrlimit, kill_process, setrlimit}
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::UnixListenerStream;
-use tonic::{Request, Response, Status, Streaming};
+use tonic::{Request, Response, Status};
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args();
@@ -361,22 +361,6 @@ impl BodyService for Core {
         &self,
         _: Request<ReadEventsRequest>,
     ) -> Result<Response<Self::ReadEventsStream>, Status> {
-        not_asked()
-    }
-
-    type AttachStream = Answers<AttachResponse>;
-    async fn attach(
-        &self,
-        _: Request<Streaming<AttachRequest>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
-        not_asked()
-    }
-
-    type AttachHaltsStream = Answers<AttachHaltsResponse>;
-    async fn attach_halts(
-        &self,
-        _: Request<Streaming<AttachHaltsRequest>>,
-    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
         not_asked()
     }
 }

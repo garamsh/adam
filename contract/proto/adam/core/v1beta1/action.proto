@@ -26,9 +26,8 @@ message ActionContent {
   string type = 2;
   // The kind's message for this type, serialized. At most 9 MiB.
   bytes arguments = 3;
-  // Sequence number of the event it was decided from, where the kind asks for one. It is an event of
-  // the device that this one is seen on, or of this one where it is seen on none.
-  uint64 observation = 4;
+  reserved 4;
+  reserved "observation";
 }
 
 // How an action ended. An action has one end, and it is never changed.

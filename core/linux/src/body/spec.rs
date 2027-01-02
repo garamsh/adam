@@ -197,11 +197,6 @@ fn old_form(spec: &Spec, wrong: &mut Wrong) {
         "is the old form: name the part itself under `uses` and in `host.to`",
     );
     wrong.must(
-        spec.host_connections.is_empty(),
-        "host_connections",
-        "belongs to a later version",
-    );
-    wrong.must(
         spec.memory.is_none(),
         "memory",
         "belongs to a later version",
@@ -217,7 +212,6 @@ fn old_form(spec: &Spec, wrong: &mut Wrong) {
                 "connection",
                 "is the old form: leave it out, and write `trusted` and `away_limit_ms` on the plugin itself",
             ),
-            Some(Role::Checker(_)) => ("checker", "belongs to a later version"),
         };
         wrong.must(false, &format!("plugins[{at}].{role}"), write);
     }
