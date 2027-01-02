@@ -166,8 +166,11 @@ type Host struct {
 	To string `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
 	// The sources whose texts may be an instruction, such as `person`.
 	TrustedSources []string `protobuf:"bytes,2,rep,name=trusted_sources,json=trustedSources,proto3" json:"trusted_sources,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The part that takes what a brain says to the owner: `Said` is there for each `say` on one of its devices
+	// that ends done. Empty: there is no `Said`.
+	From          string `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Host) Reset() {
@@ -212,6 +215,13 @@ func (x *Host) GetTrustedSources() []string {
 		return x.TrustedSources
 	}
 	return nil
+}
+
+func (x *Host) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
 }
 
 // A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and
@@ -930,10 +940,11 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x10host_connections\x18\b \x03(\v2!.adam.body.v1beta1.HostConnectionR\x0fhostConnections\x12-\n" +
 	"\x05seats\x18\t \x03(\v2\x17.adam.body.v1beta1.SeatR\x05seats\x12+\n" +
 	"\x04host\x18\n" +
-	" \x01(\v2\x17.adam.body.v1beta1.HostR\x04host\"?\n" +
+	" \x01(\v2\x17.adam.body.v1beta1.HostR\x04host\"S\n" +
 	"\x04Host\x12\x0e\n" +
 	"\x02to\x18\x01 \x01(\tR\x02to\x12'\n" +
-	"\x0ftrusted_sources\x18\x02 \x03(\tR\x0etrustedSources\"0\n" +
+	"\x0ftrusted_sources\x18\x02 \x03(\tR\x0etrustedSources\x12\x12\n" +
+	"\x04from\x18\x03 \x01(\tR\x04from\"0\n" +
 	"\x04Seat\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xab\x05\n" +
