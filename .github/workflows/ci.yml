@@ -185,6 +185,10 @@ jobs:
         include:
           - rows: restart_at_each_write
           - skip: restart_at_each_write
+          # The row of a tool server with the connection of parts/tools, until it takes the place of
+          # the Go one (#226).
+          - tools: rust
+            rows: the_tool_server_connection_dies_and_hangs
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -209,6 +213,7 @@ jobs:
           THREADS: 3
           ROWS: ${{ matrix.rows }}
           SKIP: ${{ matrix.skip }}
+          TOOLS: ${{ matrix.tools }}
         run: make test-stability
 
   audit:
