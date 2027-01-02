@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::watch;
-use tokio::time::timeout;
+use tokio::sync::{Notify, watch};
+use tokio::time::{Instant, sleep_until};
 
 use crate::body::spec::{self, Part};
 use crate::way::Configured;
@@ -26,41 +27,123 @@ pub trait Starter: Send {
     fn runs(&self, _running: &Self::Running) -> bool {
         true
     }
+
+    /// Told when a part may have stopped running, so that it is looked at at once.
+    fn news(&self) -> Arc<Notify> {
+        Arc::default()
+    }
 }
 
-/// After this long a part that does not run is started again.
-const AGAIN: Duration = Duration::from_secs(5);
+/// How often the parts are looked at when nothing is told of them.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// A part that ran this long before it ended is started again at once.
+const STEADY_AFTER: Duration = Duration::from_secs(60);
+/// The longest wait before a part that keeps ending is started again.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// A part of the spec in force.
+struct Slot<R> {
+    part: Part,
+    /// How many times it ended, or did not start, since it last ran for a while.
+    failures: u32,
+    state: State<R>,
+}
+
+enum State<R> {
+    Runs {
+        running: R,
+        since: Instant,
+    },
+    /// It does not run, and is not started before this.
+    Down {
+        until: Instant,
+    },
+}
+
+impl<R> Slot<R> {
+    /// Counts one end, and says when the next start is: at once after the first, then after 1 s and twice as long
+    /// each time.
+    fn ended(&mut self) {
+        let wait = match self.failures {
+            0 => Duration::ZERO,
+            n => Duration::from_secs(1 << (n - 1).min(6)).min(LONGEST_WAIT),
+        };
+        self.failures = self.failures.saturating_add(1);
+        self.state = State::Down {
+            until: Instant::now() + wait,
+        };
+    }
+}
 
 /// Keeps the parts of the spec in force running, until the core is gone. A part that the next spec says the same of
-/// goes on; all that are to end are ended before one is started. One that does not start, or that ends, is started
-/// again after a while.
+/// goes on; all that are to end are ended before one is started, and one that the spec changed is started at once.
+/// One that does not start, or that ends by itself, is started again: at once the first time and after it ran a
+/// minute, otherwise after a wait that grows.
 pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>>, mut starter: S) {
-    let mut running: BTreeMap<String, (Part, S::Running)> = BTreeMap::new();
+    let mut slots: BTreeMap<String, Slot<S::Running>> = BTreeMap::new();
+    let news = starter.news();
     loop {
         let in_force = configured.borrow_and_update().clone();
+        // When the first of those that do not run is to be started, where the spec holds.
+        let mut due = None;
         if let Some(in_force) = in_force {
             match spec::read(&in_force.spec) {
                 Ok(body) => {
-                    running.retain(|_, (part, started)| {
-                        body.parts.contains(part) && starter.runs(started)
-                    });
-                    for part in body.parts {
-                        if running.contains_key(&part.name) {
-                            continue;
-                        }
-                        match starter.start(&part) {
-                            Ok(started) => {
-                                running.insert(part.name.clone(), (part, started));
+                    // What it did before a new spec says nothing of what the spec says now.
+                    slots.retain(|_, slot| body.parts.contains(&slot.part));
+                    for slot in slots.values_mut() {
+                        if let State::Runs { running, since } = &slot.state
+                            && !starter.runs(running)
+                        {
+                            if since.elapsed() >= STEADY_AFTER {
+                                slot.failures = 0;
                             }
-                            Err(error) => log(&format!("{} does not start: {error}", part.name)),
+                            // This drops the one that ran, which ends it.
+                            slot.ended();
                         }
                     }
+                    for part in body.parts {
+                        let slot = slots.entry(part.name.clone()).or_insert_with(|| Slot {
+                            part,
+                            failures: 0,
+                            state: State::Down {
+                                until: Instant::now(),
+                            },
+                        });
+                        if !matches!(slot.state, State::Down { until } if until <= Instant::now()) {
+                            continue;
+                        }
+                        match starter.start(&slot.part) {
+                            Ok(running) => {
+                                let since = Instant::now();
+                                slot.state = State::Runs { running, since };
+                            }
+                            Err(error) => {
+                                log(&format!("{} does not start: {error}", slot.part.name));
+                                slot.ended();
+                            }
+                        }
+                    }
+                    let waits = slots.values().filter_map(|slot| match slot.state {
+                        State::Down { until } => Some(until),
+                        State::Runs { .. } => None,
+                    });
+                    // One that did not start, for the first time, is due at once.
+                    due = waits.min();
                 }
                 Err(wrong) => log(&format!("the spec in force does not hold: {wrong}")),
             }
         }
-        if let Ok(Err(_)) = timeout(AGAIN, configured.changed()).await {
-            return;
+        let look = Instant::now() + LOOK_EVERY;
+        let next = due.map_or(look, |due| due.min(look));
+        tokio::select! {
+            changed = configured.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = news.notified() => {}
+            () = sleep_until(next) => {}
         }
     }
 }
