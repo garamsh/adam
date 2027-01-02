@@ -81,3 +81,41 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Spoken> {
         streams,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_says_its_name_and_the_numbers_of_its_actions() {
+        let kind = KindRule {
+            name: "never.seen/bell/v1".to_owned(),
+            minor: 2,
+            ..KindRule::default()
+        };
+        let ring = ActionRule {
+            number: 3,
+            name: "ring".to_owned(),
+            ..ActionRule::default()
+        };
+        let set = Set {
+            file: vec![File {
+                messages: vec![Holder {
+                    options: Some(MessageOptions {
+                        action: Some(ring.encode_to_vec()),
+                        stream: None,
+                    }),
+                }],
+                options: Some(FileOptions {
+                    kind: Some(kind.encode_to_vec()),
+                }),
+            }],
+        };
+
+        let spoken = read(&set.encode_to_vec());
+
+        let said = spoken.map(|spoken| (spoken.name, spoken.minor, spoken.actions));
+        let actions = vec![(3, "ring".to_owned())];
+        assert_eq!(said, Some(("never.seen/bell/v1".to_owned(), 2, actions)));
+    }
+}

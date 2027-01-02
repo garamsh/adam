@@ -203,3 +203,33 @@ async fn registers_acts_streams_halts_and_comes_back() -> Result<(), Failed> {
     assert!(matches!(core.sure.report().await?, What::NotStarted(_)));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_new_session_stops_what_ran_and_offers_the_unit_again() -> Result<(), Failed> {
+    use wire::report::What;
+
+    let (end, mut core) = link()?;
+    let _running = tokio::spawn(part::run(end, part::Memory::default()));
+    let mark = greet(&mut core, 0).await?;
+    core.sure.say(act(1, "wait")).await?;
+    assert!(matches!(core.sure.report().await?, What::Running(_)));
+    assert!(matches!(core.sure.hear().await?, W::Piece(_)));
+
+    // The core begins anew. The part lets what ran go, and says Hello again.
+    core.sure.say(W::Hello(wire::Hello::default())).await?;
+    greet(&mut core, mark).await?;
+
+    core.sure
+        .say(W::Ask(wire::Ask {
+            key: key(1),
+            retry: 1,
+            device: 1,
+            from: 0,
+        }))
+        .await?;
+    let What::Ended(ended) = core.sure.report().await? else {
+        return Err("no end".into());
+    };
+    assert_eq!(ended.why(), wire::Why::SenderGone);
+    Ok(())
+}
