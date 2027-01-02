@@ -16,6 +16,8 @@ use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 const VERSION: u32 = 1;
 /// The additions that the core understands.
 const CAN: [Addition; 2] = [Addition::Flow, Addition::Kinds];
+/// Also on a way that hands over open files.
+const CAN_WITH_FILES: [Addition; 3] = [Addition::Flow, Addition::Kinds, Addition::Pool];
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
 const MOST_USES: usize = 32;
@@ -48,6 +50,8 @@ pub struct Session {
     pub max_word: usize,
     /// It sends pieces and takes them.
     pub has_flow: bool,
+    /// It has events in shared memory, or reads some.
+    pub has_pools: bool,
     /// How many bytes of pieces it holds that are not applied.
     pub room: usize,
     pub uses: Vec<Use>,
@@ -143,6 +147,8 @@ impl Core {
             Some(W::Stop(stop)) => self.stop(link, stop),
             Some(W::Piece(piece)) => self.piece(link, piece),
             Some(W::Reached(reached)) => self.reached(link, reached),
+            Some(W::Pool(pool)) => self.pool(link, pool),
+            Some(W::SlotFree(free)) => self.slot_free(link, free),
             Some(W::Registered(registered)) if !registered.taken => {
                 self.does_not_fit(link, &registered.text);
                 Ok(())
@@ -164,15 +170,17 @@ impl Core {
 
     fn hello(&mut self, link: LinkId, hello: Hello) {
         self.lost(link, Lost::Left);
-        if !self.links.contains_key(&link) {
-            return;
-        }
+        let can: &[Addition] = match self.links.get(&link) {
+            Some(to) if to.part.shares_memory => &CAN_WITH_FILES,
+            Some(_) => &CAN,
+            None => return,
+        };
         let problem = if !hello.versions.contains(&VERSION) {
             Some((ByeWhy::Version, "the core speaks version 1".to_string()))
         } else if let Some(lacks) = hello
             .needs
             .iter()
-            .find(|n| !CAN.iter().any(|c| **n == *c as i32))
+            .find(|n| !can.iter().any(|c| **n == *c as i32))
         {
             Some((
                 ByeWhy::Needs,
@@ -214,6 +222,7 @@ impl Core {
             lost_after_us: u64::from(hello.lost_after_ms) * 1000,
             max_word: hello.max_word as usize,
             has_flow: hello.can.contains(&(Addition::Flow as i32)),
+            has_pools: to.part.shares_memory && hello.can.contains(&(Addition::Pool as i32)),
             room: hello.room as usize,
             uses: hello.uses,
             origin,
@@ -231,7 +240,7 @@ impl Core {
             max_word: self.settings.max_word,
             lost_after_ms,
             room: self.settings.room,
-            can: CAN.iter().map(|can| *can as i32).collect(),
+            can: can.iter().map(|can| *can as i32).collect(),
             now_us: now.us,
             unix_ns: now.unix_ns,
             run: self.settings.run,
@@ -301,7 +310,9 @@ impl Core {
             return;
         }
         self.out.push(Out::Lost { link, why });
+        self.close_pools_of(Some(link), None);
         self.units_away(link);
+        self.reader_gone(link);
         self.user_gone(link);
     }
 

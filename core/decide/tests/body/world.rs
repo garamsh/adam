@@ -382,6 +382,7 @@ pub fn part(name: &str) -> Part {
         joined: Joined::All,
         lost_after_ms: 1_000,
         away_after_ms: 20_000,
+        shares_memory: false,
         may_halt: false,
         unguarded: Vec::new(),
         trusted: Vec::new(),
@@ -394,6 +395,7 @@ pub fn core(run: u64, now_us: u64, seed: u64, records: Vec<Record>) -> Core {
         max_word: 65_536,
         max_event: 1 << 20,
         room: 4_096,
+        readers: 2,
     };
     let mut dice = Dice(seed ^ run.wrapping_mul(0x1234_5678_9ABC_DEF1));
     let now = Now {
@@ -508,7 +510,7 @@ impl World {
                         }
                     }
                 }
-                Out::Stopped { .. } | Out::Lost { .. } => {}
+                Out::Stopped { .. } | Out::Memory { .. } | Out::Lost { .. } => {}
             }
         }
     }

@@ -87,6 +87,11 @@ message Word {
 
     // ADDITION_KINDS. What a kind is.
     Package package = 32;
+
+    // ADDITION_POOL. Memory that both sides map.
+    Pool pool = 36;
+    // A slot of it can be written again.
+    SlotFree slot_free = 37;
   }
   // For words of the base: the last with one byte of tag.
   reserved 13 to 15;
@@ -103,10 +108,12 @@ enum Addition {
   // What is kept of actions can be deleted at the word of the core. For a device side that keeps
   // anything of an action on a disk.
   ADDITION_ERASE = 3;
+  // Large events in shared memory, for two sides on one machine whose way hands over an open file.
+  ADDITION_POOL = 4;
   // The device side has the packages of its kinds with it, for a core that does not know them.
   ADDITION_KINDS = 6;
-  // For large data by shared memory, and for a part that judges actions. Their words come with them.
-  reserved 4, 5;
+  // For a part that judges actions. Its words come with it.
+  reserved 5;
 }
 
 // Both sides, the first word. The part says it again every second until it is answered. The core answers
@@ -345,6 +352,9 @@ message Registered {
   RegisterWhy why = 5;
   // One plain sentence. At most 120 bytes.
   string text = 6;
+  // Core, with ADDITION_POOL: how many parts can read a device at once. A pool has a slot for each, one for the
+  // newest event and one to write in.
+  uint32 readers = 7;
 }
 
 // Why a batch was not taken.
@@ -383,8 +393,12 @@ message Event {
   // The event goes on in the next word of this stream with the same sequence, whose `data` comes behind
   // this. Its reader gets all words of an event or none.
   bool more = 7;
-  // Core: whether it may hold an instruction. The spec says it.
+  // Core: whether it may hold an instruction. The spec says it, and it does not hold for what a part says that
+  // reads anything that may not.
   bool trusted = 8;
+  // ADDITION_POOL: more of it lies here. Only in a stream of the class state. To a reader without the addition
+  // the event comes without this.
+  Slot slot = 9;
 }
 
 // Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
@@ -800,4 +814,45 @@ message Package {
   bytes data = 2;
   // It goes on in the next word.
   bool more = 3;
+}
+
+// Who writes, before the first event in the pool; and towards a reader the core, with a number of its own. The
+// open file comes with the word: a memfd of at least `slots` times `slot_bytes`, sealed so that nobody changes
+// its size and nobody but who mapped it before writes into it (F_SEAL_GROW, F_SEAL_SHRINK, F_SEAL_FUTURE_WRITE
+// and F_SEAL_SEAL). Another one, or none, breaks the contract. A pool belongs to one stream of one device and
+// ends with the session, with the device, and when a newer one of the same stream is opened.
+message Pool {
+  // The sender's own number for it. Never given twice in a session.
+  uint32 pool = 1;
+  // The device.
+  uint32 device = 2;
+  // The stream, of the class state.
+  uint32 stream = 3;
+  // How many slots it has. 2 to 64. Better Registered.readers and 2.
+  uint32 slots = 4;
+  // Bytes of one slot. At most 2 GiB.
+  uint64 slot_bytes = 5;
+  // Nothing more comes in this pool, and the other fields but `pool` are not set. Who reads a slot of it goes on,
+  // since the memory lives as long as somebody maps it, and gives it back all the same.
+  bool closed = 6;
+}
+
+// A place in a pool: `slot` times the pool's slot size from its beginning.
+message Slot {
+  // The pool.
+  uint32 pool = 1;
+  // Which of its slots, from 0.
+  uint32 slot = 2;
+  // How many of its bytes hold something, from its beginning.
+  uint64 length = 3;
+}
+
+// Using side. A reader, once for each event with a slot: it reads this no more, and until then it gets no later
+// event of the stream with a slot. The core, to who writes: nobody reads this any more, and nobody will. Until
+// then it is not written. Who has no slot free leaves events out, and sends the newest as soon as one is.
+message SlotFree {
+  // Of the event.
+  uint32 pool = 1;
+  // Of the event.
+  uint32 slot = 2;
 }

@@ -33,6 +33,7 @@ pub fn part(name: &str) -> Part {
         joined: Joined::All,
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
+        shares_memory: false,
         may_halt: false,
         unguarded: Vec::new(),
         trusted: Vec::new(),
@@ -91,6 +92,7 @@ fn start(run: u64, kinds: Vec<Kind>, records: Vec<Record>) -> Core {
         max_word: 65_536,
         max_event: 4_096,
         room: 4_096,
+        readers: 2,
     };
     let mut last = run << 32;
     let random = Box::new(move || {

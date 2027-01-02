@@ -14,6 +14,7 @@ mod flows;
 mod joins;
 mod kind;
 mod links;
+mod pools;
 mod record;
 mod shape;
 mod stops;
@@ -34,6 +35,7 @@ pub use record::{ActionId, Opened, Record};
 use actions::Open;
 use devices::{Device, Unit};
 use links::Link;
+use pools::{Pool, Reading};
 
 /// Names a way to a part, as who runs the core numbers them.
 pub type LinkId = u32;
@@ -87,6 +89,14 @@ pub enum Out {
         /// Numbers of devices that it could not make sure of.
         unsure_devices: Vec<u32>,
     },
+    /// Whose memory the words that open this pool carry: of the word with the part's own number, which
+    /// [`Core::heard`] was given only when its memory is what the contract asks. None: no later word names it.
+    Memory {
+        /// The core's number for the pool.
+        pool: u32,
+        /// The part that opened it, and its own number.
+        of: Option<(LinkId, u32)>,
+    },
     /// The session of a part is over. It can begin another one on the same way.
     Lost {
         /// Whose.
@@ -133,6 +143,8 @@ pub struct Part {
     pub lost_after_ms: u32,
     /// Nobody can tell what became of an action when its unit has been away for this long.
     pub away_after_ms: u32,
+    /// Its way hands over open files, so large data can lie in shared memory.
+    pub shares_memory: bool,
     /// It may halt the body.
     pub may_halt: bool,
     /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
@@ -154,6 +166,8 @@ pub struct Settings {
     pub max_event: u32,
     /// How many bytes of pieces the core holds of each part that are not applied yet.
     pub room: u32,
+    /// How many parts can read a device at once, by the spec.
+    pub readers: u32,
 }
 
 /// Gives 64 random bits, other ones each time and in each core: they name memories.
@@ -188,6 +202,11 @@ pub struct Core {
     last_device: u32,
     open: BTreeMap<ActionId, Open>,
     last_place: u64,
+    /// By the core's own number.
+    pools: BTreeMap<u32, Pool>,
+    last_pool: u32,
+    /// By who reads, the device and the stream.
+    readings: BTreeMap<(LinkId, u32, u32), Reading>,
     epoch: u32,
     /// Parts that have had something to read that may not hold an instruction. What they say may not either.
     misled: BTreeSet<String>,
@@ -226,6 +245,9 @@ impl Core {
             last_device: 0,
             open: BTreeMap::new(),
             last_place: 0,
+            pools: BTreeMap::new(),
+            last_pool: 0,
+            readings: BTreeMap::new(),
             epoch: 1,
             misled: BTreeSet::new(),
             halts: 0,
