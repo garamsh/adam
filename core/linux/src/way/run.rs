@@ -37,6 +37,8 @@ const EVENTS_AT_ONCE: u32 = 16;
 const MOST_TODO: usize = 1024;
 /// Most events of actions that wait for a full disk. Of more, the oldest are lost.
 const MOST_HAPPENED: usize = 1024;
+/// And at most so many bytes of what their actions carry.
+const MOST_HAPPENED_BYTES: usize = 4 << 20;
 
 /// What the loop sees that is not for a way.
 #[derive(Debug, PartialEq, Eq)]
@@ -529,8 +531,9 @@ impl Run {
                 }),
                 Out::Event(event) => {
                     self.happened.push(event);
-                    if self.happened.len() > MOST_HAPPENED {
-                        self.happened.remove(0);
+                    let mut bytes: usize = self.happened.iter().map(size).sum();
+                    while self.happened.len() > MOST_HAPPENED || bytes > MOST_HAPPENED_BYTES {
+                        bytes -= size(&self.happened.remove(0));
                     }
                 }
                 Out::MayRegister {
@@ -546,8 +549,10 @@ impl Run {
                 }),
                 Out::Write { ticket, record } => {
                     match self.store.write_with(&record, &self.happened) {
-                        Ok(()) => {
-                            self.happened.clear();
+                        Ok(with_events) => {
+                            if with_events {
+                                self.happened.clear();
+                            }
                             self.tell_events()?;
                             self.core.written(ticket);
                             self.tell(ticket, true);
@@ -615,5 +620,13 @@ fn random_bits() -> u64 {
     match getrandom::u64() {
         Ok(bits) => bits,
         Err(error) => panic!("the system gives no random bytes: {error}"),
+    }
+}
+
+/// The bytes of an event that can be many: what its action was given.
+fn size(event: &Event) -> usize {
+    match event {
+        Event::Sent { act, .. } => act.arguments.len(),
+        _ => 0,
     }
 }

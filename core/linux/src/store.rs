@@ -279,15 +279,17 @@ impl Store {
     ///
     /// [`StoreError::Full`] when there is no room for it. Nothing of it is there then.
     pub fn write(&mut self, record: &Record) -> Result<(), StoreError> {
-        self.write_with(record, &[])
+        self.write_with(record, &[]).map(|_| ())
     }
 
-    /// As [`Store::write`], with the events of what happened to actions in the same write.
+    /// As [`Store::write`], with the events of what happened to actions in the same write where the disk has
+    /// room for both. `false` says that the record is written and the events are not: the room that is set
+    /// aside is a record's alone.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Full`] when there is no room for it. Neither is there then.
-    pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<(), StoreError> {
+    /// [`StoreError::Full`] when there is no room for the record. Neither is there then.
+    pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<bool, StoreError> {
         let may = may_use(record);
         match may {
             May::Nothing => self.take_room()?,
@@ -296,10 +298,17 @@ impl Store {
             May::All => {}
         }
         let types = std::mem::take(&mut self.types);
-        let change = |tx: &Transaction<'_>| {
-            events::happened(tx, &types, happened)?;
-            apply(tx, record)
-        };
+        if !happened.is_empty() {
+            let both = self.attempt(&|tx| {
+                events::happened(tx, &types, happened)?;
+                apply(tx, record)
+            });
+            if !matches!(both, Err(StoreError::Full)) {
+                self.types = types;
+                return both.map(|()| true);
+            }
+        }
+        let change = |tx: &Transaction<'_>| apply(tx, record);
         let mut done = self.attempt(&change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
@@ -311,7 +320,7 @@ impl Store {
             done = self.attempt(&change);
         }
         self.types = types;
-        done
+        done.map(|()| happened.is_empty())
     }
 
     /// Writes the events of what happened to actions that no record goes with.
