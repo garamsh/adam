@@ -1,7 +1,8 @@
 //! What the body's spec says for the plugin, all of it texts:
 //!
 //! - `url`, `namespace`, `sandbox`: the node API and the computer on it, needed.
-//! - `secret`: the name of the box's secret that holds the token. Or `token_file`: a file with a
+//! - `secret`: the name of the box's secret that holds the token, which is for the host and port of
+//!   `url`. Or `token_file`: a file with a
 //!   token, for where no gateway puts one in. Exactly one of the two.
 //! - `ca_file`: the authority of the node API's certificate, in place of the machine's. Where the
 //!   gateway puts the token in, it is the gateway that needs it.
@@ -46,6 +47,9 @@ pub enum SettingsError {
     /// `secret` names no secret of the plugin's box.
     #[error("the box has no secret `{0}`")]
     Secret(String),
+    /// `secret` names a secret that is not for the host and port of `url`.
+    #[error("the secret `{0}` is not for {1}")]
+    Host(String, String),
     /// `secret` where no gateway puts the token in its place.
     #[error("the setting `secret` needs a gateway, and the box has none")]
     Gateway,
@@ -105,8 +109,14 @@ pub(super) fn read(part: &Part) -> Result<Settings, SettingsError> {
         (Some(_), None) if gateway.is_none() => return Err(SettingsError::Gateway),
         (Some(secret), None) => {
             let found = part.secrets.iter().find(|known| known.name == secret);
-            let found = found.ok_or(SettingsError::Secret(secret))?;
-            gateway_puts_token = host_of(&url).is_some_and(|host| found.hosts.contains(&host));
+            let Some(found) = found else {
+                return Err(SettingsError::Secret(secret));
+            };
+            // An address that is none is refused by who uses it.
+            if let Some(host) = host_of(&url).filter(|host| !found.hosts.contains(host)) {
+                return Err(SettingsError::Host(secret, host));
+            }
+            gateway_puts_token = true;
             found.placeholder.clone()
         }
         (None, Some(file)) => std::fs::read_to_string(file)
@@ -157,7 +167,7 @@ mod tests {
             .insert("gateway".to_owned(), "/run/gateway.sock".to_owned());
         part.secrets = vec![Secret {
             name: "node".to_owned(),
-            hosts: Vec::new(),
+            hosts: vec!["node:7443".to_owned()],
             placeholder: "placeholder-of-the-node".to_owned(),
         }];
         part
@@ -195,15 +205,21 @@ mod tests {
     }
 
     #[test]
-    fn the_gateway_puts_the_token_in_only_for_a_secret_of_the_nodes_host() {
+    fn a_secret_that_is_not_for_the_nodes_host_is_refused() {
         let keyed = |hosts: &[&str]| {
             let mut part = part(&[&COMPUTER[..], &[("secret", "node")]].concat());
             part.secrets[0].hosts = hosts.iter().map(|host| (*host).to_owned()).collect();
-            read(&part).expect("settings").endpoint.gateway_puts_token
+            read(&part)
         };
-        assert!(keyed(&["other:443", "node:7443"]));
-        assert!(!keyed(&[]));
-        assert!(!keyed(&["node:443", "other:7443"]));
+        let settings = keyed(&["other:443", "node:7443"]).expect("settings");
+        assert!(settings.endpoint.gateway_puts_token);
+        for hosts in [&[][..], &["node:443", "other:7443"]] {
+            let refused = keyed(hosts).map(drop).expect_err("refused");
+            assert_eq!(
+                refused.to_string(),
+                "the secret `node` is not for node:7443"
+            );
+        }
 
         let file = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
         let mut part = part(&[&COMPUTER[..], &[("token_file", &file)]].concat());
