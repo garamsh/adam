@@ -53,6 +53,126 @@ impl Start {
     }
 }
 
+/// The action type that sends a running script a signal.
+pub const SIGNAL: &str = "signal";
+
+/// What `signal` asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signal {
+    /// The key of the `start` whose script gets it.
+    pub start_key: String,
+    /// The signal's name, without `SIG`.
+    pub signal: String,
+}
+
+impl Signal {
+    /// Reads the arguments of the action.
+    ///
+    /// # Errors
+    ///
+    /// When they are none.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let signal = wire::Signal::decode(bytes)?;
+        Ok(Self {
+            start_key: signal.start_key,
+            signal: signal.signal,
+        })
+    }
+}
+
+/// What a `command` device says of itself at registration.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Values {
+    /// The system's name.
+    pub os: String,
+    /// The shell that scripts are given to.
+    pub shell: String,
+    /// Where a script without a folder runs.
+    pub folder: String,
+    /// The user scripts run as.
+    pub user: String,
+    /// The most bytes kept of one script's output.
+    pub max_output_bytes: u64,
+}
+
+impl Values {
+    /// The values of the device.
+    pub fn encode(&self) -> Bytes {
+        let values = wire::Values {
+            os: self.os.clone(),
+            shell: self.shell.clone(),
+            folder: self.folder.clone(),
+            user: self.user.clone(),
+            max_output_bytes: self.max_output_bytes,
+        };
+        values.encode_to_vec().into()
+    }
+}
+
+/// The detail of a `start` that runs: the file that gets all it prints.
+pub fn running(output_path: &str) -> Bytes {
+    let running = wire::StartRunning {
+        output_path: output_path.to_owned(),
+    };
+    running.encode_to_vec().into()
+}
+
+/// Why a script did not run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartFailure {
+    /// None of the others; the end's sentence says it.
+    #[default]
+    Unspecified,
+    /// Its folder cannot be used.
+    Folder,
+    /// There is no process, memory or disk for it.
+    NoRoom,
+}
+
+impl StartFailure {
+    /// The detail of the end.
+    pub fn encode(self) -> Bytes {
+        use wire::StartFailureReason as R;
+        let reason = match self {
+            Self::Unspecified => R::Unspecified,
+            Self::Folder => R::Folder,
+            Self::NoRoom => R::NoRoom,
+        };
+        let failure = wire::StartFailure {
+            reason: reason.into(),
+        };
+        failure.encode_to_vec().into()
+    }
+}
+
+/// Why a signal was not sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignalFailure {
+    /// None of the others; the end's sentence says it.
+    #[default]
+    Unspecified,
+    /// No script runs under the key.
+    NotRunning,
+    /// There is no signal of the name.
+    UnknownSignal,
+}
+
+impl SignalFailure {
+    /// The detail of the end.
+    pub fn encode(self) -> Bytes {
+        use wire::SignalFailureReason as R;
+        let reason = match self {
+            Self::Unspecified => R::Unspecified,
+            Self::NotRunning => R::NotRunning,
+            Self::UnknownSignal => R::UnknownSignal,
+        };
+        let failure = wire::SignalFailure {
+            reason: reason.into(),
+        };
+        failure.encode_to_vec().into()
+    }
+}
+
 /// How a script ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum How {

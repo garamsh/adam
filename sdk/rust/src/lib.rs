@@ -14,4 +14,4 @@ pub mod kinds;
 pub mod moment;
 pub mod start;
 
-pub use adam_sdk_old::{link, pool, session};
+pub use adam_sdk_old::{channel, link, pool, session};
