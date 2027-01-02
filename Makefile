@@ -163,6 +163,7 @@ lint-rust:
 	@if grep -rIi mica core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
 	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
 	@if grep -rIiwE 'monitor|pointer|keyboard' core/*/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
+	@if grep -rIF 'adam.garam.sh/' core/decide core/linux; then echo "$@: the core names nothing of garam" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo clippy -p adam-pod --test cluster --locked -- -D warnings
