@@ -42,7 +42,7 @@ pub struct Programs {
     pub mica: PathBuf,
     /// The tool server connection.
     pub tools: PathBuf,
-    /// The fake of MICA's node API, `parts/mica/examples/fake-node.rs`.
+    /// The fake of MICA's node API, `old/mica/examples/fake-node.rs`.
     pub fake_node: PathBuf,
 }
 

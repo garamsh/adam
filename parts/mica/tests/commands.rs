@@ -8,12 +8,12 @@ mod scratch;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1beta1::start_end::How;
-use adam_contract::command::v1beta1::{Signal, SignalFailureReason, Start, StartFailureReason};
-use adam_mica::api::{ApiError, Exec, NodeApi};
-use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
-use adam_mica::command::{Started, Stop};
-use adam_mica::{Computer, Settings};
+use adam_mica_link::api::{ApiError, Exec, NodeApi};
+use adam_mica_link::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
+use adam_mica_link::command::{Started, Stop};
+use adam_mica_link::{Computer, Settings};
+use adam_sdk::kinds::messages::command::start_end::How;
+use adam_sdk::kinds::messages::command::{Signal, SignalFailureReason, Start, StartFailureReason};
 use scratch::Scratch;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -195,20 +195,28 @@ async fn an_end_does_not_wait_for_what_the_command_left_behind() -> Test {
 #[tokio::test]
 async fn a_signal_reaches_the_whole_group_and_a_status_of_its_own_is_no_signal() -> Test {
     let unit = unit().await?;
+    let one = sent("7-1", 1);
     let start = script("sleep 30 & echo up; wait");
-    unit.computer.start(ONE, &start).await?;
-    printed(&unit, ONE, "up").await?;
-    assert_eq!(unit.computer.ask(ONE).await?, Open::Running);
+    unit.computer.start(one, &start).await?;
+    printed(&unit, one, "up").await?;
+    assert_eq!(unit.computer.ask(one).await?, Open::Running);
     let signal = |signal: &str| Signal {
-        start_key: ONE.key.into(),
+        origin: 7,
+        number: 1,
         signal: signal.into(),
     };
-    let unknown = unit.computer.signal(&signal("NOPE")).await?;
+    let unknown = unit
+        .computer
+        .signal(sent("s-1", 1), &signal("NOPE"))
+        .await?;
     assert_eq!(unknown, Err(SignalFailureReason::UnknownSignal));
-    assert_eq!(unit.computer.signal(&signal("INT")).await?, Ok(()));
-    let (_, outcome) = ended(&unit, ONE).await?;
+    assert_eq!(
+        unit.computer.signal(sent("s-2", 1), &signal("INT")).await?,
+        Ok(())
+    );
+    let (_, outcome) = ended(&unit, one).await?;
     assert_eq!(how(&outcome)?, (How::Signal(2), None));
-    let gone = unit.computer.signal(&signal("INT")).await?;
+    let gone = unit.computer.signal(sent("s-3", 1), &signal("INT")).await?;
     assert_eq!(gone, Err(SignalFailureReason::NotRunning));
 
     let two = Sending {
@@ -235,6 +243,36 @@ async fn a_cancel_ends_a_command_that_ignores_the_first_signal() -> Test {
     assert!(at.elapsed() >= Duration::from_secs(9));
     let cancelled = unit.computer.cancel(ONE, Stop::Cancel).await?;
     assert_eq!(cancelled, Cancelled::Ended);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_signals_what_runs_before_it_reads_the_start_mark() -> Test {
+    for why in [Stop::Cancel, Stop::Halt] {
+        let unit = unit().await?;
+        let start =
+            script("ln -sfT connection .adam/commands/k-1.1/start; echo $$ >group; sleep 60");
+        unit.computer.start(ONE, &start).await?;
+        // A follow reads the start mark, so the file is looked at.
+        let until = Instant::now() + Duration::from_secs(5);
+        let group = loop {
+            let read = std::fs::read_to_string(unit.folder.path().join("group"));
+            match read {
+                Ok(group) if group.ends_with('\n') => break group,
+                _ if Instant::now() > until => return Err("it did not start".into()),
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        };
+
+        // One that has not learned the command's group.
+        let again = started_again(&unit).await?;
+        match why {
+            Stop::Cancel => drop(again.cancel(ONE, why).await?),
+            Stop::Halt => drop(again.halt(&[ONE], &[]).await?),
+        }
+
+        gone(group.trim()).await?;
+    }
     Ok(())
 }
 
@@ -796,16 +834,21 @@ async fn bodies_that_run_more_execs_together_than_the_computer_takes_are_served_
 #[tokio::test]
 async fn a_signal_to_another_memory_is_not_sent() -> Test {
     let unit = unit().await?;
-    unit.computer.start(ONE, &script("sleep 5")).await?;
-    printed_nothing_until(&unit, "k-1.1/pgid").await?;
+    let one = sent("7-1", 1);
+    unit.computer.start(one, &script("sleep 5")).await?;
+    printed_nothing_until(&unit, "7-1.1/pgid").await?;
     std::fs::write(unit.folder.path().join(".adam/mark"), "another\n")?;
 
     let sent = unit
         .computer
-        .signal(&Signal {
-            start_key: ONE.key.into(),
-            signal: "KILL".into(),
-        })
+        .signal(
+            sent("s-1", 1),
+            &Signal {
+                origin: 7,
+                number: 1,
+                signal: "KILL".into(),
+            },
+        )
         .await;
 
     assert!(matches!(sent, Err(CommandError::Changed)), "{sent:?}");
@@ -1067,7 +1110,7 @@ async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
         .await?;
     ended(&unit, sent("old-1", 1)).await?;
     let endless = script("trap '' TERM; echo up; while echo >>ticks; do sleep 0.05; done");
-    for key in ["old-2", "old-3", "new-1"] {
+    for key in ["old-2", "old-3", "b-1"] {
         unit.computer.start(sent(key, 1), &endless).await?;
         printed(&unit, sent(key, 1), "up").await?;
     }
@@ -1080,24 +1123,26 @@ async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
     let note = work.join(".adam/writes/old-4");
     std::fs::write(note, temporary.to_string_lossy().as_bytes())?;
     std::fs::write(work.join(".adam/writes/old-5.ab12cd"), "half a note")?;
-    std::fs::write(work.join(".adam/writes/new-4"), "/none")?;
+    std::fs::write(work.join(".adam/writes/b-4"), "/none")?;
 
     assert!(unit.computer.erase("old-").await?);
 
     none_of_old_runs(&unit).await?;
-    let left = ["commands/erased.old-", "commands/new-1.1", "writes/new-4"];
+    // The last is the signal's own note that it was sent.
+    let left = ["commands/erased.old-", "commands/b-1.1", "writes/b-4"];
     let mut left = left.map(str::to_owned);
     left.sort();
     assert_eq!(kept(&unit)?, left);
     assert!(!temporary.exists());
     assert!(work.join("made").exists(), "a file of the computer's own");
-    assert_eq!(unit.computer.ask(sent("new-1", 1)).await?, Open::Running);
+    assert_eq!(unit.computer.ask(sent("b-1", 1)).await?, Open::Running);
     let kill = Signal {
-        start_key: "new-1".into(),
+        origin: 0xb,
+        number: 1,
         signal: "KILL".into(),
     };
-    assert_eq!(unit.computer.signal(&kill).await?, Ok(()));
-    ended(&unit, sent("new-1", 1)).await?;
+    assert_eq!(unit.computer.signal(sent("b-2", 1), &kill).await?, Ok(()));
+    ended(&unit, sent("b-1", 1)).await?;
     let ticks = || std::fs::metadata(work.join("ticks")).map(|m| m.len());
     let before = ticks()?;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1111,6 +1156,9 @@ async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(late, Started::Repeated);
     assert!(!work.join("late").exists());
+    // The signal keeps its own note that it was sent.
+    let mut left = left.to_vec();
+    left.insert(1, "commands/b-2.1".to_owned());
     assert_eq!(kept(&unit)?, left);
     Ok(())
 }

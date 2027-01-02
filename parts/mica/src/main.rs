@@ -2,31 +2,27 @@
 
 use std::process::ExitCode;
 
-use adam_sdk::start::Inherited;
+use adam_sdk::link::Link;
+use adam_sdk::start::Started;
 
 fn main() -> ExitCode {
-    // First of all, before anything else opens a file.
-    let inherited = match Inherited::take() {
-        Ok(inherited) => inherited,
-        Err(error) => {
-            adam_mica::log::line(format_args!(
-                "adam-mica: not started by a launcher: {error}"
-            ));
-            return ExitCode::FAILURE;
-        }
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build();
-    let ran = match runtime {
-        Ok(runtime) => runtime.block_on(adam_mica::plugin::run(inherited)),
-        Err(error) => Err(error.into()),
-    };
-    match ran {
+    match start() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            adam_mica::log::line(format_args!("adam-mica: {error}"));
+            adam_mica_link::log::line(format_args!("adam-mica: {error}"));
             ExitCode::FAILURE
         }
     }
+}
+
+fn start() -> Result<(), Box<dyn std::error::Error>> {
+    // First of all, before anything else opens a file.
+    let started = Started::take()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let link = Link::words(started.main, started.halt)?;
+        Ok(adam_mica_link::plugin::run(link, &started.part).await?)
+    })
 }

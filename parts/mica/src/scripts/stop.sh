@@ -88,12 +88,26 @@ END
     [ ! -d "$d" ] || there=1
     mkdir -p "$d" 2>/dev/null
     if ln -sT connection "$d/start" 2>/dev/null || [ "$(readlink "$d/start")" = connection ]; then
-        # A halt that finds no folder of a command that may have run cannot say it never will.
-        if [ "$why" = halt ] && [ "$rest" != unrun ] && [ -z "$there" ]; then
-            echo "lost $name"
-        else
-            echo "never $name"
-        fi
+        # What runs comes before the mark.
+        running "$d"
+        case $? in
+        0) signal ;;
+        2)
+            if [ "$why" = cancel ] && [ -e "$d/status" ] && ! alive "$d"; then
+                echo "ended $name"
+            else
+                echo "stuck $name"
+            fi
+            ;;
+        *)
+            # A halt that finds no folder of a command that may have run cannot say it never will.
+            if [ "$why" = halt ] && [ "$rest" != unrun ] && [ -z "$there" ]; then
+                echo "lost $name"
+            else
+                echo "never $name"
+            fi
+            ;;
+        esac
     # A status alone ends nothing: a command can write one. A halt also stops what an ended command
     # left behind, a cancel leaves it.
     elif [ -e "$d/status" ] && ! alive "$d" && { [ "$why" = cancel ] || ! running "$d"; }; then
