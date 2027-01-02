@@ -564,7 +564,9 @@ fn leaves(request: &Request) -> Result<Reply, Failure> {
         panic!("no turn of the brain");
     };
     match blocks.last() {
-        Some(Block::Text(text)) if text.starts_with("The command") => answer("it ended", &[], 3),
+        Some(Block::Text(text)) if text.starts_with("From the command") => {
+            answer("it ended", &[], 3)
+        }
         Some(Block::Result { .. }) => answer("I left it running", &[], 2),
         _ => answer("", &[("run", r#"{"command":"sleep","wait_seconds":0}"#)], 1),
     }
