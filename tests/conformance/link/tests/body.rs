@@ -12,7 +12,7 @@ use adam_contract::body::v1beta1::{
     ReadEventsRequest, SayRequest, Spec, event::Data, read_events_response::Message as Read,
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
-use adam_contract::text::v1beta1::Heard;
+use adam_contract::text::v1beta2::Heard;
 use prost::Message as _;
 use rustix::process::{Pid, test_kill_process_group};
 use sha2::{Digest as _, Sha256};

@@ -22,7 +22,7 @@ use adam_contract::body::v1beta1::{
     ReadEventsRequest, ResumeRequest, Said, SayRequest, Spec, event::Data,
     read_events_response::Message as Read,
 };
-use adam_contract::text::v1beta1::{Heard, Say};
+use adam_contract::text::v1beta2::{Heard, Say};
 use adam_core_decide::{ActionId, Erasure, InputWhat, Joined, Memory, Part, Record};
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::store::{Forgetting, Keep, Room, Store};
