@@ -1122,9 +1122,9 @@ impl Connection {
                 devices.push(wire::Device {
                     number: offer.number,
                     name: offer.name.clone(),
+                    // Empty: nothing is said of this one device.
                     description: String::new(),
                     kind: Some(kind.version()),
-                    description: String::new(),
                     values: Some(offer.values.to_vec()),
                     limits: Some(wire::Limits {
                         watchdog_ms: u32::try_from(offer.limits.watchdog_ms).unwrap_or(u32::MAX),
@@ -1142,8 +1142,6 @@ impl Connection {
                     generation,
                     state: wire::DeviceState::Ready.into(),
                     epoch: 0,
-                    // Empty: nothing is said of this one device.
-                    description: String::new(),
                 });
             }
             book.devices.retain(|_, device| device.unit != number);
