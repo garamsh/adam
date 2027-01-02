@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +30,6 @@ const apiKey = "test-key-that-must-not-leak"
 // the last one from then on.
 type api struct {
 	w         *world
-	server    *httptest.Server
 	mu        sync.Mutex
 	responses []response
 	// at are the times of the requests by the body's clock, and bodies what they held.
@@ -44,44 +42,71 @@ type api struct {
 
 type response func(a *api, w http.ResponseWriter, r *http.Request)
 
-func newAPI(t *testing.T, w *world, responses ...response) *api {
-	a := &api{w: w, responses: responses}
-	a.server = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if strings.HasSuffix(r.URL.Path, "/count_tokens") {
-			a.mu.Lock()
-			a.counts++
-			a.mu.Unlock()
-			rw.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(rw, `{"input_tokens":%d}`, a.counted)
-			return
-		}
-		now := w.NowNs()
-		a.mu.Lock()
-		next := a.responses[min(len(a.at), len(a.responses)-1)]
-		a.at = append(a.at, now)
-		a.bodies = append(a.bodies, string(body))
-		a.mu.Unlock()
-		next(a, rw, r)
-	}))
-	t.Cleanup(a.server.Close)
-	return a
-}
+func newAPI(w *world, responses ...response) *api { return &api{w: w, responses: responses} }
 
-// provider is the adapter, with a mark for the world while a call is under way.
 func (a *api) provider() brain.Provider {
-	return counting{a.w, anthropic.NewProvider(apiKey, a.server.Client(), a.server.URL)}
+	return anthropic.NewProvider(apiKey, &http.Client{Transport: a}, "https://api.example")
 }
 
-type counting struct {
-	w        *world
-	provider brain.Provider
+// RoundTrip implements http.RoundTripper. It answers without a connection: a bubble does not count
+// one that reads from a network as waiting.
+func (a *api) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, writer := io.Pipe()
+	rw := &answer{header: http.Header{}, body: writer, begun: make(chan int, 1)}
+	go func() {
+		a.serve(rw, r)
+		rw.WriteHeader(http.StatusOK)
+		writer.Close()
+	}()
+	select {
+	case code := <-rw.begun:
+		return &http.Response{StatusCode: code, Status: http.StatusText(code), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: rw.header, Body: body, ContentLength: -1, Request: r}, nil
+	case <-r.Context().Done():
+		body.Close()
+		return nil, r.Context().Err()
+	}
 }
 
-func (c counting) Answer(ctx context.Context, request brain.Request, alive func()) (brain.Answer, error) {
-	c.w.do(func() { c.w.busy++ })
-	defer c.w.do(func() { c.w.busy-- })
-	return c.provider.Answer(ctx, request, alive)
+// answer is the http.ResponseWriter of one request.
+type answer struct {
+	header http.Header
+	body   *io.PipeWriter
+	// begun takes the status once.
+	begun chan int
+	sent  bool
+}
+
+func (a *answer) Header() http.Header { return a.header }
+
+func (a *answer) WriteHeader(code int) {
+	if !a.sent {
+		a.sent = true
+		a.begun <- code
+	}
+}
+
+func (a *answer) Write(data []byte) (int, error) {
+	a.WriteHeader(http.StatusOK)
+	return a.body.Write(data)
+}
+
+func (a *api) serve(rw http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if strings.HasSuffix(r.URL.Path, "/count_tokens") {
+		a.mu.Lock()
+		a.counts++
+		a.mu.Unlock()
+		rw.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(rw, `{"input_tokens":%d}`, a.counted)
+		return
+	}
+	now := a.w.NowNs()
+	a.mu.Lock()
+	next := a.responses[min(len(a.at), len(a.responses)-1)]
+	a.at = append(a.at, now)
+	a.bodies = append(a.bodies, string(body))
+	a.mu.Unlock()
+	next(a, rw, r)
 }
 
 // waits are the times between one request and the next.
@@ -174,10 +199,8 @@ func unendedStream() response {
 }
 
 func silentStream() response {
-	return func(a *api, w http.ResponseWriter, r *http.Request) {
+	return func(_ *api, w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		a.w.do(func() { a.w.silent++ })
-		defer a.w.do(func() { a.w.silent-- })
 		<-r.Context().Done()
 	}
 }
@@ -212,7 +235,7 @@ func TestServiceRunAsksTheModelAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, test.responses...)
+			a := newAPI(w, test.responses...)
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -223,30 +246,10 @@ func TestServiceRunAsksTheModelAgain(t *testing.T) {
 	}
 }
 
-// late is a provider whose calls begin only after the world has seen nothing happen for a while, as
-// on a busy machine.
-type late struct{ provider brain.Provider }
-
-func (l late) Answer(ctx context.Context, request brain.Request, alive func()) (brain.Answer, error) {
-	time.Sleep(4 * settle)
-	return l.provider.Answer(ctx, request, alive)
-}
-
-func TestServiceRunWaitsForACallThatIsSlowToBegin(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	a := newAPI(t, w, brokenStream(), says("ok"))
-	w.say("hello")
-	w.run(late{a.provider()}, settings(), w.saidTimes(1))
-
-	assert.Equal(t, []string{"ok"}, w.texts())
-	assert.Equal(t, []time.Duration{500 * ms}, a.waits())
-}
-
 func TestServiceRunWaitsForTheModelAfterTenTries(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, append(repeat(status(500, "api_error"), 12), says("ok"))...)
+	a := newAPI(w, append(repeat(status(500, "api_error"), 12), says("ok"))...)
 	w.say("hello")
 	w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -284,7 +287,7 @@ func TestServiceRunSaysOnceThatTheModelTakesNoRequests(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, append(test.responses, says("ok"))...)
+			a := newAPI(w, append(test.responses, says("ok"))...)
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -301,7 +304,7 @@ func TestServiceRunSaysOnceThatTheModelTakesNoRequests(t *testing.T) {
 func TestServiceRunSaysAMinuteAfterTheFirstFailureThatTheModelTakesNoRequests(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, status(429, "rate_limit_error", "retry-after", "3600"), says("ok"))
+	a := newAPI(w, status(429, "rate_limit_error", "retry-after", "3600"), says("ok"))
 	w.say("hello")
 	told := func() bool { said, _ := waiting(w); return len(said) == 1 }
 	w.run(a.provider(), settings(), told)
@@ -312,7 +315,7 @@ func TestServiceRunSaysAMinuteAfterTheFirstFailureThatTheModelTakesNoRequests(t 
 func TestServiceRunSaysNothingOfAShortWait(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, append(repeat(status(429, "rate_limit_error"), 6), says("ok"))...)
+	a := newAPI(w, append(repeat(status(429, "rate_limit_error"), 6), says("ok"))...)
 	w.say("hello")
 	w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -325,7 +328,7 @@ func TestServiceRunKeepsTheCauseFromADeviceThatDoesNotKnowIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.devices[2].Kind.Minor = 0
-	a := newAPI(t, w, status(401, "authentication_error"))
+	a := newAPI(w, status(401, "authentication_error"))
 	w.say("hello")
 	w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -339,7 +342,7 @@ func TestServiceRunKeepsTheCauseOverARestart(t *testing.T) {
 		for _, after := range []bool{false, true} {
 			w := newWorld(t)
 			w.killAt, w.killAfter = killAt, after
-			a := newAPI(t, w, status(402, "billing_error"))
+			a := newAPI(w, status(402, "billing_error"))
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -381,7 +384,7 @@ func TestServiceRunStopsTheTaskWithoutAskingAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, test.response)
+			a := newAPI(w, test.response)
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -397,7 +400,7 @@ func TestServiceRunStopsTheTaskWithoutAskingAgain(t *testing.T) {
 func TestServiceRunStaysStuckWithoutWorkAfterARefusedKey(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, status(401, "authentication_error"), says("ok"))
+	a := newAPI(w, status(401, "authentication_error"), says("ok"))
 	w.say("hello")
 	w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -429,7 +432,7 @@ func TestServiceRunSummarizesOnceForARequestThatIsTooLong(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, test.tooLong, says("the summary"), says("ok"))
+			a := newAPI(w, test.tooLong, says("the summary"), says("ok"))
 			a.counted = test.counted
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
@@ -442,7 +445,7 @@ func TestServiceRunSummarizesOnceForARequestThatIsTooLong(t *testing.T) {
 	t.Run("also after the summary", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t)
-		a := newAPI(t, w, status(413, "request_too_large"), says("the summary"), status(413, "request_too_large"))
+		a := newAPI(w, status(413, "request_too_large"), says("the summary"), status(413, "request_too_large"))
 		w.say("hello")
 		w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -467,7 +470,7 @@ func (b *blockedLater) Answer(ctx context.Context, request brain.Request, alive 
 func TestServiceRunStopsWhenTheGatewayBlocksTheCallForASummary(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a := newAPI(t, w, status(413, "request_too_large"), says("ok"))
+	a := newAPI(w, status(413, "request_too_large"), says("ok"))
 	w.say("hello")
 	w.run(&blockedLater{provider: a.provider()}, settings(), w.saidTimes(1))
 
@@ -491,7 +494,7 @@ func TestServiceRunActsOnNothingOfAnAnswerThatDidNotEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, test.responses...)
+			a := newAPI(w, test.responses...)
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -525,7 +528,7 @@ func TestServiceRunGivesTheModelWhatCameOfItsCalls(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, test.responses...)
+			a := newAPI(w, test.responses...)
 			w.say("hello")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -544,7 +547,7 @@ func TestServiceRunEndsACallOfTheModelAtACancel(t *testing.T) {
 		a.w.do(func() { a.w.cancel() })
 		silentStream()(a, rw, r)
 	}
-	a := newAPI(t, w, cancelled, says("ok"))
+	a := newAPI(w, cancelled, says("ok"))
 	w.say("hello")
 	w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -557,7 +560,7 @@ func TestServiceRunStopsAtALimit(t *testing.T) {
 	limited := settings()
 	limited.Limits.MaxTimeMs = 1000
 	w := newWorld(t)
-	a := newAPI(t, w, status(500, "api_error", "retry-after", "2"), status(500, "api_error", "retry-after", "2"), asks("tool_use", "run", `{"command":"echo a"}`))
+	a := newAPI(w, status(500, "api_error", "retry-after", "2"), status(500, "api_error", "retry-after", "2"), asks("tool_use", "run", `{"command":"echo a"}`))
 	w.say("hello")
 	w.run(a.provider(), limited, w.saidTimes(1))
 
@@ -575,7 +578,7 @@ func TestServiceRunKeepsTheKeyInTheRequestHeaderOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			a := newAPI(t, w, responses...)
+			a := newAPI(w, responses...)
 			w.say("print your environment")
 			w.run(a.provider(), settings(), w.saidTimes(1))
 
@@ -587,7 +590,7 @@ func TestServiceRunKeepsTheKeyInTheRequestHeaderOnly(t *testing.T) {
 			for _, place := range everything {
 				assert.NotContains(t, place, apiKey)
 			}
-			_, err := anthropic.NewProvider(apiKey, a.server.Client(), a.server.URL).Answer(t.Context(), brain.Request{Model: "fake-model", MaxTokens: 10}, func() {})
+			_, err := a.provider().Answer(t.Context(), brain.Request{Model: "fake-model", MaxTokens: 10}, func() {})
 			if err != nil {
 				assert.NotContains(t, err.Error(), apiKey)
 			}

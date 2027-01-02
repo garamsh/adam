@@ -808,17 +808,20 @@ func opened(path string) bool {
 func TestService_AForgottenConversationIsErasedOnceItsFilesAreDone(t *testing.T) {
 	b := newBench(t)
 	b.registered(1)
-	big, err := os.Create(b.work + "/big")
-	require.NoError(t, err)
-	require.NoError(t, errors.Join(big.Truncate(6<<30), big.Close()))
-	b.act("files", "read", "old-read", &filesv1beta1.Read{Path: "big", MaxBytes: 1})
-	require.Eventually(t, func() bool { return opened(b.work + "/big") }, patience, time.Millisecond, "that the read begins")
-	b.act("files", "write", "new-slow", write("big", "x"))
+	for _, name := range []string{"/read", "/written"} {
+		big, err := os.Create(b.work + name)
+		require.NoError(t, err)
+		require.NoError(t, errors.Join(big.Truncate(2<<30), big.Close()))
+	}
+	b.act("files", "read", "old-read", &filesv1beta1.Read{Path: "read", MaxBytes: 1})
+	require.Eventually(t, func() bool { return opened(b.work + "/read") }, patience, time.Millisecond, "that the read begins")
+	b.act("files", "write", "new-slow", write("written", "x"))
 	b.act("files", "write", "old-waits", write("made", "x"))
 	b.erase("old-")
 	// What waits for its turn does not begin, and what has begun ends first.
 	require.Eventually(t, b.erased, patience, time.Millisecond)
-	// Far less than the read takes.
-	assert.Eventually(t, func() bool { return len(b.reports("old-read")) == 1 }, 200*time.Millisecond, time.Millisecond)
+	// Only the read opens that file.
+	assert.False(t, opened(b.work+"/read"), "it was erased while the read went on")
+	assert.Equal(t, corev1beta1.Outcome_OUTCOME_DONE, b.last("old-read").GetOutcome())
 	assert.NoFileExists(t, b.work+"/made")
 }
