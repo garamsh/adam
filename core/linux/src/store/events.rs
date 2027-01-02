@@ -147,7 +147,7 @@ fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
             heard: Heard::decode(&said[..]).ok(),
         }),
         InputWhat::Cancel => input::What::Cancel(HostCancel::default()),
-        InputWhat::Halted => input::What::Halted(BodyHalted::default()),
+        InputWhat::Halted => input::What::Halted(BodyHalted {}),
         InputWhat::Late(report) => input::What::LateAnswer(LateAnswer {
             repeat_key: report
                 .key

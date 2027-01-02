@@ -3,9 +3,8 @@ syntax = "proto3";
 // The Body contract: what a host (the command line, garam) and one body say to each other, over
 // gRPC. The core serves it.
 //
-// Where. The Unix socket `<body folder>/body.sock`, which is in no box. The core's own user has every
-// right there, and no other user gets in. Not made yet: TCP with TLS in a cluster, and the rights
-// that the calls name and that Grants gives.
+// Where. The Unix socket `<body folder>/body.sock`, which is in no box. The core's own user may call
+// everything there, and no other user gets in.
 //
 // Size. A request is at most 8 MiB, a spec's most, and a little more. A caller raises gRPC's own limit
 // of 4 MiB for what it receives.
@@ -37,13 +36,12 @@ service BodyService {
   // core then starts, ends and starts again the plugins that changed, and the caller sees it in the
   // status. A core that starts again uses the spec it has. The same spec again changes nothing. What
   // the core can see to be wrong it refuses. What a box holds is judged when its part is started.
-  // Right: configure.
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
 
   // Says something to a brain. Answered when it is on the disk. The same key again is the same
   // input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
   // (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
-  // body is halted too; the brain acts on it after Resume. Right: say.
+  // body is halted too; the brain acts on it after Resume.
   rpc Say(SayRequest) returns (SayResponse);
 
   // Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
@@ -65,7 +63,7 @@ service BodyService {
   // The same key again is the same call, for good: it deletes nothing that came after it. With another
   // brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
   // and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
-  // brain that the spec has left out. Right: forget.
+  // brain that the spec has left out.
   rpc Forget(ForgetRequest) returns (ForgetResponse);
 
   // Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
@@ -78,17 +76,14 @@ service BodyService {
   // force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
   // success, so the same call again never ends a halt that came after it. Answered when that is on the
   // disk. Nothing from before the halt is sent after it.
-  // Right: resume.
   rpc Resume(ResumeRequest) returns (ResumeResponse);
 
   // Events after a cursor, first those kept, then each as it happens. The stream ends only with the
   // connection. A slow caller holds nothing up: it reads from the disk.
-  // Right: read.
   rpc ReadEvents(ReadEventsRequest) returns (stream ReadEventsResponse);
 
   // What the body is doing now. Answered from the core's own loop, so whoever started the body calls
   // it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
-  // Right: read.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
 }
 
@@ -320,13 +315,10 @@ message HostCancel {
 
 // A halt of the body. One for each time the body becomes halted; a further halt while it is halted
 // adds none. It is an input of each brain, so a brain that takes its inputs in their order has seen
-// the stop before what came after it. Who halted and why are in HaltState: the core leaves both
-// fields here empty.
+// the stop before what came after it. Who halted and why are read from HaltState.
 message BodyHalted {
-  // Who halted: `host`, or the name of a plugin.
-  string by = 1;
-  // One plain sentence, if there is one.
-  string reason = 2;
+  // Numbers 1 and 2 were `by` and `reason`. A release that fills them brings them back with these
+  // numbers.
 }
 
 // What became of an `uncertain` action. Its end stays as it is. Nothing is sent when the part that
@@ -338,17 +330,10 @@ message LateAnswer {
   oneof answer {
     // It ended.
     adam.core.v1beta1.End ended = 2;
-    // It runs. The core does not send this yet.
-    Running running = 3;
+    // The next release that sends it brings back 3 `running` (Running, with `bytes detail` = 1).
     // It never started and never will.
     NotStarted not_started = 4;
   }
-}
-
-// Says that a sending runs.
-message Running {
-  // The kind's message, serialized: ActionRule.running.
-  bytes detail = 1;
 }
 
 // Says that something was not started.
@@ -476,41 +461,4 @@ message Status {
   bool launcher_answers = 11;
   reserved 7;
   reserved "brains";
-}
-
-// Who may do what over a network, as a file in protobuf's JSON form. Not made yet: the core serves
-// its own user alone and reads none.
-message Grants {
-  // The callers.
-  repeated Grant grants = 1;
-}
-
-// The rights of one caller.
-message Grant {
-  // Who.
-  oneof caller {
-    // A name in the client certificate (a subject alternative name).
-    string certificate_name = 1;
-    // SHA-256 of a token that the caller sends as `authorization: Bearer`, 32 bytes.
-    bytes token_digest = 2;
-  }
-  // What it may.
-  repeated Right rights = 3;
-}
-
-// A right on this contract.
-enum Right {
-  // Gives nothing.
-  RIGHT_UNSPECIFIED = 0;
-  // Events and status.
-  RIGHT_READ = 1;
-  // Say.
-  RIGHT_SAY = 2;
-  // The spec. Whoever has it can use every key that the launcher holds: it can bind a secret to a host
-  // of its own, or start a program of its own as the brain.
-  RIGHT_CONFIGURE = 3;
-  // Resume.
-  RIGHT_RESUME = 4;
-  // Forget.
-  RIGHT_FORGET = 5;
 }
