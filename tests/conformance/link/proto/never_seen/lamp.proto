@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+// The kind of the suite. Nobody has seen it: it says nothing of any part that exists.
+package never.seen.lamp.v1;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "never.seen/lamp/v1"
+};
+
+// Lights up for a time. It moves nothing, and doing it twice is doing it twice.
+message Glow {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "glow"
+    lasting: LASTING_NEVER
+    needs_no_guard: true
+  };
+  uint32 level = 1 [(adam.kind.v1beta2.field) = {has_range: true min: 1 max: 100}];
+  uint32 for_ms = 2 [(adam.kind.v1beta2.field) = {has_range: true min: 0 max: 60000}];
+}
+
+// What the suite asks a part that uses a lamp: light it so.
+message Asked {
+  option (adam.kind.v1beta2.stream) = {number: 1 name: "asked" delivery: DELIVERY_CLASS_EVERY};
+  uint32 level = 1;
+  uint32 for_ms = 2;
+}
