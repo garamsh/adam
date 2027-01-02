@@ -86,6 +86,7 @@ dependencies = [
 name = "adam-conformance-link"
 version = "0.0.0"
 dependencies = [
+ "adam-core-decide",
  "adam-link",
  "command-fds",
  "prost",
