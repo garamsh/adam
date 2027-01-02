@@ -1,7 +1,14 @@
-//! The core program: `adam-core-linux <body folder>`. It keeps the body's store in the folder, serves the body's
-//! contract on `body.sock` there, and starts the parts through the launcher that listens on `launcher.sock` there.
+//! The core program: `adam-core-linux <body folder> [--parent-fd <number>]`. It keeps the body's store in the
+//! folder, serves the body's contract on `body.sock` there, and starts the parts through the launcher that listens
+//! on `launcher.sock` there. It ends its parts and then itself on `SIGTERM`, on `SIGINT`, and when the other end of
+//! the pipe at `--parent-fd` closes.
 
+mod stop;
+
+use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, Write as _};
+use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
@@ -12,15 +19,40 @@ use adam_core_linux::parts;
 use adam_core_linux::way::Run;
 use tokio::runtime::Builder;
 
+const USAGE: &str = "usage: adam-core-linux <body folder> [--parent-fd <number>]";
+
 fn main() -> ExitCode {
-    let folder = std::env::args_os().nth(1).map(PathBuf::from);
-    let Some(folder) = folder else {
-        return failed("say the folder of the body: adam-core-linux <folder>");
+    let Some((folder, parent)) = arguments(std::env::args_os().skip(1)) else {
+        return failed(USAGE);
     };
-    match run(&folder) {
+    // Taken first: nothing else has opened a file yet.
+    let parent = match parent.map(stop::parent_pipe).transpose() {
+        Ok(parent) => parent,
+        Err(why) => return failed(&format!("--parent-fd: {why}")),
+    };
+    log(&format!(
+        "adam-core-linux {}, speaks adam.body.v1beta1, adam.link.v1alpha1, adam.launcher.v1beta2",
+        env!("CARGO_PKG_VERSION")
+    ));
+    match run(&folder, parent) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => failed(&why),
     }
+}
+
+/// The folder of the body, and the number of the parent's pipe.
+fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<(PathBuf, Option<RawFd>)> {
+    let (mut folder, mut parent) = (None, None);
+    while let Some(one) = given.next() {
+        if one == "--parent-fd" {
+            parent = Some(given.next()?.to_str()?.parse().ok()?);
+        } else if folder.is_none() && !one.as_encoded_bytes().starts_with(b"-") {
+            folder = Some(PathBuf::from(one));
+        } else {
+            return None;
+        }
+    }
+    Some((folder?, parent))
 }
 
 fn failed(why: &str) -> ExitCode {
@@ -33,7 +65,14 @@ fn log(line: &str) {
     let _ = writeln!(io::stderr(), "{line}");
 }
 
-fn run(folder: &Path) -> Result<(), String> {
+fn run(folder: &Path, parent: Option<File>) -> Result<(), String> {
+    let runtime = Builder::new_current_thread().enable_all().build();
+    let serving = runtime.map_err(|error| error.to_string())?;
+    // Watched from here on, so that a signal during the start ends the program in order too.
+    let stop = {
+        let _inside = serving.enter();
+        stop::asked(parent).map_err(|error| error.to_string())?
+    };
     let run = Run::open(folder, body::kinds).map_err(|error| error.to_string())?;
     let (remote, id) = (run.remote(), run.id());
     let launcher = Launcher::connect(&folder.join("launcher.sock"), remote.clone())
@@ -46,13 +85,18 @@ fn run(folder: &Path) -> Result<(), String> {
     let configured = remote.configured();
     let parts = thread::spawn(move || runtime.block_on(parts::keep(configured, launcher)));
 
-    let runtime = Builder::new_current_thread().enable_all().build();
-    let runtime = runtime.map_err(|error| error.to_string())?;
     let socket = folder.join("body.sock");
     thread::spawn(move || {
-        if let Err(why) = runtime.block_on(serve(&socket, remote.clone(), id)) {
-            log(&format!("body.sock is not served: {why}"));
-        }
+        serving.block_on(async {
+            tokio::select! {
+                served = serve(&socket, remote.clone(), id) => {
+                    if let Err(why) = served {
+                        log(&format!("body.sock is not served: {why}"));
+                    }
+                }
+                () = stop => {}
+            }
+        });
         remote.end();
     });
 

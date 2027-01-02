@@ -127,6 +127,12 @@ impl Core {
         self.links.insert(link, link_to);
     }
 
+    /// The part that this way leads to.
+    #[must_use]
+    pub fn part(&self, link: LinkId) -> Option<&str> {
+        self.links.get(&link).map(|to| to.part.name.as_str())
+    }
+
     /// The way is gone.
     pub fn closed(&mut self, link: LinkId) {
         self.part_gone(link);
