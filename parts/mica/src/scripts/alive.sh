@@ -23,6 +23,19 @@ END
     group_runs "$1"
 }
 
+# named <command folder>: looks for a process that carries the name of the command, and takes its
+# group for `pgid`, `began` and `booted`. For a command of which no group is written down.
+named() {
+    for environ in $(grep -lzxF -- "ADAM_COMMAND=$1" /proc/[0-9]*/environ 2>/dev/null); do
+        pgid=$(sed 's/.*) //' "${environ%/environ}/stat" 2>/dev/null | cut -d' ' -f3)
+        began=$(sed 's/.*) //' "/proc/$pgid/stat" 2>/dev/null | cut -d' ' -f20)
+        began=${began:-0}
+        read -r booted </proc/sys/kernel/random/boot_id
+        ! group_runs "$1" || return 0
+    done
+    return 1
+}
+
 # group_runs <command folder>: what is left of the group `pgid`, whose first process began at `began`
 # in the boot `booted`: 0 processes of the command, 1 none of them, 2 processes that nothing tells
 # to be the command's. A string, so that the `KILL` that comes later can look again.
