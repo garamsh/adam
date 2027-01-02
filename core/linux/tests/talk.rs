@@ -22,7 +22,7 @@ use adam_contract::body::v1beta1::{
     SayRequest, Spec, event::Data, read_events_response::Message as Read,
 };
 use adam_contract::text::v1beta1::{Heard, Say};
-use adam_core_decide::{ActionId, Erasure, Joined, Memory, Part, Record};
+use adam_core_decide::{ActionId, Erasure, InputWhat, Joined, Memory, Part, Record};
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::store::{Forgetting, Keep, Room, Store};
 use adam_core_linux::way::{Remote, Run, read_word, write_word};
@@ -949,6 +949,76 @@ async fn a_core_that_ended_before_the_disk_was_rid_of_it_does_the_rest_at_its_st
     let left = client.forget(forget("once", "")).await.unwrap();
     assert_eq!(left.into_inner().units_left, Vec::<String>::new());
     core.end().await;
+}
+
+#[tokio::test]
+async fn a_large_conversation_goes_from_the_disk_a_part_at_a_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        client: _,
+        host: _host,
+        brain: _brain,
+        act: _,
+        mark: _,
+        _urgent,
+    } = saying_with(folder.path(), &[Addition::Kinds], HEARD, ANSWERED).await;
+    core.end().await;
+
+    let (mut store, records) = Store::open(folder.path(), Room::default()).unwrap();
+    let memory = records.into_iter().find_map(|record| match record {
+        Record::Memory(memory) => Some(memory),
+        _ => None,
+    });
+    let memory = memory.expect("the memory of the brain");
+    let heard = Heard {
+        text: HEARD.repeat((3 << 20) / HEARD.len()),
+        ..Heard::default()
+    };
+    let last_input = memory.last_input + 3;
+    for number in memory.last_input + 1..=last_input {
+        let said = adam_core_decide::Input {
+            part: "mind".to_owned(),
+            number,
+            key: format!("large-{number}"),
+            at_unix_ns: 1,
+            source: "person".to_owned(),
+            trusted: true,
+            what: InputWhat::Said(heard.encode_to_vec().into()),
+        };
+        store.write(&Record::Input(said)).unwrap();
+    }
+    store.expect_forget(Forgetting {
+        key: "once".to_owned(),
+        asked: String::new(),
+        brain: "mind".to_owned(),
+        origin: memory.origin,
+        last_input,
+    });
+    let forgot = Record::Forget {
+        memory: Memory {
+            origin: memory.origin + 1,
+            last_input,
+            keys: Vec::new(),
+            units: Vec::new(),
+            ..memory.clone()
+        },
+        erasure: Erasure {
+            part: "mind".to_owned(),
+            origin: memory.origin,
+            units: Vec::new(),
+        },
+    };
+    store.write(&forgot).unwrap();
+
+    // Other work has its turn before all of it is gone.
+    assert!(!store.wipe_some().unwrap());
+    assert_ne!(holding(folder.path(), HEARD), Vec::<String>::new());
+    // The rest goes on from there.
+    store.wipe().unwrap();
+    drop(store);
+    assert_eq!(holding(folder.path(), HEARD), Vec::<String>::new());
+    assert_eq!(holding(folder.path(), ANSWERED), Vec::<String>::new());
 }
 
 /// What the command of the tests below came to, which is looked for on the disk.

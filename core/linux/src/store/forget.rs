@@ -1,6 +1,8 @@
 //! Forgetting the conversation of a brain on the disk (ADR 0025). The write that takes it out of use notes the
-//! call in the same transaction; [`Store::wipe`] then deletes what is left of it from the disk, which a core that
+//! call in the same transaction; [`Store::wipe_some`] then deletes what is left of it from the disk, a part at a time, which a core that
 //! died on the way does when it starts again.
+
+use std::cell::Cell;
 
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{Erased, Event, Forgotten};
@@ -9,6 +11,9 @@ use adam_link::Message as _;
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{Store, StoreError, events};
+
+/// The bytes of events that are read before the log is emptied and other work has its turn.
+const AT_ONCE: usize = 4 << 20;
 
 /// A call that forgets, and the conversation that it takes out of use.
 #[derive(Clone, Debug)]
@@ -112,42 +117,57 @@ impl Store {
         Ok(units.collect::<Result<_, _>>()?)
     }
 
-    /// Deletes from the disk what conversations that are out of use left there, and says for each that it is
-    /// forgotten.
+    /// [`Store::wipe_some`] until nothing is left to delete.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::wipe_some`].
+    pub fn wipe(&mut self) -> Result<(), StoreError> {
+        while !self.wipe_some()? {}
+        Ok(())
+    }
+
+    /// Deletes from the disk some of what conversations that are out of use left there, so that who calls can do
+    /// other work before the next part of it. Says of a conversation that it is forgotten once nothing of it is
+    /// left. True: there is nothing more to delete.
     ///
     /// # Errors
     ///
     /// [`StoreError::Full`] when there is no room to empty the log. The conversations stay out of use, and
     /// the next call goes on with them.
-    pub fn wipe(&mut self) -> Result<(), StoreError> {
+    pub fn wipe_some(&mut self) -> Result<bool, StoreError> {
         let left = self.unwiped()?;
-        if left.is_empty() {
-            return Ok(());
-        }
+        let Some(one) = left.first() else {
+            return Ok(true);
+        };
         self.take_room()?;
+        let from = self.emptied.get(&one.key).copied().unwrap_or(0);
+        let stopped_at = Cell::new(None);
         self.attempt(&|tx| {
-            for one in &left {
-                empty(tx, one)?;
+            stopped_at.set(empty_events(tx, one, from)?);
+            match stopped_at.get() {
+                Some(_) => Ok(()),
+                None => empty_rows(tx, one),
             }
-            Ok(())
         })?;
         self.empty_log()?;
-        for one in &left {
-            self.expected.remove(&one.origin.cast_unsigned());
+        if let Some(id) = stopped_at.get() {
+            self.emptied.insert(one.key.clone(), id);
+            return Ok(false);
         }
+        self.emptied.remove(&one.key);
+        self.expected.remove(&one.origin.cast_unsigned());
         self.attempt(&|tx| {
-            for one in &left {
-                tx.execute("UPDATE forgotten SET wiped = 1 WHERE key = ?1", [&one.key])?;
-                let brain = one.brain.clone();
-                events::add(
-                    tx,
-                    "core",
-                    "forgotten",
-                    Data::Forgotten(Forgotten { brain }),
-                )?;
-            }
-            Ok(())
-        })
+            tx.execute("UPDATE forgotten SET wiped = 1 WHERE key = ?1", [&one.key])?;
+            let brain = one.brain.clone();
+            events::add(
+                tx,
+                "core",
+                "forgotten",
+                Data::Forgotten(Forgotten { brain }),
+            )
+        })?;
+        Ok(left.len() == 1)
     }
 
     fn unwiped(&self) -> Result<Vec<Unwiped>, StoreError> {
@@ -228,23 +248,16 @@ fn note(tx: &Transaction<'_>, call: &Forgetting, is_wiped: bool) -> Result<(), S
     Ok(())
 }
 
-/// Leaves of the conversation its keys, and of each of its events the number, the source and the time.
-fn empty(tx: &Transaction<'_>, one: &Unwiped) -> Result<(), StoreError> {
-    tx.execute(
-        "UPDATE key SET digest = ?3 WHERE part = ?1 AND number <= ?2",
-        (&one.brain, one.last_input, FORGOTTEN),
-    )?;
-    tx.execute(
-        "UPDATE action SET digest = ?2 WHERE origin = ?1",
-        (one.origin, FORGOTTEN),
-    )?;
-    tx.execute("DELETE FROM speech WHERE origin = ?1", [one.origin])?;
-    tx.execute("DELETE FROM ending WHERE origin = ?1", [one.origin])?;
-
+/// Leaves of the events of the conversation their number, source and time, from the one after `from` on, until
+/// it has read about [`AT_ONCE`] bytes. Says the last one it read, where events are left after it.
+fn empty_events(tx: &Transaction<'_>, one: &Unwiped, from: i64) -> Result<Option<i64>, StoreError> {
     let of_it = format!("{:016x}-", one.origin.cast_unsigned());
     let mut emptied = Vec::new();
-    let mut select = tx.prepare("SELECT id, data FROM event WHERE id <= ?1 ORDER BY id")?;
-    let mut rows = select.query([one.events_up_to])?;
+    let mut stopped_at = None;
+    let mut read = 0;
+    let mut select =
+        tx.prepare("SELECT id, data FROM event WHERE id > ?1 AND id <= ?2 ORDER BY id")?;
+    let mut rows = select.query([from, one.events_up_to])?;
     while let Some(row) = rows.next()? {
         let (id, data): (i64, Vec<u8>) = (row.get(0)?, row.get(1)?);
         let mut event = Event::decode(data.as_slice())
@@ -258,6 +271,11 @@ fn empty(tx: &Transaction<'_>, one: &Unwiped) -> Result<(), StoreError> {
             event.data = Some(Data::Erased(Erased {}));
             emptied.push((id, data.len(), event.encode_to_vec()));
         }
+        read += data.len();
+        if read >= AT_ONCE {
+            stopped_at = Some(id);
+            break;
+        }
     }
     let mut less = 0_i64;
     for (id, before, now) in emptied {
@@ -265,6 +283,21 @@ fn empty(tx: &Transaction<'_>, one: &Unwiped) -> Result<(), StoreError> {
         tx.execute("UPDATE event SET data = ?2 WHERE id = ?1", (id, now))?;
     }
     tx.execute("UPDATE kept SET bytes = bytes - ?1", [less])?;
+    Ok(stopped_at)
+}
+
+/// Leaves of the conversation, beside its events, its keys.
+fn empty_rows(tx: &Transaction<'_>, one: &Unwiped) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE key SET digest = ?3 WHERE part = ?1 AND number <= ?2",
+        (&one.brain, one.last_input, FORGOTTEN),
+    )?;
+    tx.execute(
+        "UPDATE action SET digest = ?2 WHERE origin = ?1",
+        (one.origin, FORGOTTEN),
+    )?;
+    tx.execute("DELETE FROM speech WHERE origin = ?1", [one.origin])?;
+    tx.execute("DELETE FROM ending WHERE origin = ?1", [one.origin])?;
     Ok(())
 }
 

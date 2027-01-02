@@ -253,6 +253,8 @@ pub struct Store {
     for_stops: Reserve,
     /// The calls that forget and are not on the disk yet, by the origin of what they forget.
     expected: BTreeMap<u64, Forgetting>,
+    /// The last event that was read in deleting what a conversation left, by the key of the call.
+    emptied: BTreeMap<String, i64>,
 }
 
 impl Store {
@@ -312,6 +314,7 @@ impl Store {
             for_ends: Reserve::new(folder.join("reserve"), room.ends),
             for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
             expected: BTreeMap::new(),
+            emptied: BTreeMap::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match store.take_room() {
