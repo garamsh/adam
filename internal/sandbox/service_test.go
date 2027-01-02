@@ -792,6 +792,19 @@ func TestService_AHaltNamesAForgottenConversationUntilItIsErased(t *testing.T) {
 	assert.Empty(t, b.halted(6))
 }
 
+// opened tells whether this process has the file open.
+func opened(path string) bool {
+	file, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	entries, _ := os.ReadDir("/dev/fd")
+	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		held, err := os.Stat("/dev/fd/" + entry.Name())
+		return err == nil && os.SameFile(held, file)
+	})
+}
+
 func TestService_AForgottenConversationIsErasedOnceItsFilesAreDone(t *testing.T) {
 	b := newBench(t)
 	b.registered(1)
@@ -799,6 +812,7 @@ func TestService_AForgottenConversationIsErasedOnceItsFilesAreDone(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, errors.Join(big.Truncate(6<<30), big.Close()))
 	b.act("files", "read", "old-read", &filesv1beta1.Read{Path: "big", MaxBytes: 1})
+	require.Eventually(t, func() bool { return opened(b.work + "/big") }, patience, time.Millisecond, "that the read begins")
 	b.act("files", "write", "new-slow", write("big", "x"))
 	b.act("files", "write", "old-waits", write("made", "x"))
 	b.erase("old-")
