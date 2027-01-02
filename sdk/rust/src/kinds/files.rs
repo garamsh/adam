@@ -282,6 +282,26 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// Reads the detail of the end of an action that failed.
+    ///
+    /// # Errors
+    ///
+    /// When the bytes are no failure of a file.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        use wire::FailureReason as R;
+        let failure = wire::Failure::decode(bytes)?;
+        Ok(match failure.reason() {
+            R::Unspecified => Self::Unspecified,
+            R::NotFound => Self::NotFound,
+            R::WrongType => Self::WrongType,
+            R::OtherContent => Self::OtherContent(failure.digest),
+            R::Link => Self::Link(failure.leads_to),
+            R::NoRight => Self::NoRight,
+            R::TooLarge => Self::TooLarge,
+            R::NoRoom => Self::NoRoom,
+        })
+    }
+
     /// The detail of the end of an action that failed.
     pub fn encode(&self) -> Bytes {
         use wire::FailureReason as R;

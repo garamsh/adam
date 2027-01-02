@@ -2,192 +2,15 @@
 
 #![expect(clippy::unwrap_used, reason = "a fake fails its test by a panic")]
 
-use std::time::Duration;
+mod driver;
 
-use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Offered, Refused, Said};
-use adam_brain_llm::provider::{
-    Block, Call, Failure, FailureKind, Reply, Request, Stop, Turn, Usage,
-};
+use driver::*;
+
+use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, News, Offered, Refused, Said};
+use adam_brain_llm::provider::{Block, Failure, FailureKind, Turn, Usage};
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{command, files, text, tools};
-struct Keys;
-impl Names for Keys {
-    fn call(&self, r: u64, c: usize, s: u32) -> Option<String> {
-        Some(format!("b-{r}-{c}-{s}"))
-    }
-    fn text(&self, r: u64) -> Option<String> {
-        Some(format!("b-{r}"))
-    }
-}
-fn config() -> Config {
-    Config {
-        model: "m".into(),
-        window: 100_000,
-        max_tokens: 1_000,
-        instructions: String::new(),
-        max_steps: 0,
-        max_cost: 0,
-        max_time: Duration::ZERO,
-        max_command: Duration::ZERO,
-        price: [0; 4],
-    }
-}
-/// A brain whose writes the test can hold back.
-struct Driver {
-    m: Mind,
-    now: u64,
-    log: Vec<Effect>,
-    hold: bool,
-    pending: Vec<u64>,
-}
-impl Driver {
-    fn new() -> Self {
-        Self::with(None)
-    }
-    fn with(snapshot: Option<&[u8]>) -> Self {
-        let mut d = Driver {
-            m: Mind::new(config()),
-            now: 1000,
-            log: vec![],
-            hold: false,
-            pending: vec![],
-        };
-        d.ev(Event::Started { next_record: 10 });
-        if let Some(s) = snapshot {
-            d.ev(Event::Snapshot { data: s.to_vec() });
-        }
-        d.ev(Event::CaughtUp);
-        d.ev(Event::Devices(
-            [command::KIND, files::KIND, text::KIND]
-                .map(|k| Dev {
-                    name: k.into(),
-                    kind: k.into(),
-                })
-                .to_vec(),
-        ));
-        d
-    }
-    /// Takes an event; writes are stored at once unless `hold`.
-    fn ev(&mut self, e: Event) {
-        let mut q = vec![e];
-        while let Some(e) = q.pop() {
-            for f in self.m.step(&Keys, Duration::from_millis(self.now), e) {
-                match &f {
-                    Effect::Write { number, .. } => {
-                        if self.hold {
-                            self.pending.push(*number)
-                        } else {
-                            q.push(Event::Stored(*number))
-                        }
-                    }
-                    Effect::Snapshot { up_to, .. } => q.push(Event::SnapshotStored(*up_to)),
-                    _ => {}
-                }
-                self.log.push(f);
-            }
-        }
-    }
-    fn free(&mut self) {
-        self.hold = false;
-        for n in std::mem::take(&mut self.pending) {
-            self.ev(Event::Stored(n));
-        }
-    }
-    fn words(&mut self, n: u64, t: &str) {
-        self.ev(Event::Input {
-            number: n,
-            said: Said::Words {
-                source: "p".into(),
-                trusted: true,
-                text: t.into(),
-            },
-        })
-    }
-    fn stop(&mut self, n: u64) {
-        self.ev(Event::Input {
-            number: n,
-            said: Said::Stop {
-                reason: "cancelled".into(),
-            },
-        })
-    }
-    fn answers(&mut self, t: &str, calls: &[(&str, &str)]) {
-        let calls = calls
-            .iter()
-            .enumerate()
-            .map(|(i, (n, a))| Call {
-                id: format!("c{i}"),
-                name: n.to_string(),
-                input: a.to_string(),
-            })
-            .collect();
-        self.ev(Event::Answered {
-            answer: Ok(Reply {
-                raw: "raw".into(),
-                text: t.into(),
-                calls,
-                stop: Stop::Done,
-            }),
-            used: Usage::default(),
-            jitter: 0.0,
-        })
-    }
-    fn end(&mut self, key: &str, outcome: Outcome) {
-        let detail = command::Ran {
-            how: command::How::Exit(0),
-            ..Default::default()
-        }
-        .encode()
-        .to_vec();
-        self.ev(Event::Acted {
-            key: key.into(),
-            news: News::Ended {
-                outcome,
-                text: String::new(),
-                detail,
-            },
-        })
-    }
-    fn sent(&self) -> Vec<(String, String)> {
-        self.log
-            .iter()
-            .filter_map(|e| match e {
-                Effect::Send(i) => Some((i.key.clone(), i.action.clone())),
-                _ => None,
-            })
-            .collect()
-    }
-    fn asks(&self) -> Vec<&Request> {
-        self.log
-            .iter()
-            .filter_map(|e| match e {
-                Effect::Ask(r) => Some(&**r),
-                _ => None,
-            })
-            .collect()
-    }
-    fn cancels(&self) -> Vec<String> {
-        self.log
-            .iter()
-            .filter_map(|e| match e {
-                Effect::Cancel(k) => Some(k.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-    fn says(&self) -> Vec<String> {
-        self.log
-            .iter()
-            .filter_map(|e| match e {
-                Effect::Send(i) if i.action == text::SAY => {
-                    Some(text::Say::decode(&i.args).unwrap().text)
-                }
-                _ => None,
-            })
-            .collect()
-    }
-}
 /// Until an action is being written down.
 fn intent_held(d: &mut Driver, t: &str, calls: &[(&str, &str)]) {
     d.words(1, "go");
@@ -492,17 +315,6 @@ fn a_limit_of_cost_needs_the_prices() {
     assert!(config().priced());
 }
 
-fn refused(d: &mut Driver, key: &str, refused: Refused, why: &str) {
-    d.ev(Event::Acted {
-        key: key.into(),
-        news: News::NotStarted {
-            unexplained: false,
-            again: false,
-            refused,
-            text: why.into(),
-        },
-    });
-}
 #[test]
 fn a_text_that_can_never_start_holds_up_no_later_input() {
     let mut d = Driver::new();
@@ -724,17 +536,6 @@ fn with_server(count: usize) -> Driver {
     }]));
     d.words(1, "go");
     d
-}
-
-fn last_result(d: &Driver) -> (String, bool) {
-    let request = *d.asks().last().unwrap();
-    let Some(Turn::Brain(blocks)) = request.turns.last() else {
-        panic!("{:?}", request.turns.last());
-    };
-    let Some(Block::Result { text, failed, .. }) = blocks.last() else {
-        panic!("{blocks:?}");
-    };
-    (text.clone(), *failed)
 }
 
 fn intent_of(d: &Driver) -> (String, String, tools::Call) {

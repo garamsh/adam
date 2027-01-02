@@ -37,6 +37,7 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
+ "adam-brain-llm",
  "adam-contract 0.0.0",
  "adam-kinds",
  "adam-link",
