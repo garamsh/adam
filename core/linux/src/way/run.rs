@@ -119,9 +119,14 @@ impl Remote {
         let (link, out) = self.open(part);
         let sockets = socket::attach(link, MOST_WORD as usize, &self.inbox, &out);
         if sockets.is_err() {
-            self.inbox.put(false, Input::Closed { link });
+            self.close(link);
         }
         Ok((link, sockets?))
+    }
+
+    /// Closes the way that has this number. Nothing more comes over it or goes.
+    pub fn close(&self, link: LinkId) {
+        self.inbox.put(false, Input::Closed { link });
     }
 
     /// Has the loop call this with the deciding part, before the words that wait when it is urgent.
