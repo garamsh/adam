@@ -627,3 +627,57 @@ async fn a_way_that_comes_after_the_spec_dropped_its_part_is_closed() {
     assert_eq!(way.read(&mut [0]).unwrap(), 0);
     core.end().await;
 }
+
+#[tokio::test]
+async fn the_status_lists_each_plugin_and_each_unit() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        host,
+        brain: _brain,
+        act: _,
+        _urgent,
+    } = saying(folder.path()).await;
+    let status = client.get_status(GetStatusRequest::default()).await;
+    let status = status.unwrap().into_inner().status.unwrap();
+    let plugins: Vec<_> = (status.plugins.iter())
+        .map(|one| (one.plugin.as_str(), one.running, one.starts))
+        .collect();
+    assert_eq!(plugins, [("desk", true, 1), ("mind", true, 1)]);
+    let [unit] = status.units.as_slice() else {
+        panic!("{:?}", status.units);
+    };
+    assert_eq!((unit.unit.as_str(), unit.registered), ("desk", true));
+    let [device] = unit.devices.as_slice() else {
+        panic!("{:?}", unit.devices);
+    };
+    assert_eq!(
+        (device.name.as_str(), device.unit.as_str(), device.reachable),
+        ("desk.voice", "desk", true)
+    );
+    assert_ne!(device.number, 0);
+    let kind = device.kind.as_ref().unwrap();
+    assert_eq!(
+        (kind.name.as_str(), kind.digest.len()),
+        ("never.seen/voice/v1", 32)
+    );
+    assert_eq!(device.limits.as_ref().unwrap().max_open_actions, 4);
+
+    // The part goes, and its unit stays: nobody has forgotten it.
+    host.shutdown(std::net::Shutdown::Both).unwrap();
+    let gone = async {
+        loop {
+            let status = client.get_status(GetStatusRequest::default()).await;
+            let status = status.unwrap().into_inner().status.unwrap();
+            if !status.plugins[0].running {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let status = tokio::time::timeout(Duration::from_secs(5), gone).await;
+    let status = status.expect("it is said to run");
+    assert!(!status.units[0].devices[0].reachable);
+    core.end().await;
+}
