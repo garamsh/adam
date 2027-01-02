@@ -35,12 +35,15 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
+ "adam-link",
  "adam-sdk",
  "bytes",
  "http-body-util",
  "httpdate",
  "hyper",
  "hyper-util",
+ "prost",
  "rustix",
  "rustls",
  "rustls-platform-verifier",

@@ -7,8 +7,7 @@ use std::pin::pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_sdk::brain::{
-    Activity as Says, Brain, Inputted, ModelUse, News as Told_, NotStored, Request as Action, Told,
-    Write,
+    Activity as Says, Brain, Inputted, News as Told_, NotStored, Request as Action, Told, Write,
 };
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Device, Kind, KindError, State, Use};
@@ -394,19 +393,15 @@ impl Work {
                     .report(activity, &message, no_work, cause)
                     .await?;
             }
-            Effect::Used { usage, call } => {
-                let model = self.mind.model().to_owned();
-                self.brain
-                    .model_used(ModelUse {
-                        model,
-                        input_tokens: usage.input,
-                        cache_write_tokens: usage.cache_write,
-                        cache_read_tokens: usage.cache_read,
-                        output_tokens: usage.output,
-                        call,
-                    })
-                    .await?;
-            }
+            // The brain's own log: the counts of each call of the model, and none of its text.
+            Effect::Used { usage } => eprintln!(
+                "model {}: {} input, {} written to the cache, {} read from it and {} output tokens",
+                self.mind.model(),
+                usage.input,
+                usage.cache_write,
+                usage.cache_read,
+                usage.output,
+            ),
         }
         Ok(None)
     }

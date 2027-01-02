@@ -255,8 +255,6 @@ pub enum Effect {
     Used {
         /// What it used.
         usage: Usage,
-        /// Names the call for good, so that it is counted once.
-        call: String,
     },
 }
 
@@ -930,9 +928,7 @@ impl Mind {
     fn spend(&mut self, used: Usage, unanswered: bool, out: &mut Vec<Effect>) -> u64 {
         let cost = self.cost_of(used);
         if used != Usage::default() {
-            // The record that will hold it names the call.
-            let call = (self.next_record + self.queue.len() as u64).to_string();
-            out.push(Effect::Used { usage: used, call });
+            out.push(Effect::Used { usage: used });
             if unanswered {
                 self.write(Record::Spent { cost });
             }

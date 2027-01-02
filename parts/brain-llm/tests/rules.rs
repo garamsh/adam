@@ -35,7 +35,7 @@ fn config() -> Config {
 }
 /// A brain whose writes the test can hold back.
 struct Driver {
-    m: Mind<Keys>,
+    m: Mind,
     now: u64,
     log: Vec<Effect>,
     hold: bool,
