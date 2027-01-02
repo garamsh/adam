@@ -7,24 +7,21 @@
 // The Body contract: what a host (the command line, garam) and one body say to each other, over
 // gRPC. The core serves it.
 //
-// Where. On a PC, the Unix socket `<body folder>/body.sock`, which is in no box; a caller with the
-// core's own user has every right. In a cluster also TCP with TLS, where a caller shows a client
-// certificate or a token, and Grants says what it may.
+// Where. The Unix socket `<body folder>/body.sock`, which is in no box. The core's own user has every
+// right there, and no other user gets in. Not made yet: TCP with TLS in a cluster, and the rights
+// that the calls name and that Grants gives.
 //
-// Size. A message is at most 16 MiB. Both sides raise gRPC's own limit of 4 MiB.
+// Size. A request is at most 8 MiB, a spec's most, and a little more. A caller raises gRPC's own limit
+// of 4 MiB for what it receives.
 //
-// Rights. Each call names the one it needs. Whoever has any of them may call Halt, Cancel and
-// GetInfo.
+// Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. NOT_FOUND: the body has no such
+// brain. FAILED_PRECONDITION: the body is not in a state for it, as for Say and Cancel while no spec
+// has a brain. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there is room;
+// Halt never answers it, since the core has set room aside for it. UNAVAILABLE: the core is ending,
+// or too many calls wait for it or too many read the events.
 //
-// Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. FAILED_PRECONDITION: the body is
-// not in a state for it. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there
-// is room; Halt and Cancel never answer it, since the core has set room aside for them.
-// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, which for
-// Say and Cancel it still is while it has no spec, or too many calls wait for it or too many read the
-// events.
-//
-// Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
-// the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
+// Limits. The core holds 256 connections and, of those, 8 event streams. One connection more closes
+// the oldest that no call is on. At most 64 calls wait for the core; Halt and Cancel are none of them.
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 
@@ -64,10 +61,8 @@ type BodyServiceClient interface {
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
 	// Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-	// status. A connection whose brain alone changed is handed over and not started again (Route). A
-	// core that starts again uses the spec it has. The same spec again changes nothing. What
-	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
-	// (adam.core.v1beta1.Folder).
+	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+	// the core can see to be wrong it refuses. What a box holds is judged when its part is started.
 	// Right: configure.
 	Configure(ctx context.Context, in *ConfigureRequest, opts ...grpc.CallOption) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
@@ -233,10 +228,8 @@ type BodyServiceServer interface {
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
 	// Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-	// status. A connection whose brain alone changed is handed over and not started again (Route). A
-	// core that starts again uses the spec it has. The same spec again changes nothing. What
-	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
-	// (adam.core.v1beta1.Folder).
+	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+	// the core can see to be wrong it refuses. What a box holds is judged when its part is started.
 	// Right: configure.
 	Configure(context.Context, *ConfigureRequest) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same

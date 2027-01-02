@@ -7,24 +7,21 @@
 // The Body contract: what a host (the command line, garam) and one body say to each other, over
 // gRPC. The core serves it.
 //
-// Where. On a PC, the Unix socket `<body folder>/body.sock`, which is in no box; a caller with the
-// core's own user has every right. In a cluster also TCP with TLS, where a caller shows a client
-// certificate or a token, and Grants says what it may.
+// Where. The Unix socket `<body folder>/body.sock`, which is in no box. The core's own user has every
+// right there, and no other user gets in. Not made yet: TCP with TLS in a cluster, and the rights
+// that the calls name and that Grants gives.
 //
-// Size. A message is at most 16 MiB. Both sides raise gRPC's own limit of 4 MiB.
+// Size. A request is at most 8 MiB, a spec's most, and a little more. A caller raises gRPC's own limit
+// of 4 MiB for what it receives.
 //
-// Rights. Each call names the one it needs. Whoever has any of them may call Halt, Cancel and
-// GetInfo.
+// Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. NOT_FOUND: the body has no such
+// brain. FAILED_PRECONDITION: the body is not in a state for it, as for Say and Cancel while no spec
+// has a brain. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there is room;
+// Halt never answers it, since the core has set room aside for it. UNAVAILABLE: the core is ending,
+// or too many calls wait for it or too many read the events.
 //
-// Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. FAILED_PRECONDITION: the body is
-// not in a state for it. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there
-// is room; Halt and Cancel never answer it, since the core has set room aside for them.
-// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, which for
-// Say and Cancel it still is while it has no spec, or too many calls wait for it or too many read the
-// events.
-//
-// Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
-// the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
+// Limits. The core holds 256 connections and, of those, 8 event streams. One connection more closes
+// the oldest that no call is on. At most 64 calls wait for the core; Halt and Cancel are none of them.
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 
@@ -156,7 +153,7 @@ type GetInfoResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Version of the core.
 	Version string `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
-	// The contracts it serves, such as `adam.body.v1beta1` and `adam.link.v1alpha1`.
+	// The contracts it serves, such as `adam.body.v1beta1`.
 	Contracts []string `protobuf:"bytes,2,rep,name=contracts,proto3" json:"contracts,omitempty"`
 	// Names of additions to them. None in the first release.
 	Features []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
@@ -1545,7 +1542,7 @@ type Input_Halted struct {
 }
 
 type Input_LateAnswer struct {
-	// What became of an action that ended `uncertain` because time ran out.
+	// What became of an action that had ended `uncertain`.
 	LateAnswer *LateAnswer `protobuf:"bytes,6,opt,name=late_answer,json=lateAnswer,proto3,oneof"`
 }
 
@@ -1659,10 +1656,9 @@ func (*HostCancel) Descriptor() ([]byte, []int) {
 }
 
 // A halt of the body. One for each time the body becomes halted; a further halt while it is halted
-// adds none. To a brain that runs the core sends it before the DeviceList with the new epochs and
-// before the BodyState with `halted` false. A brain that starts gets it before CaughtUp. So a brain
-// that takes the messages in their order has seen the stop before it can send an action that the core
-// would take.
+// adds none. It is an input of each brain, so a brain that takes its inputs in their order has seen
+// the stop before what came after it. Who halted and why are in HaltState: the core leaves both
+// fields here empty.
 type BodyHalted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Who halted: `host`, or the name of a plugin.
@@ -1717,8 +1713,8 @@ func (x *BodyHalted) GetReason() string {
 	return ""
 }
 
-// What became of an `uncertain` action. Its end stays as it is. Nothing is sent when the connection
-// cannot tell either.
+// What became of an `uncertain` action. Its end stays as it is. Nothing is sent when the part that
+// did it cannot tell either.
 type LateAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key, settled or not.
@@ -1816,7 +1812,7 @@ type LateAnswer_Ended struct {
 }
 
 type LateAnswer_Running struct {
-	// It runs. Its end comes later as another LateAnswer. The brain may cancel it.
+	// It runs. The core does not send this yet.
 	Running *Running `protobuf:"bytes,3,opt,name=running,proto3,oneof"`
 }
 
@@ -2633,8 +2629,8 @@ func (x *Status) GetLauncherAnswers() bool {
 	return false
 }
 
-// Who may do what over a network. Whoever starts the core gives it as a file, in protobuf's JSON
-// form. Not needed for the Unix socket.
+// Who may do what over a network, as a file in protobuf's JSON form. Not made yet: the core serves
+// its own user alone and reads none.
 type Grants struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The callers.
