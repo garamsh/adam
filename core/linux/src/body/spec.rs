@@ -59,6 +59,8 @@ pub struct Part {
     pub image: String,
     /// What its box holds.
     pub contents: Option<Contents>,
+    /// What the boxes hold that it opens for commands. None: it opens none.
+    pub command_box: Option<Contents>,
     /// For the part alone.
     pub settings: Option<prost_types::Struct>,
     /// The name of the key of a model's API, or empty.
@@ -316,6 +318,7 @@ fn part(
         program: plugin.program,
         image: plugin.image,
         contents: plugin.r#box,
+        command_box: plugin.command_box,
         settings: plugin.settings,
         key: plugin.key,
         remembers: plugin.remembers,
