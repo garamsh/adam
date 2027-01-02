@@ -12,7 +12,7 @@ use adam_conformance_link::fake::{brain, core, device, model, user};
 use adam_conformance_link::part::Part;
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::way::Way;
-use adam_conformance_link::{inherited, kind, suite};
+use adam_conformance_link::{body, guard, inherited, kind, suite};
 
 const USAGE: &str = "usage:
   adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
@@ -21,7 +21,8 @@ const USAGE: &str = "usage:
   adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>
   adam-conformance-link fake brain
   adam-conformance-link fake model --model-key <key>
-  adam-conformance-link kind";
+  adam-conformance-link kind
+  adam-conformance-link body --core <adam-core> --dir <folder>   (no boxes: for tests only)";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -56,6 +57,12 @@ fn main() -> ExitCode {
         },
         ["fake", "brain"] => brain_side(),
         ["fake", "model", "--model-key", key] => model_side(key),
+        ["body", "--core", core, "--dir", dir] => body_side(core, dir),
+        // Started by `body` for itself.
+        ["body-guard"] => {
+            guard::keep_watch();
+            ExitCode::SUCCESS
+        }
         ["kind"] => match std::io::stdout().write_all(kind::PACKAGE) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -81,6 +88,24 @@ fn brain_side() -> ExitCode {
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn body_side(core: &str, dir: &str) -> ExitCode {
+    let run = || -> std::io::Result<_> {
+        let guard = std::env::current_exe()?;
+        body::run(Path::new(core), Path::new(dir), &guard)
+    };
+    match run() {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) => {
+            eprintln!("the core ended: {status}");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

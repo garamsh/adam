@@ -1,6 +1,6 @@
 //! The launcher that a part of the kinds `command` and `files` has its boxes from
 //! (`adam.launcher.v1beta2`), played without a box: a command is a process group of this machine. A part that
-//! runs its commands itself does not connect to it.
+//! runs its commands itself does not connect to it. There is no wall here: it is for tests only.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -22,6 +22,8 @@ use wire::box_state::State;
 use wire::launcher_to_sandbox::Message as Answer;
 use wire::sandbox_to_launcher::Request;
 
+use crate::guard::Guard;
+
 type Name = (String, u32);
 
 #[derive(Default)]
@@ -38,6 +40,68 @@ struct Kept {
     mark: u64,
     /// Nobody is served before this.
     away_until: Option<Instant>,
+    unit: wire::Unit,
+    /// Where what is kept is written, so that it is there after a new start.
+    file: Option<PathBuf>,
+    /// Who ends the commands when this process is gone.
+    guard: Option<Guard>,
+}
+
+/// What is kept on the disk.
+#[derive(Clone, PartialEq, prost::Message)]
+struct Saved {
+    #[prost(message, repeated, tag = "1")]
+    boxes: Vec<wire::BoxState>,
+    #[prost(string, repeated, tag = "2")]
+    forgotten: Vec<String>,
+    #[prost(string, repeated, tag = "3")]
+    erased: Vec<String>,
+    #[prost(uint64, tag = "4")]
+    made: u64,
+    #[prost(fixed64, tag = "5")]
+    mark: u64,
+}
+
+impl Kept {
+    /// What a process before this one kept. Its commands are gone with it.
+    fn load(file: &Path) -> io::Result<Self> {
+        let saved = match fs::read(file) {
+            Ok(bytes) => Saved::decode(bytes.as_slice()).map_err(io::Error::other)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Saved::default(),
+            Err(error) => return Err(error),
+        };
+        let boxes = saved.boxes.into_iter().map(|mut state| {
+            if matches!(state.state, Some(State::Running(_))) {
+                let how = core_wire::process_end::How::Lost(core_wire::Lost {});
+                state.state = Some(State::Ended(core_wire::ProcessEnd { how: Some(how) }));
+            }
+            (name(state.name.clone()), state)
+        });
+        Ok(Self {
+            boxes: boxes.collect(),
+            forgotten: saved.forgotten.into_iter().collect(),
+            erased: saved.erased,
+            made: saved.made,
+            mark: saved.mark,
+            ..Self::default()
+        })
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        let saved = Saved {
+            boxes: self.boxes.values().cloned().collect(),
+            forgotten: self.forgotten.iter().cloned().collect(),
+            erased: self.erased.clone(),
+            made: self.made,
+            mark: self.mark,
+        };
+        let new = file.with_extension("new");
+        fs::write(&new, saved.encode_to_vec())?;
+        fs::rename(new, file)
+    }
 }
 
 /// A launcher that serves one unit. Its commands are killed when it is dropped.
@@ -60,10 +124,6 @@ impl Launcher {
             ["folder", "outputs", "read-only"].map(|name| within.join(name));
         fs::create_dir_all(&folder)?;
         fs::create_dir_all(&read_only)?;
-        fs::create_dir_all(&outputs)?;
-        let socket = within.join("boxes.sock");
-        let listener = UnixListener::bind(&socket)?;
-        let kept = Arc::<Mutex<Kept>>::default();
         let unit = wire::Unit {
             identity: Some(core_wire::Identity {
                 own: "desk-1".to_owned(),
@@ -79,6 +139,40 @@ impl Launcher {
                 })
                 .into(),
         };
+        let mut launcher = Self::listen(within.join("boxes.sock"), unit, Kept::default())?;
+        launcher.read_only = read_only;
+        Ok(launcher)
+    }
+
+    /// Serves `unit` on `socket`. What it keeps of commands is in `file`, and `guard` ends them when
+    /// this process is gone.
+    pub(crate) fn keeping(
+        socket: PathBuf,
+        unit: wire::Unit,
+        file: PathBuf,
+        guard: Guard,
+    ) -> io::Result<Self> {
+        let mut kept = Kept::load(&file)?;
+        kept.file = Some(file);
+        kept.guard = Some(guard);
+        Self::listen(socket, unit, kept)
+    }
+
+    /// Serves another unit from here on, which a part hears of after its next start.
+    pub(crate) fn serves(&self, unit: wire::Unit) {
+        locked(&self.kept).unit = unit;
+    }
+
+    fn listen(socket: PathBuf, unit: wire::Unit, mut kept: Kept) -> io::Result<Self> {
+        let [folder, outputs] = [&unit.folder, &unit.outputs].map(PathBuf::from);
+        fs::create_dir_all(&outputs)?;
+        match fs::remove_file(&socket) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let listener = UnixListener::bind(&socket)?;
+        kept.unit = unit;
+        let kept = Arc::new(Mutex::new(kept));
         let (served, into) = (kept.clone(), outputs.clone());
         // It ends with the process: a check's launcher has nobody to reach it after the check.
         thread::spawn(move || {
@@ -88,14 +182,14 @@ impl Launcher {
                 if away.is_some_and(|until| Instant::now() < until) {
                     continue;
                 }
-                let _broke = answer(connection, &served, &unit, &into);
+                let _broke = answer(connection, &served, &into);
             }
         });
         Ok(Self {
             socket,
             folder,
             outputs,
-            read_only,
+            read_only: PathBuf::new(),
             kept,
         })
     }
@@ -160,12 +254,7 @@ fn write(connection: &mut UnixStream, id: u64, message: Answer) -> io::Result<()
     connection.write_all(&[&length.to_be_bytes()[..], &bytes].concat())
 }
 
-fn answer(
-    mut connection: UnixStream,
-    kept: &Arc<Mutex<Kept>>,
-    unit: &wire::Unit,
-    outputs: &Path,
-) -> io::Result<()> {
+fn answer(mut connection: UnixStream, kept: &Arc<Mutex<Kept>>, outputs: &Path) -> io::Result<()> {
     locked(kept).connection = Some(connection.try_clone()?);
     loop {
         let mut length = [0; 4];
@@ -182,7 +271,7 @@ fn answer(
         let answer = match request {
             Request::GetUnit(_) => Answer::Unit(wire::Unit {
                 memory_mark: now.mark,
-                ..unit.clone()
+                ..now.unit.clone()
             }),
             Request::KeepMark(keep) => {
                 now.mark = keep.mark;
@@ -220,6 +309,8 @@ fn answer(
                 Answer::BoxesErased(wire::BoxesErased { key_prefix: prefix })
             }
         };
+        // On the disk before it is said.
+        now.save()?;
         write(&mut connection, asked.id, answer)?;
     }
 }
@@ -331,8 +422,12 @@ fn open_box(
     match spawned {
         Ok(mut child) => {
             state.state = Some(State::Running(wire::BoxRunning {}));
-            if let Some(group) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+            let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+            if let Some(group) = group {
                 kept.groups.insert(name.clone(), group);
+                if let Some(guard) = &kept.guard {
+                    guard.started(group);
+                }
             }
             kept.boxes.insert(name.clone(), state.clone());
             let (shared, name) = (shared.clone(), name.clone());
@@ -340,6 +435,13 @@ fn open_box(
                 let status = child.wait();
                 let mut kept = locked(&shared);
                 kept.groups.remove(&name);
+                // What a command leaves behind ends with it, as in a box.
+                if let Some(group) = group {
+                    let _gone = kill_process_group(group, Signal::KILL);
+                    if let Some(guard) = &kept.guard {
+                        guard.ended(group);
+                    }
+                }
                 let how = status.ok().and_then(|status| match status.code() {
                     Some(code) => Some(core_wire::process_end::How::ExitStatus(code)),
                     None => status.signal().map(core_wire::process_end::How::Signal),
@@ -350,6 +452,9 @@ fn open_box(
                 };
                 state.state = Some(State::Ended(core_wire::ProcessEnd { how }));
                 let state = measured(&kept, &name);
+                if let Err(why) = kept.save() {
+                    eprintln!("what the commands did is not kept: {why}");
+                }
                 if let Some(connection) = &mut kept.connection {
                     // A part that went away asks for the states when it is back.
                     let _gone = write(connection, 0, Answer::BoxState(state));

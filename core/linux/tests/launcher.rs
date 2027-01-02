@@ -3,7 +3,7 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::io::{IoSlice, IoSliceMut, PipeWriter, Read as _, Write as _};
+use std::io::{IoSlice, PipeWriter, Read as _};
 use std::mem::MaybeUninit;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,15 +12,15 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use adam_conformance_link::core_side;
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
     ConfigureRequest, ForgetRequest, GetStatusRequest, Plugin, Spec,
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
-    CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginNotStarted, PluginStarted, Reach,
-    RunningPlugin, StartPlugin, UnitChecked, core_to_launcher::Request,
-    launcher_to_core::Message as Told,
+    LauncherToCore, Listing, PluginEnded, PluginNotStarted, PluginStarted, Reach, RunningPlugin,
+    StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
 };
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::launcher::Launcher;
@@ -31,10 +31,7 @@ use adam_link::word::Word as W;
 use adam_link::{Addition, Alive, Hello, Register, Registered, Unit, Word};
 use command_fds::{CommandFdExt as _, FdMapping};
 use prost::Message as _;
-use rustix::net::{
-    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
-    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
-};
+use rustix::net::{RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use rustix::process::{Pid, Signal, kill_process};
 
 /// The next request, and the descriptors that came with it. What the core asks again and again, to see that the
@@ -52,22 +49,8 @@ fn next(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
 
 /// The next request as it comes.
 fn request(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
-    let mut length = [0; 4];
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
-    let mut beside = RecvAncillaryBuffer::new(&mut space);
-    let mut into = [IoSliceMut::new(&mut length)];
-    let got = recvmsg(&*core, &mut into, &mut beside, RecvFlags::CMSG_CLOEXEC).unwrap();
-    assert!(got.bytes > 0, "the core is gone");
-    core.read_exact(&mut length[got.bytes..]).unwrap();
-    let files = beside.drain().flat_map(|one| match one {
-        RecvAncillaryMessage::ScmRights(files) => files.map(UnixStream::from).collect(),
-        _ => Vec::new(),
-    });
-    let files = files.collect();
-    let mut bytes = vec![0; u32::from_be_bytes(length) as usize];
-    core.read_exact(&mut bytes).unwrap();
-    let asked = CoreToLauncher::decode(bytes.as_slice()).unwrap();
-    (asked.id, asked.request.unwrap(), files)
+    let (id, asked, files) = core_side::next(core).expect("the core is gone");
+    (id, asked, files.into_iter().map(UnixStream::from).collect())
 }
 
 fn answer(core: &mut UnixStream, id: u64, told: Told) {
@@ -75,14 +58,7 @@ fn answer(core: &mut UnixStream, id: u64, told: Told) {
 }
 
 fn try_answer(core: &mut UnixStream, id: u64, told: Told) -> std::io::Result<()> {
-    let message = LauncherToCore {
-        id,
-        message: Some(told),
-    };
-    let bytes = message.encode_to_vec();
-    let length = u32::try_from(bytes.len()).unwrap();
-    core.write_all(&length.to_be_bytes())?;
-    core.write_all(&bytes)
+    core_side::tell(core, id, told, None)
 }
 
 /// Ends what it is told to end, and says so.
@@ -511,7 +487,6 @@ fn answer_with_lock(core: &mut UnixStream, id: u64) -> UnixStream {
     let [lock] = answer_with_locks(core, id);
     lock
 }
-
 /// Answers yes with this many locks.
 fn answer_with_locks<const N: usize>(core: &mut UnixStream, id: u64) -> [UnixStream; N] {
     let pairs: [(UnixStream, UnixStream); N] = std::array::from_fn(|_| UnixStream::pair().unwrap());
