@@ -221,6 +221,11 @@ impl Remembered {
         self.origin
     }
 
+    /// It is on the disk.
+    pub fn is_written(&self) -> bool {
+        self.is_written
+    }
+
     /// The memory as one that never began, but for what outlives it: inputs that came behind this number, and the
     /// keys of all, so that none of them comes again.
     pub fn anew(&mut self, origin: u64, forgotten: u64) -> Self {

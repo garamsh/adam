@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use adam_link::{Device, Reach, RegisterWhy, Unit};
 
+use crate::devices::MOST_UNITS;
 use crate::links::Breach;
 use crate::waits::ADMITTED_US;
 use crate::{Core, LinkId, Out};
@@ -86,6 +87,14 @@ impl Core {
                 return Err("a unit says in its session that it acts somewhere else".into());
             }
             asking.batches.push((unit, devices));
+            return Ok(());
+        }
+        let here = self.units.values();
+        let here = here.filter(|unit| unit.at.is_some_and(|at| at.link == link));
+        let waiting = self.asking.iter().filter(|one| one.link == link);
+        if here.count() + waiting.count() >= MOST_UNITS {
+            let text = "more units than the core holds, with those that wait for an answer";
+            self.refuse_batch(link, unit.number, RegisterWhy::TooMany, text);
             return Ok(());
         }
         self.last_question += 1;

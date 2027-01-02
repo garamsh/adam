@@ -854,3 +854,25 @@ fn what_was_said_is_heard_also_when_the_disk_had_no_room_for_the_memory() {
     bench.restart();
     assert_eq!(say(&mut bench, "", "two").unwrap().number, 2);
 }
+
+#[test]
+fn a_part_that_remembers_against_the_spec_does_not_fit() {
+    let mut bench = Bench::new();
+    let hello = Hello {
+        can: vec![Addition::Memory.into()],
+        max_word: 8_192,
+        ..hello()
+    };
+    bench.say(MIND, W::Hello(hello));
+    assert_eq!(bench.core.session(MIND), 0);
+    let bye = bench
+        .heard(MIND)
+        .into_iter()
+        .find_map(|(_, word)| match word {
+            W::Bye(bye) => Some(bye),
+            _ => None,
+        });
+    let bye = bye.unwrap();
+    assert_eq!(bye.why(), ByeWhy::DoesNotFit);
+    assert!(bye.text.contains("remembers"), "{}", bye.text);
+}

@@ -15,8 +15,8 @@ use adam_link::{
 use crate::links::Breach;
 use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 
-/// Most units of a part, with those that are away.
-const MOST_UNITS: usize = 64;
+/// Most units of a part, with those that are away and those that wait for an answer ([`crate::Out::MayRegister`]).
+pub const MOST_UNITS: usize = 64;
 /// Most devices of a part, with those of units that are away.
 const MOST_DEVICES: usize = 256;
 /// Longest `Unit.own` of a unit, in bytes.

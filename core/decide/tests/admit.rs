@@ -249,3 +249,37 @@ fn what_is_allowed_and_not_right_is_not_registered() {
     assert!(!answers(&mut bench, 1, Ok(())));
     assert_eq!(registered(&mut bench)[0].why(), RegisterWhy::Kind);
 }
+
+#[test]
+fn units_that_wait_for_an_answer_count_as_units_of_the_part() {
+    let mut bench = Bench::empty(vec![limb()]);
+    arm_comes(&mut bench);
+    bench.out.clear();
+    let one = |number: u32| {
+        W::Register(Register {
+            unit: Some(Unit {
+                name: format!("u{number}"),
+                number,
+                ..Unit::default()
+            }),
+            devices: vec![device(number, "left")],
+            more: false,
+        })
+    };
+    for number in 1..=40 {
+        bench.say(ARM, one(number));
+    }
+    for (question, ..) in questions(&mut bench) {
+        assert!(bench.core.may_register(question, Ok(())));
+    }
+    bench.gather();
+    registered(&mut bench);
+    for number in 41..=100 {
+        bench.say(ARM, one(number));
+    }
+    assert_eq!(questions(&mut bench).len(), 24);
+    let refused = registered(&mut bench);
+    assert_eq!(refused.len(), 36);
+    let too_many = |one: &Registered| !one.taken && one.why() == RegisterWhy::TooMany;
+    assert!(refused.iter().all(too_many), "{refused:?}");
+}

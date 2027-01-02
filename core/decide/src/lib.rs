@@ -470,6 +470,21 @@ impl Core {
         self.tick_erasing();
         if !self.again.is_empty() && now.us >= self.again_at_us {
             for (ticket, record) in core::mem::take(&mut self.again) {
+                let record = match record {
+                    Record::Forget { memory, erasure } => match self.newer_memory(&memory) {
+                        None => Record::Forget { memory, erasure },
+                        // The older memory must not come behind the newer one.
+                        Some(true) => Record::Erase(erasure),
+                        // Nothing is erased of a memory that the disk would still bring back.
+                        Some(false) => {
+                            self.again
+                                .push((ticket, Record::Forget { memory, erasure }));
+                            self.again_at_us = now.us + WRITE_AGAIN_US;
+                            continue;
+                        }
+                    },
+                    record => record,
+                };
                 // By now the action can be over and another sending of it on the disk, and the unit can be back.
                 let is_old = match &record {
                     Record::Stopped(id) => !self.open.get(id).is_some_and(|open| open.stop),
