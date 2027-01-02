@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use adam_contract::plugin::v1beta1 as wire;
+use adam_contract::start::v1alpha1 as start_wire;
 
 use crate::link::Link;
 use crate::start::{Inherited, Key};
@@ -88,6 +89,42 @@ pub struct Given {
     pub secrets: Vec<Secret>,
     /// For a brain.
     pub brain: Option<Brain>,
+}
+
+/// What the spec says for a part that is started with a `Start`. There is no role: what a brain is
+/// told is in its settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    /// The part's name in the spec.
+    pub name: String,
+    /// Its settings, in the part's own shape.
+    pub settings: BTreeMap<String, Value>,
+    /// The paths of what it may reach, by name, such as `gateway`.
+    pub endpoints: BTreeMap<String, String>,
+    /// The secrets of its box.
+    pub secrets: Vec<Secret>,
+    /// While true, no tool that runs at a model's provider is turned on.
+    pub internet_limited: bool,
+}
+
+impl From<start_wire::Start> for Part {
+    fn from(start: start_wire::Start) -> Self {
+        let endpoints = start.endpoints.into_iter();
+        let secrets = start.secrets.into_iter();
+        Self {
+            name: start.name,
+            settings: start.settings.map(map).unwrap_or_default(),
+            endpoints: endpoints.map(|e| (e.name, e.path)).collect(),
+            secrets: secrets
+                .map(|s| Secret {
+                    name: s.name,
+                    hosts: s.hosts,
+                    placeholder: s.placeholder,
+                })
+                .collect(),
+            internet_limited: start.internet_limited,
+        }
+    }
 }
 
 fn value(value: prost_types::Value) -> Value {

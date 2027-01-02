@@ -63,6 +63,10 @@ pub struct Part {
     pub settings: Option<prost_types::Struct>,
     /// The name of the key of a model's API, or empty.
     pub key: String,
+    /// The core keeps its state and what it has to take in.
+    pub remembers: bool,
+    /// Where the spec says that what runs on its units can get to. Unspecified: it does not say.
+    pub reach: adam_link::Reach,
     /// It may halt the body.
     pub may_halt: bool,
     /// Whose devices it uses.
@@ -198,7 +202,7 @@ fn old_form(spec: &Spec, wrong: &mut Wrong) {
             None => continue,
             Some(Role::Brain(_)) => (
                 "brain",
-                "is the old form: write `key` and `settings` on the plugin itself",
+                "is the old form: write `remembers`, `key` and `settings` on the plugin itself",
             ),
             Some(Role::Connection(_)) => (
                 "connection",
@@ -262,9 +266,9 @@ fn talks(spec: &Spec, names: &BTreeSet<String>, wrong: &mut Wrong) -> Option<Str
         );
         return Some(to.to_owned());
     }
-    let mut keyed = spec.plugins.iter().filter(|plugin| !plugin.key.is_empty());
-    let first = keyed.next()?;
-    if let Some(second) = keyed.next() {
+    let mut remembering = spec.plugins.iter().filter(|plugin| plugin.remembers);
+    let first = remembering.next()?;
+    if let Some(second) = remembering.next() {
         let both = format!("is not said: write `{}` or `{}`", first.name, second.name);
         wrong.must(false, "host.to", &both);
     }
@@ -308,6 +312,9 @@ fn part(
         contents: plugin.r#box,
         settings: plugin.settings,
         key: plugin.key,
+        remembers: plugin.remembers,
+        // The two contracts number them alike.
+        reach: adam_link::Reach::try_from(plugin.reach).unwrap_or_default(),
         may_halt: plugin.may_halt,
         uses: if joined { Uses::Of(uses) } else { Uses::All },
         trusted: plugin.trusted,

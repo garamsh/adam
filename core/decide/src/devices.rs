@@ -13,10 +13,11 @@ use adam_link::{
 };
 
 use crate::links::Breach;
+use crate::shape::check_description;
 use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 
-/// Most units of a part, with those that are away.
-const MOST_UNITS: usize = 64;
+/// Most units of a part, with those that are away and those that wait for an answer ([`crate::Out::MayRegister`]).
+pub const MOST_UNITS: usize = 64;
 /// Most devices of a part, with those of units that are away.
 const MOST_DEVICES: usize = 256;
 /// Longest `Unit.own` of a unit, in bytes.
@@ -26,7 +27,13 @@ const MOST_LATEST: usize = 4;
 /// Longest name of a unit or a device, in bytes, without the part's.
 const MOST_NAME: usize = 32;
 /// Most bytes of the values of a device.
-const MOST_VALUES: usize = 4 << 10;
+const MOST_VALUES: usize = 16 << 10;
+/// Most bytes of the values of all devices of a part.
+const MOST_VALUES_OF_A_PART: usize = 1 << 20;
+/// Most bytes of the devices of one batch, and of all batches of a part that wait for an answer.
+pub const MOST_SAID: usize = 2 << 20;
+/// Longest description of a device, in bytes.
+const MOST_DESCRIPTION: usize = 120;
 /// Most action types of a device that it says cannot be taken back.
 const MOST_LASTING: usize = 32;
 /// Most words of a part for what it uses.
@@ -54,6 +61,10 @@ pub struct Unit {
 }
 
 impl Unit {
+    pub fn reach(&self) -> adam_link::Reach {
+        adam_link::Reach::try_from(self.reach).unwrap_or_default()
+    }
+
     pub fn part(&self) -> &str {
         &self.part
     }
@@ -64,7 +75,7 @@ impl Unit {
 pub struct At {
     pub link: LinkId,
     /// The device side's number for the unit.
-    number: u32,
+    pub number: u32,
 }
 
 /// One device of a unit.
@@ -79,6 +90,8 @@ pub struct Device {
     /// The body brought the kind, and not the part.
     pub trusted: bool,
     values: Vec<u8>,
+    /// In the words of who made the part. It counts for nothing here.
+    description: String,
     pub limits: Limits,
     generation: u32,
     pub state: DeviceState,
@@ -101,6 +114,11 @@ impl Device {
     pub fn is_guarded(&self) -> bool {
         self.limits.dead_within_ms > 0 && self.limits.guard() != Guard::Unspecified
     }
+}
+
+/// How many bytes the words about these devices have.
+pub fn said(devices: &[Says]) -> usize {
+    devices.iter().map(adam_link::Message::encoded_len).sum()
 }
 
 type Refusal = (RegisterWhy, String);
@@ -154,6 +172,7 @@ impl Core {
                     rules,
                     trusted,
                     values: Vec::new(),
+                    description: String::new(),
                     limits: Limits::default(),
                     generation: 0,
                     state: DeviceState::Away,
@@ -272,6 +291,9 @@ impl Core {
         if batch.devices.len() > MOST_DEVICES {
             return Err("a batch has more devices than the core holds".into());
         }
+        if said(&batch.devices) > MOST_SAID {
+            return Err("a batch says more of its devices than the core holds".into());
+        }
         if next.more {
             session.batch = Some(batch);
             return Ok(());
@@ -279,20 +301,32 @@ impl Core {
         let Some(unit) = batch.unit.take() else {
             return Ok(());
         };
+        self.ask_or_take(link, unit, batch.devices)
+    }
+
+    pub(crate) fn take_or_refuse(
+        &mut self,
+        link: LinkId,
+        unit: adam_link::Unit,
+        devices: Vec<Says>,
+    ) {
         let number = unit.number;
-        if let Err((why, text)) = self.take_batch(link, unit, batch.devices) {
+        if let Err((why, text)) = self.take_batch(link, unit, devices) {
             if let Some(session) = self.up(link) {
                 session.lacks_kind |= why == RegisterWhy::Kind;
             }
-            let refused = Registered {
-                unit: number,
-                why: why.into(),
-                text: crate::links::shorten(&text, 120),
-                ..Registered::default()
-            };
-            self.send(link, Lane::Sure, W::Registered(refused));
+            self.refuse_batch(link, number, why, &text);
         }
-        Ok(())
+    }
+
+    pub(crate) fn refuse_batch(&mut self, link: LinkId, unit: u32, why: RegisterWhy, text: &str) {
+        let refused = Registered {
+            unit,
+            why: why.into(),
+            text: crate::links::shorten(text, 120),
+            ..Registered::default()
+        };
+        self.send(link, Lane::Sure, W::Registered(refused));
     }
 
     fn take_batch(
@@ -304,10 +338,8 @@ impl Core {
         let Some(part) = self.links.get(&link).map(|link| link.part.name.clone()) else {
             return Ok(());
         };
-        let name = match says.name.as_str() {
-            "" => part.clone(),
-            own if is_name(own) => format!("{part}/{own}"),
-            _ => return refuse(RegisterWhy::Name, "the unit has a name that is not allowed"),
+        let Some(name) = self.unit_name(&part, &says.name) else {
+            return refuse(RegisterWhy::Name, "the unit has a name that is not allowed");
         };
         let known = self.units.get(&name).and_then(|unit| unit.at);
         if known.is_some_and(|at| at.number != says.number) {
@@ -328,6 +360,21 @@ impl Core {
             );
         }
         let checked = self.check_devices(link, &name, known.is_none(), devices)?;
+        let is_new = |device: &Device| {
+            let named = |new: &Device| new.name == device.name;
+            device.unit == name && checked.iter().any(named)
+        };
+        let others = self.devices.values().filter(|device| {
+            let of = self.units.get(&device.unit);
+            of.is_some_and(|of| of.part == part) && !is_new(device)
+        });
+        let values = others.chain(&checked).map(|device| device.values.len());
+        if values.sum::<usize>() > MOST_VALUES_OF_A_PART {
+            return refuse(
+                RegisterWhy::Values,
+                "the values of all devices of the part are too large",
+            );
+        }
         let mut gone = self.make_room(&part, &name, &checked)?;
 
         let first = known.is_none();
@@ -345,7 +392,11 @@ impl Core {
         let unit = Unit {
             part,
             number: self.unit_number(&name),
-            reach: says.reach,
+            reach: match self.units.get(&name) {
+                // It was said before in this session.
+                Some(unit) if !first && says.reach == 0 => unit.reach,
+                _ => says.reach,
+            },
             own: says.own,
             mark,
             at: Some(At {
@@ -411,7 +462,8 @@ impl Core {
     }
 
     /// Forgets what is away until this batch has room: first devices of the unit that this session has not named,
-    /// then units of the part, the one first that is away the longest. Nothing with an open action is forgotten.
+    /// then units of the part, the one first that is away the longest. Nothing with an open action or with something to
+    /// erase is forgotten.
     /// The numbers of these devices are given back, and when there is no room nothing is forgotten at all.
     fn make_room(&mut self, part: &str, unit: &str, batch: &[Device]) -> Result<Vec<u32>, Refusal> {
         let of_part = |device: &&Device| {
@@ -438,7 +490,9 @@ impl Core {
             .iter()
             .filter(|(name, of)| of.part == part && *name != unit);
         let mut units = others.clone().count() + 1;
-        let is_open = |name: &str| self.open.values().any(|open| open.unit == name);
+        let is_open = |name: &str| {
+            self.has_to_erase(name) || self.open.values().any(|open| open.unit == name)
+        };
         let mut away: Vec<_> = others
             .filter(|(name, of)| of.at.is_none() && !is_open(name))
             .collect();
@@ -572,6 +626,13 @@ impl Core {
                 format!("the values of {name}: {problem}"),
             );
         }
+        let description = match (say.description.as_str(), before) {
+            ("", Some(before)) => before.description.clone(),
+            (description, _) => description.to_string(),
+        };
+        if let Err(problem) = check_description(&description, MOST_DESCRIPTION) {
+            return refuse(RegisterWhy::Values, format!("{name} {problem}"));
+        }
         let limits = match (&say.limits, before) {
             (Some(limits), _) => limits.clone(),
             (None, Some(before)) => before.limits.clone(),
@@ -608,6 +669,7 @@ impl Core {
             rules: Some(rules),
             trusted,
             values,
+            description,
             limits,
             generation: say
                 .generation
@@ -721,6 +783,7 @@ impl Core {
             }
             .into(),
             epoch: device.epoch.max(stopped),
+            description: device.description.clone(),
         };
         // A part knows a unit by each of its own words behind which the spec puts it.
         let mut by_word = BTreeMap::<Option<usize>, Vec<Says>>::new();
@@ -757,6 +820,9 @@ impl Core {
                 crate::word(W::Register(alone)).encoded_len() <= max_word
             };
             let devices = devices.into_iter().filter_map(|mut device| {
+                if !fits(&device) {
+                    device.description = String::new();
+                }
                 if !fits(&device) {
                     // It cannot use what it cannot be told.
                     device.values = None;
@@ -876,7 +942,7 @@ impl Core {
     }
 }
 
-fn is_name(name: &str) -> bool {
+pub fn is_name(name: &str) -> bool {
     let allowed = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     !name.is_empty() && name.len() <= MOST_NAME && name.bytes().all(allowed)
 }

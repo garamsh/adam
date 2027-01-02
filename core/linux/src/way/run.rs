@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_core_decide::{
-    ActionId, Core, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record, Settings,
-    Taken, Ticket,
+    ActionId, Core, Event, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record,
+    Settings, Taken, Ticket,
 };
+use adam_link::Reach;
 use tokio::sync::{oneshot, watch};
 
 use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
@@ -34,6 +35,10 @@ const EVENTS_AT_ONCE: u32 = 16;
 /// With this much left to do, no more words are heard until the disk has caught up: they wait where they are,
 /// which holds back who sends them. What who runs the core wants is still done.
 const MOST_TODO: usize = 1024;
+/// Most events of actions that wait for a full disk. Of more, the oldest are lost.
+const MOST_HAPPENED: usize = 1024;
+/// And at most so many bytes of what their actions carry.
+const MOST_HAPPENED_BYTES: usize = 4 << 20;
 
 /// What the loop sees that is not for a way.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +51,30 @@ pub enum Seen {
         busy: bool,
         /// What it shows of it, in the form of the body contract.
         activity: Vec<u8>,
+    },
+    /// A part asks for a unit that is registered only when who runs the core allows it. The answer goes in by
+    /// [`Core::may_register`]; without one the deciding part refuses.
+    MayRegister {
+        /// Names the question.
+        question: u64,
+        /// Who asks.
+        link: LinkId,
+        /// Name of the unit in the body.
+        unit: String,
+        /// Where the part says that the unit can act.
+        reach: Reach,
+    },
+    /// A session of a part has begun, anew where there was one, or is over.
+    Session {
+        /// Whose.
+        link: LinkId,
+        /// There is one now.
+        up: bool,
+    },
+    /// The way of a part is closed, whether or not it ever had a session.
+    Closed {
+        /// Whose.
+        link: LinkId,
     },
     /// A device side has answered a halt or a release, and could not make sure of these.
     Stopped {
@@ -119,9 +148,14 @@ impl Remote {
         let (link, out) = self.open(part);
         let sockets = socket::attach(link, MOST_WORD as usize, &self.inbox, &out);
         if sockets.is_err() {
-            self.inbox.put(false, Input::Closed { link });
+            self.close(link);
         }
         Ok((link, sockets?))
+    }
+
+    /// Closes the way that has this number. Nothing more comes over it or goes.
+    pub fn close(&self, link: LinkId) {
+        self.inbox.put(false, Input::Closed { link });
     }
 
     /// Has the loop call this with the deciding part, before the words that wait when it is urgent.
@@ -216,6 +250,12 @@ pub struct Run {
     ended: bool,
     configured: watch::Sender<Option<Configured>>,
     last_event: watch::Sender<u64>,
+    /// What happened to actions and is not on the disk yet.
+    happened: Vec<Event>,
+    /// The session of each way as [`Run::run`] has last told it.
+    sessions: BTreeMap<LinkId, u32>,
+    /// The ways that were closed and are not told yet.
+    closed: Vec<LinkId>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
 }
@@ -239,10 +279,11 @@ impl Run {
         folder: &Path,
         kinds: impl FnOnce(Option<&[u8]>) -> Result<Vec<Kind>, String>,
     ) -> Result<Self, StoreError> {
-        let (store, records) = Store::open(folder, Room::default())?;
+        let (mut store, records) = Store::open(folder, Room::default())?;
         let stored = store.spec()?;
         let kinds =
             kinds(stored.as_ref().map(|(_, spec)| spec.as_slice())).map_err(StoreError::Broken)?;
+        store.know_kinds(&kinds);
         let stored = stored.map(|(revision, spec)| Configured {
             revision,
             spec: spec.into(),
@@ -278,6 +319,9 @@ impl Run {
             ended: false,
             configured,
             last_event,
+            happened: Vec::new(),
+            sessions: BTreeMap::new(),
+            closed: Vec::new(),
             broken: None,
         })
     }
@@ -305,6 +349,7 @@ impl Run {
             if let Some(broken) = self.broken.take() {
                 return Err(broken);
             }
+            self.tell_ways(&mut seen);
             if !self.ended && Instant::now() >= tick_at {
                 self.hear_what_waits();
                 self.core.tick(now(self.started));
@@ -416,6 +461,7 @@ impl Run {
             let next = revision + 1;
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
+                    self.store.know_kinds(&asked.kinds);
                     self.core.set_kinds(asked.kinds);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
@@ -460,6 +506,23 @@ impl Run {
         if let Some(out) = self.out.remove(&link) {
             out.close();
             self.core.closed(link);
+            self.closed.push(link);
+        }
+    }
+
+    /// Tells which ways are closed, and which sessions are others than the last time.
+    fn tell_ways(&mut self, seen: &mut impl FnMut(Seen)) {
+        for link in std::mem::take(&mut self.closed) {
+            self.sessions.remove(&link);
+            seen(Seen::Closed { link });
+        }
+        for &link in self.out.keys() {
+            let session = self.core.session(link);
+            if self.sessions.get(&link).copied().unwrap_or(0) != session {
+                self.sessions.insert(link, session);
+                let up = session != 0;
+                seen(Seen::Session { link, up });
+            }
         }
     }
 
@@ -507,9 +570,30 @@ impl Run {
                     busy,
                     activity,
                 }),
+                Out::Event(event) => {
+                    self.happened.push(event);
+                    let mut bytes: usize = self.happened.iter().map(size).sum();
+                    while self.happened.len() > MOST_HAPPENED || bytes > MOST_HAPPENED_BYTES {
+                        bytes -= size(&self.happened.remove(0));
+                    }
+                }
+                Out::MayRegister {
+                    question,
+                    link,
+                    unit,
+                    reach,
+                } => seen(Seen::MayRegister {
+                    question,
+                    link,
+                    unit,
+                    reach,
+                }),
                 Out::Write { ticket, record } => {
-                    match self.store.write(&record) {
-                        Ok(()) => {
+                    match self.store.write_with(&record, &self.happened) {
+                        Ok(with_events) => {
+                            if with_events {
+                                self.happened.clear();
+                            }
                             self.tell_events()?;
                             self.core.written(ticket);
                             self.tell(ticket, true);
@@ -543,7 +627,22 @@ impl Run {
                 Out::Lost { link, why } => seen(Seen::Lost { link, why }),
             }
         }
-        Ok(())
+        self.tell_happened()
+    }
+
+    /// Writes the events that no record took with it. A full disk keeps them for the next try.
+    fn tell_happened(&mut self) -> Result<(), StoreError> {
+        if self.happened.is_empty() {
+            return Ok(());
+        }
+        match self.store.happened(&self.happened) {
+            Ok(()) => {
+                self.happened.clear();
+                self.tell_events()
+            }
+            Err(StoreError::Full) => Ok(()),
+            Err(broken) => Err(broken),
+        }
     }
 }
 
@@ -562,5 +661,14 @@ fn random_bits() -> u64 {
     match getrandom::u64() {
         Ok(bits) => bits,
         Err(error) => panic!("the system gives no random bytes: {error}"),
+    }
+}
+
+/// The bytes of an event that can be many: what its action was given, or what it says at its end.
+fn size(event: &Event) -> usize {
+    match event {
+        Event::Sent { act, .. } => act.arguments.len(),
+        Event::Ended { ended, .. } => ended.detail.len(),
+        _ => 0,
     }
 }

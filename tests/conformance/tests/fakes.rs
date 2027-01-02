@@ -1,6 +1,7 @@
 //! Each fake passes its suite, and one that breaks a rule fails the check of that rule.
 
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_adam-conformance");
 
@@ -94,6 +95,22 @@ impl Case {
             ),
             Err(error) => panic!("{error}"),
         }
+    }
+
+    /// Does what `notices` does for each pair, a few side by side: most of each run is waiting.
+    fn notices_each(&self, faults: &[(&str, &str)]) {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while let Some((fault, check)) =
+                        faults.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        self.notices(fault, check);
+                    }
+                });
+            }
+        });
     }
 
     /// Runs the one check that has to notice the fault.
@@ -547,7 +564,7 @@ fn the_fake_core_passes_its_suite() {
 
 #[test]
 fn the_core_suite_notices_a_broken_core() {
-    for (fault, check) in [
+    CORE.notices_each(&[
         (
             "forgets-intents",
             "an intent outlives the core, and the connection is asked",
@@ -829,9 +846,7 @@ fn the_core_suite_notices_a_broken_core() {
             "takes-any-return",
             "pools: a slot given back that the brain does not hold -> ends the plugin",
         ),
-    ] {
-        CORE.notices(fault, check);
-    }
+    ]);
 }
 
 #[test]

@@ -56,7 +56,7 @@ fn a_package_holds_the_kind_alone_and_says_what_the_kind_says() {
     assert_eq!(kind.version().digest.to_le_bytes(), kind.digest[..8]);
     assert_eq!(
         kind.actions.keys().copied().collect::<Vec<_>>(),
-        [1, 2, 3, 4]
+        [1, 2, 3, 4, 5, 6]
     );
     assert!(kind.actions[&1].rule.ends_with_device);
     assert_eq!(kind.streams[&2].name, "bump");
@@ -124,7 +124,7 @@ fn a_package_that_says_too_little_or_too_much_is_refused() {
 
 #[test]
 fn a_rule_that_this_release_does_not_know_is_refused() {
-    // The rule of an action, number 51011 of its options, has the field 15 more, which is no field of it, or a
+    // The rule of an action, number 51011 of its options, has the field 16 more, which is no field of it, or a
     // value of `lasting` that is none.
     let package = limb();
     let rule = [8, 2, 18, 4, b'f', b'e', b'e', b'l'];
@@ -146,7 +146,8 @@ fn a_rule_that_this_release_does_not_know_is_refused() {
             .unwrap_err()
     };
     // `safe_to_repeat` is 8 and `lasting` is 9.
-    assert!(changed(&[8 << 3, 1], &[15 << 3, 1]).contains("the field 15"));
+    let field_16 = [0x80, 0x01, 0x81, 0x00];
+    assert!(changed(&[8 << 3, 1, 9 << 3, 3], &field_16).contains("the field 16"));
     assert!(changed(&[9 << 3, 3], &[9 << 3, 7]).contains("the value 7"));
 }
 
@@ -348,4 +349,75 @@ fn what_an_entry_leaves_out_counts_like_what_it_says() {
     let fields = format!("message Ruled {{ {many} }} repeated Ruled a = 1;");
     assert!(said(&fields, &[10, 0].repeat(8_192)).is_ok());
     assert!(said(&fields, &[10, 0].repeat(8_193)).is_err());
+}
+
+#[test]
+fn a_description_that_is_too_long_or_holds_a_control_character_is_refused() {
+    type Place = fn(&str) -> Result<Kind, String>;
+    let places: [(usize, Place); 4] = [
+        (1_024, |text| {
+            with(
+                &format!(r#"name: "never.seen/one/v1" description: "{text}""#),
+                "",
+            )
+        }),
+        (1_024, |text| {
+            with_action(
+                &format!(r#"number: 1 name: "go" description: "{text}""#),
+                "",
+            )
+        }),
+        (256, |text| {
+            let rule = r#"number: 1 name: "seen" delivery: DELIVERY_CLASS_LOG"#;
+            let stream = format!(
+                r#"message Seen {{ option (adam.kind.v1beta2.stream) = {{{rule} description: "{text}"}}; }}"#
+            );
+            with(r#"name: "never.seen/one/v1""#, &stream)
+        }),
+        (256, |text| {
+            let field =
+                format!(r#"int32 a = 1 [(adam.kind.v1beta2.field) = {{description: "{text}"}}];"#);
+            with_action(r#"number: 1 name: "go""#, &field)
+        }),
+    ];
+    for (most, with) in places {
+        assert!(with(&"a".repeat(most)).is_ok());
+        assert!(with("왼손, \u{2014} 'so'").is_ok());
+        let wrong = |text: &str| with(text).unwrap_err();
+        assert!(wrong(&"a".repeat(most + 1)).contains("more than"), "{most}");
+        // Bytes count, not characters.
+        assert!(wrong(&"손".repeat(most / 3 + 1)).contains("more than"));
+        let escaped = ["\\n", "\\t", "\\033", "\\177", "\\302\\205"].map(str::to_string);
+        let separators = ['\u{2028}', '\u{2029}', '\u{61c}', '\u{200e}', '\u{200f}'];
+        let directions = ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}');
+        let plain = separators.into_iter().chain(directions);
+        for control in escaped.into_iter().chain(plain.map(String::from)) {
+            let text = format!("a{control}b");
+            assert!(wrong(&text).contains("control"), "{control}");
+        }
+    }
+}
+
+#[test]
+fn a_description_of_a_field_is_no_limit_on_it() {
+    let many = |rule: &str| {
+        let inner = format!(
+            "message Many {{ Inner one = 1; repeated int32 a = 2 [packed = false]; int32 b = 3 {rule}; }}"
+        );
+        let field = "repeated Many all = 1;";
+        let messages = format!(
+            r#"message Go {{ option (adam.kind.v1beta2.action) = {{number: 1 name: "go"}}; {field} }} message Inner {{}} {inner}"#
+        );
+        with(r#"name: "never.seen/one/v1""#, &messages).unwrap()
+    };
+    // As many empty messages as arguments may have.
+    let arguments = [0x0A, 0x00].repeat(65_536);
+    for rule in ["", r#"[(adam.kind.v1beta2.field) = {description: "b"}]"#] {
+        let kind = many(rule);
+        assert_eq!(
+            kind.check_arguments(&kind.actions[&1], &arguments),
+            Ok(()),
+            "{rule}"
+        );
+    }
 }

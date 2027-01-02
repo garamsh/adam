@@ -21,7 +21,9 @@ fn part(name: &str) -> Part {
         joined: Joined::All,
         shares_memory: false,
         remembers: false,
+        reach: adam_link::Reach::Unspecified,
         may_halt: false,
+        asks_to_register: false,
         unguarded: vec![],
         trusted: vec![],
     }

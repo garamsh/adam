@@ -406,6 +406,7 @@ impl Brain {
                 session::Event::Act(_) | session::Event::Piece(_) | session::Event::Cut(_) => {
                     return Err(SessionError::Broken("an action for a brain"));
                 }
+                _ => return Err(SessionError::Broken("an event that is not known")),
             };
             if let Some(told) = told {
                 return Ok(told);

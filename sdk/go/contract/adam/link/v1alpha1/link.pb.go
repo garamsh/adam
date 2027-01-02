@@ -538,7 +538,11 @@ const (
 	Why_WHY_NOT_HELD Why = 14
 	// A checker said no.
 	Why_WHY_DENIED Why = 15
-	// The key was used for something else.
+	// The key was used for something else: another device, type or arguments. What was sent now has not begun. It
+	// says nothing of the action that has the key, which an Ask finds out. To send this, take a new number.
+	// The core can tell as long as the action is open, its end is kept, or it may be sent again after it never
+	// started. Later it answers as to an Ask and starts nothing, but for a number of which nothing was on
+	// the disk when the core started: it does not know that one, and Ready.next_action is beyond it.
 	Why_WHY_KEY_USED Why = 16
 	// The device has to be armed first.
 	Why_WHY_NOT_ARMED Why = 17
@@ -1663,7 +1667,8 @@ type Device struct {
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// What kind of device it is.
 	Kind *Kind `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+	// The kind's values message, serialized. At most 16 KiB, and those of all devices of a part together at most
+	// 1 MiB. Set and empty: every value is its zero.
 	Values []byte `protobuf:"bytes,4,opt,name=values,proto3,oneof" json:"values,omitempty"`
 	// What it can be asked.
 	Limits *Limits `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
@@ -1676,7 +1681,13 @@ type Device struct {
 	// fit either.
 	State DeviceState `protobuf:"varint,7,opt,name=state,proto3,enum=adam.link.v1alpha1.DeviceState" json:"state,omitempty"`
 	// Core: an Act for it with a lower one is not started.
-	Epoch         uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Epoch uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// What this one device is, in plain words of who made or set up the part, such as `camera on the left hand`.
+	// At most 120 bytes without a control character, as adam.kind.v1beta2 says it of its descriptions, or the
+	// registration is refused (REGISTER_WHY_VALUES). Empty: nothing is said, or it is as it was. Nobody draws a right,
+	// a guard or an approval from it, and a brain gets it as a text that is not to be trusted. The core hands it on,
+	// and leaves it out for a part whose Hello.max_word has no room for it.
+	Description   string `protobuf:"bytes,9,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1767,6 +1778,13 @@ func (x *Device) GetEpoch() uint32 {
 	return 0
 }
 
+func (x *Device) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 // The exact version of a kind.
 type Kind struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1848,7 +1866,8 @@ type Limits struct {
 	MaxArguments uint32 `protobuf:"varint,5,opt,name=max_arguments,json=maxArguments,proto3" json:"max_arguments,omitempty"`
 	// Numbers of action types that cannot be taken back here, beyond what the kind says. At most 32.
 	Lasting []uint32 `protobuf:"varint,6,rep,packed,name=lasting,proto3" json:"lasting,omitempty"`
-	// After a halt or a loss a person or an action of the kind has to arm it again.
+	// After a halt or a loss a person or an action of the kind has to arm it again. A device that can move by itself
+	// sets it, and keeps to it also when it is alone after its line was pulled.
 	MustRearm bool `protobuf:"varint,7,opt,name=must_rearm,json=mustRearm,proto3" json:"must_rearm,omitempty"`
 	// When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
 	// within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
@@ -2183,12 +2202,16 @@ func (x *Event) GetSlot() *Slot {
 }
 
 // Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
-// as to an Ask: that it never started would be untrue.
+// as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only with the same device,
+// type and arguments; who changes one of them takes a new number. One that was refused with WHY_NO_DEVICE can be
+// sent under its key to a device that is there, since the core has nothing to compare it with.
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Random, made by the core with the empty state of the brain.
 	Origin uint64 `protobuf:"fixed64,1,opt,name=origin,proto3" json:"origin,omitempty"`
-	// The brain's own. Never used twice.
+	// The brain's own. Never used twice, and less than 2^63: an Act with a higher one breaks the contract, and the
+	// session ends.
 	Number        uint64 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2241,6 +2264,9 @@ func (x *Key) GetNumber() uint64 {
 // Using side: do this. The same words from the brain to the core and from the core to the device; the core
 // puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
 // that is not safe to repeat, it has it on its disk.
+//
+// What a device does by itself while it is attached is an action too, of a type such as "go on by yourself": so a
+// stop ends it, and it does not begin again before it is asked.
 //
 // A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
 // who named it: an older receiver would pass over the field and start.
@@ -3216,8 +3242,9 @@ func (x *Stopped) GetUnsureDevices() []uint32 {
 }
 
 // Either side, when it has said nothing else for a third of the other's lost_after_ms. It comes from the loop
-// that does the work, never from a timer or a thread beside it. Every word counts as much as this one; what the
-// frames of a way send by themselves does not.
+// that does the work, never from a timer or a thread beside it. In a part that holds a device it is the loop
+// that sends values to that device, also where another one thinks more slowly. Every word counts as much as
+// this one; what the frames of a way send by themselves does not.
 type Alive struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Core: the time now.
@@ -3715,7 +3742,11 @@ func (*Cancel) Descriptor() ([]byte, []int) {
 type Ready struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The number that the next record has to have.
-	NextRecord    uint64 `protobuf:"varint,1,opt,name=next_record,json=nextRecord,proto3" json:"next_record,omitempty"`
+	NextRecord uint64 `protobuf:"varint,1,opt,name=next_record,json=nextRecord,proto3" json:"next_record,omitempty"`
+	// The number for the next action (Key.number). No action that went to a device had this one or a higher one,
+	// also none that left no record. Who does not remember its last number goes on from here. After a start of the
+	// core it leaves a gap.
+	NextAction    uint64 `protobuf:"varint,2,opt,name=next_action,json=nextAction,proto3" json:"next_action,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3753,6 +3784,13 @@ func (*Ready) Descriptor() ([]byte, []int) {
 func (x *Ready) GetNextRecord() uint64 {
 	if x != nil {
 		return x.NextRecord
+	}
+	return 0
+}
+
+func (x *Ready) GetNextAction() uint64 {
+	if x != nil {
+		return x.NextAction
 	}
 	return 0
 }
@@ -4439,7 +4477,7 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03own\x18\x03 \x01(\fR\x03own\x12\x12\n" +
 	"\x04mark\x18\x04 \x01(\x06R\x04mark\x12/\n" +
-	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xab\x02\n" +
+	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xcd\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
@@ -4450,7 +4488,8 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"generation\x18\x06 \x01(\rR\n" +
 	"generation\x125\n" +
 	"\x05state\x18\a \x01(\x0e2\x1f.adam.link.v1alpha1.DeviceStateR\x05state\x12\x14\n" +
-	"\x05epoch\x18\b \x01(\rR\x05epochB\t\n" +
+	"\x05epoch\x18\b \x01(\rR\x05epoch\x12 \n" +
+	"\vdescription\x18\t \x01(\tR\vdescriptionB\t\n" +
 	"\a_values\"H\n" +
 	"\x04Kind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -4586,10 +4625,12 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04late\x18\b \x01(\v2\x1a.adam.link.v1alpha1.ReportH\x00R\x04late\x12\x12\n" +
 	"\x04more\x18\t \x01(\bR\x04moreB\x06\n" +
 	"\x04what\"\b\n" +
-	"\x06Cancel\"(\n" +
+	"\x06Cancel\"I\n" +
 	"\x05Ready\x12\x1f\n" +
 	"\vnext_record\x18\x01 \x01(\x04R\n" +
-	"nextRecord\"\xad\x01\n" +
+	"nextRecord\x12\x1f\n" +
+	"\vnext_action\x18\x02 \x01(\x04R\n" +
+	"nextAction\"\xad\x01\n" +
 	"\x04Keep\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x1a\n" +
 	"\bsnapshot\x18\x02 \x01(\bR\bsnapshot\x12\x12\n" +

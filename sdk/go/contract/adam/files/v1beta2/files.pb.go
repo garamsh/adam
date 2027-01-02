@@ -947,52 +947,49 @@ var File_adam_files_v1beta2_files_proto protoreflect.FileDescriptor
 
 const file_adam_files_v1beta2_files_proto_rawDesc = "" +
 	"\n" +
-	"\x1eadam/files/v1beta2/files.proto\x12\x12adam.files.v1beta2\x1a\x1cadam/kind/v1beta2/kind.proto\"L\n" +
-	"\x06Values\x12\x16\n" +
-	"\x06folder\x18\x01 \x01(\tR\x06folder\x12*\n" +
-	"\x11max_content_bytes\x18\x02 \x01(\x04R\x0fmaxContentBytes\"\xb3\x01\n" +
-	"\x04Read\x12\x1d\n" +
-	"\x04path\x18\x01 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80 R\x04path\x12\x16\n" +
-	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x1b\n" +
-	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes:W\x9a\xf4\x18S\b\x01\x12\x04read\"\x1aadam.files.v1beta2.ReadEnd*\x1aadam.files.v1beta2.Failure:\t\x12\x05bytes\x18\x01@\x01H\x03P\x01`\x01\"5\n" +
-	"\aReadEnd\x12\x16\n" +
-	"\x06digest\x18\x01 \x01(\fR\x06digest\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x04R\x04size\"\xe3\x01\n" +
-	"\x05Write\x12\x1d\n" +
-	"\x04path\x18\x01 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80 R\x04path\x12$\n" +
-	"\x06digest\x18\x02 \x01(\fB\n" +
-	"\x9a\xf4\x18\x06\b\x01\x10 8 H\x00R\x06digest\x12\x18\n" +
-	"\x06absent\x18\x03 \x01(\bH\x00R\x06absent\x12\x1a\n" +
-	"\x02to\x18\x04 \x01(\fB\n" +
-	"\x9a\xf4\x18\x06\b\x01\x10 8 R\x02to:W\x9a\xf4\x18S\b\x02\x12\x05write\"\x1badam.files.v1beta2.WriteEnd*\x1aadam.files.v1beta2.Failure2\t\x12\x05bytes\x18\x01@\x01H\x02`\x01B\x06\n" +
-	"\x04from\"'\n" +
-	"\bWriteEnd\x12\x1b\n" +
-	"\twas_there\x18\x01 \x01(\bR\bwasThere\"\x9b\x01\n" +
-	"\x06Remove\x12\x1d\n" +
-	"\x04path\x18\x01 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80 R\x04path\x12\"\n" +
-	"\x06digest\x18\x02 \x01(\fB\n" +
-	"\x9a\xf4\x18\x06\b\x01\x10 8 R\x06digest:N\x9a\xf4\x18J\b\x03\x12\x06remove\"\x1cadam.files.v1beta2.RemoveEnd*\x1aadam.files.v1beta2.Failure@\x01H\x02`\x01\"&\n" +
-	"\tRemoveEnd\x12\x19\n" +
-	"\bwas_gone\x18\x01 \x01(\bR\awasGone\"s\n" +
-	"\x04List\x12\x1d\n" +
-	"\x04path\x18\x01 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80 R\x04path:L\x9a\xf4\x18H\b\x04\x12\x04list\"\x1aadam.files.v1beta2.ListEnd*\x1aadam.files.v1beta2.Failure@\x01H\x03P\x01`\x01\"P\n" +
-	"\aListEnd\x123\n" +
-	"\aentries\x18\x01 \x03(\v2\x19.adam.files.v1beta2.EntryR\aentries\x12\x10\n" +
-	"\x03cut\x18\x02 \x01(\bR\x03cut\"b\n" +
-	"\x05Entry\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x121\n" +
-	"\x04type\x18\x02 \x01(\x0e2\x1d.adam.files.v1beta2.EntryTypeR\x04type\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x04R\x04size\"\x9e\x01\n" +
-	"\x06Search\x12\x1d\n" +
-	"\x04path\x18\x01 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80 R\x04path\x12#\n" +
-	"\apattern\x18\x02 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80 R\apattern:P\x9a\xf4\x18L\b\x05\x12\x06search\"\x1cadam.files.v1beta2.SearchEnd*\x1aadam.files.v1beta2.Failure@\x01H\x03P\x01`\x01\"3\n" +
-	"\tSearchEnd\x12\x14\n" +
-	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x10\n" +
-	"\x03cut\x18\x02 \x01(\bR\x03cut\"w\n" +
-	"\aFailure\x129\n" +
-	"\x06reason\x18\x01 \x01(\x0e2!.adam.files.v1beta2.FailureReasonR\x06reason\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x19\n" +
-	"\bleads_to\x18\x03 \x01(\tR\aleadsTo*h\n" +
+	"\x1eadam/files/v1beta2/files.proto\x12\x12adam.files.v1beta2\x1a\x1cadam/kind/v1beta2/kind.proto\"\xbd\x01\n" +
+	"\x06Values\x12_\n" +
+	"\x06folder\x18\x01 \x01(\tBG\x9a\xf4\x18CBAThe folder that a relative path starts from, as an absolute path.R\x06folder\x12R\n" +
+	"\x11max_content_bytes\x18\x02 \x01(\x04B&\x9a\xf4\x18\"B Most bytes of one read or write.R\x0fmaxContentBytes\"\x92\x04\n" +
+	"\x04Read\x12s\n" +
+	"\x04path\x18\x01 \x01(\tB_\x9a\xf4\x18[\b\x01\x10\x80 BTThe file, absolute or relative to the device's folder. It may pass no symbolic link.R\x04path\x12E\n" +
+	"\x06offset\x18\x02 \x01(\x04B-\x9a\xf4\x18)B'The first byte to read, counted from 0.R\x06offset\x12u\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04BX\x9a\xf4\x18TBRMost bytes to read. 0: to the end of the file, as far as the device reads at once.R\bmaxBytes:\xd6\x01\x9a\xf4\x18\xd1\x01\b\x01\x12\x04read\"\x1aadam.files.v1beta2.ReadEnd*\x1aadam.files.v1beta2.Failure:\t\x12\x05bytes\x18\x01@\x01H\x03P\x01`\x01z|Reads a file, or a part of it. It gives the bytes, and at the end the digest that a later write or remove of the file names.\"\xbf\x01\n" +
+	"\aReadEnd\x12v\n" +
+	"\x06digest\x18\x01 \x01(\fB^\x9a\xf4\x18ZBXThe SHA-256 of the whole file. A write or remove names it to say which content was seen.R\x06digest\x12<\n" +
+	"\x04size\x18\x02 \x01(\x04B(\x9a\xf4\x18$B\"How many bytes the whole file has.R\x04size\"\x8f\x05\n" +
+	"\x05Write\x12\x97\x01\n" +
+	"\x04path\x18\x01 \x01(\tB\x82\x01\x9a\xf4\x18~\b\x01\x10\x80 BwThe file, absolute or relative to the device's folder. It may pass no symbolic link. Folders that are missing are made.R\x04path\x12Z\n" +
+	"\x06digest\x18\x02 \x01(\fB@\x9a\xf4\x18<\b\x01\x10 8 B4The SHA-256 of the content that has to be there now.H\x00R\x06digest\x12?\n" +
+	"\x06absent\x18\x03 \x01(\bB%\x9a\xf4\x18!B\x1fTrue: no file may be there now.H\x00R\x06absent\x12A\n" +
+	"\x02to\x18\x04 \x01(\fB1\x9a\xf4\x18-\b\x01\x10 8 B%The SHA-256 of the whole new content.R\x02to:\x83\x02\x9a\xf4\x18\xfe\x01\b\x02\x12\x05write\"\x1badam.files.v1beta2.WriteEnd*\x1aadam.files.v1beta2.Failure2\t\x12\x05bytes\x18\x01@\x01H\x02`\x01z\xa8\x01Writes the whole content of a file. It changes the file only when it still is as it was seen, or when none is there, and never halfway. Use it to make or change a file.B\x06\n" +
+	"\x04from\"Q\n" +
+	"\bWriteEnd\x12E\n" +
+	"\twas_there\x18\x01 \x01(\bB(\x9a\xf4\x18$B\"The file had this content already.R\bwasThere\"\xe0\x02\n" +
+	"\x06Remove\x12s\n" +
+	"\x04path\x18\x01 \x01(\tB_\x9a\xf4\x18[\b\x01\x10\x80 BTThe file, absolute or relative to the device's folder. It may pass no symbolic link.R\x04path\x12X\n" +
+	"\x06digest\x18\x02 \x01(\fB@\x9a\xf4\x18<\b\x01\x10 8 B4The SHA-256 of the content that has to be there now.R\x06digest:\x86\x01\x9a\xf4\x18\x81\x01\b\x03\x12\x06remove\"\x1cadam.files.v1beta2.RemoveEnd*\x1aadam.files.v1beta2.Failure@\x01H\x02`\x01z5Removes a file, only when it still is as it was seen.\"@\n" +
+	"\tRemoveEnd\x123\n" +
+	"\bwas_gone\x18\x01 \x01(\bB\x18\x9a\xf4\x18\x14B\x12No file was there.R\awasGone\"\xf0\x01\n" +
+	"\x04List\x12u\n" +
+	"\x04path\x18\x01 \x01(\tBa\x9a\xf4\x18]\b\x01\x10\x80 BVThe folder, absolute or relative to the device's folder. It may pass no symbolic link.R\x04path:q\x9a\xf4\x18m\b\x04\x12\x04list\"\x1aadam.files.v1beta2.ListEnd*\x1aadam.files.v1beta2.Failure@\x01H\x03P\x01`\x01z#Lists what is directly in a folder.\"\xac\x01\n" +
+	"\aListEnd\x12a\n" +
+	"\aentries\x18\x01 \x03(\v2\x19.adam.files.v1beta2.EntryB,\x9a\xf4\x18(B&What is in the folder, sorted by path.R\aentries\x12>\n" +
+	"\x03cut\x18\x02 \x01(\bB,\x9a\xf4\x18(B&There is more that is not in the list.R\x03cut\"\xe8\x01\n" +
+	"\x05Entry\x12,\n" +
+	"\x04path\x18\x01 \x01(\tB\x18\x9a\xf4\x18\x14B\x12The absolute path.R\x04path\x12{\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x1d.adam.files.v1beta2.EntryTypeBH\x9a\xf4\x18DBBWhether it is a file, a folder, a symbolic link or something else.R\x04type\x124\n" +
+	"\x04size\x18\x03 \x01(\x04B \x9a\xf4\x18\x1cB\x1aHow many bytes a file has.R\x04size\"\xc5\x03\n" +
+	"\x06Search\x12\x85\x01\n" +
+	"\x04path\x18\x01 \x01(\tBq\x9a\xf4\x18m\b\x01\x10\x80 BfThe folder to search below, absolute or relative to the device's folder. It may pass no symbolic link.R\x04path\x12\x9b\x01\n" +
+	"\apattern\x18\x02 \x01(\tB\x80\x01\x9a\xf4\x18|\b\x01\x10\x80 BuWhat the path below that folder has to match: `*` and `?` stay within one name, `**` passes folders, as in `**/*.md`.R\apattern:\x94\x01\x9a\xf4\x18\x8f\x01\b\x05\x12\x06search\"\x1cadam.files.v1beta2.SearchEnd*\x1aadam.files.v1beta2.Failure@\x01H\x03P\x01`\x01zAFinds files below a folder by their path, not by what is in them.\"\xa9\x01\n" +
+	"\tSearchEnd\x12Z\n" +
+	"\x05paths\x18\x01 \x03(\tBD\x9a\xf4\x18@B>The paths that match, relative to the folder searched, sorted.R\x05paths\x12@\n" +
+	"\x03cut\x18\x02 \x01(\bB.\x9a\xf4\x18*B(There are more that are not in the list.R\x03cut\"\xb3\x02\n" +
+	"\aFailure\x12d\n" +
+	"\x06reason\x18\x01 \x01(\x0e2!.adam.files.v1beta2.FailureReasonB)\x9a\xf4\x18%B#Why it failed. Nothing was changed.R\x06reason\x12u\n" +
+	"\x06digest\x18\x02 \x01(\fB]\x9a\xf4\x18YBWThe SHA-256 of what is there, when that is not what was named. Empty: nothing is there.R\x06digest\x12K\n" +
+	"\bleads_to\x18\x03 \x01(\tB0\x9a\xf4\x18,B*Where the symbolic link on the path leads.R\aleadsTo*h\n" +
 	"\tEntryType\x12\x1a\n" +
 	"\x16ENTRY_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fENTRY_TYPE_FILE\x10\x01\x12\x15\n" +
@@ -1006,8 +1003,8 @@ const file_adam_files_v1beta2_files_proto_rawDesc = "" +
 	"\x13FAILURE_REASON_LINK\x10\x04\x12\x1b\n" +
 	"\x17FAILURE_REASON_NO_RIGHT\x10\x05\x12\x1c\n" +
 	"\x18FAILURE_REASON_TOO_LARGE\x10\x06\x12\x1a\n" +
-	"\x16FAILURE_REASON_NO_ROOM\x10\aB\x93\x02\x9a\xf4\x188\n" +
-	"\x1badam.garam.sh/files/v1beta2\x1a\x19adam.files.v1beta2.Values\n" +
+	"\x16FAILURE_REASON_NO_ROOM\x10\aB\xab\x03\x9a\xf4\x18\xcf\x01\n" +
+	"\x1badam.garam.sh/files/v1beta2\x1a\x19adam.files.v1beta2.Values\"\x94\x01The files of a computer. Use it to read, write, remove, list and find files without a shell. A file is changed only when it is still as it was seen.\n" +
 	"\x16com.adam.files.v1beta2B\n" +
 	"FilesProtoP\x01ZGgithub.com/garamsh/adam/sdk/go/contract/adam/files/v1beta2;filesv1beta2\xa2\x02\x03AFX\xaa\x02\x12Adam.Files.V1beta2\xca\x02\x12Adam\\Files\\V1beta2\xe2\x02\x1eAdam\\Files\\V1beta2\\GPBMetadata\xea\x02\x14Adam::Files::V1beta2b\x06proto3"
 

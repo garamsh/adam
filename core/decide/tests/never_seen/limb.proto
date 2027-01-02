@@ -60,6 +60,30 @@ message Catch {
   };
 }
 
+// Goes on without who began it, and keeps something for them.
+message Dig {
+  option (adam.kind.v1beta2.action) = {
+    number: 5
+    name: "dig"
+    lasting: LASTING_ALWAYS
+    needs_no_guard: true
+    keeps: true
+  };
+}
+
+// Can be done again, and keeps something all the same.
+message Peek {
+  option (adam.kind.v1beta2.action) = {
+    number: 6
+    name: "peek"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+    keeps: true
+  };
+}
+
 message Angle {
   option (adam.kind.v1beta2.stream) = {number: 1 name: "angle" delivery: DELIVERY_CLASS_STATE};
   int32 at = 1;

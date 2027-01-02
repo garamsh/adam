@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use adam_link::word::Word as W;
 use adam_link::{DeviceState, Stop, StopAll, StopOne, StopRelease, Stopped, Why, stop};
 
+use crate::actions::Open;
 use crate::links::Breach;
 use crate::waits::STOPPED_US;
 use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
@@ -203,7 +204,9 @@ impl Core {
         let own = self.orphan(link);
         self.release(&held);
         for id in own {
-            if self.mark_to_stop(id) {
+            // Who remembers comes back for what the thing keeps for it.
+            let goes_on = self.open.get(&id).is_some_and(Open::goes_on_alone);
+            if !(goes_on && self.remembers(id)) && self.mark_to_stop(id) {
                 self.send_stop(id);
             }
         }

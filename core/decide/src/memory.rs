@@ -2,15 +2,20 @@
 //! reads. Nothing is told to the part that is not on the disk, and nothing is dropped before the state of the
 //! part holds it.
 
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
-use adam_link::{Cancel, Doing, Hello, Input as Said, Keep, KeepWhy, Kept, Ready, Recall, input};
+use adam_link::{
+    Cancel, Doing, Hello, Input as Said, Keep, KeepWhy, Kept as KeptWord, Ready, Recall, Report,
+    input,
+};
 use sha2::{Digest, Sha256};
 
+use crate::actions::{Open, Unstarted};
+use crate::ends::Kept;
 use crate::links::Breach;
 use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 
@@ -35,6 +40,9 @@ const MOST_RECORDS: usize = 1_024;
 pub const SMALLEST_WORD: u32 = 8 << 10;
 /// Most writes of its state that a part has under way.
 const MOST_KEEPS: usize = 64;
+/// How far the number of an action may be beyond the last that is on the disk. One further on goes to the disk
+/// too, so after a start the core knows a number beyond all that went to a device.
+const MOST_UNWRITTEN: u64 = 1_024;
 /// Most inputs, and most actions, that one write of the state names.
 const MOST_NAMED: usize = 256;
 
@@ -53,6 +61,8 @@ pub struct Memory {
     pub last_action: u64,
     /// The keys of the last inputs, the oldest first.
     pub keys: Vec<InputKey>,
+    /// Names of the units that may keep something of its actions.
+    pub units: Vec<String>,
 }
 
 /// The key of an input, which is known for longer than the input is kept.
@@ -94,6 +104,8 @@ pub enum InputWhat {
     Cancel,
     /// The body was halted.
     Halted,
+    /// What became of an action of which the part had heard that nobody can tell.
+    Late(Report),
 }
 
 impl InputWhat {
@@ -102,7 +114,8 @@ impl InputWhat {
         let (form, bytes): (u8, &[u8]) = match self {
             Self::Said(bytes) => (1, bytes),
             Self::Cancel => (2, &[]),
-            Self::Halted => (3, &[]),
+            // Nobody says these, so they have no key.
+            Self::Halted | Self::Late(_) => (3, &[]),
         };
         let digest = Sha256::new().chain_update([form]).chain_update(bytes);
         digest.finalize().into()
@@ -148,7 +161,7 @@ pub enum NotTaken {
 }
 
 /// An input, with the ticket of its write as long as that is not done.
-struct Waiting {
+pub struct Waiting {
     input: Input,
     ticket: Option<Ticket>,
 }
@@ -161,14 +174,26 @@ pub struct Remembered {
     is_written: bool,
     last_input: u64,
     /// What the state of the part does not hold yet.
-    inputs: BTreeMap<u64, Waiting>,
+    pub inputs: BTreeMap<u64, Waiting>,
     keys: VecDeque<InputKey>,
     snapshot: Option<(u64, Arc<[u8]>)>,
     records: BTreeMap<u64, Arc<[u8]>>,
     last_record: u64,
     last_action: u64,
+    /// The highest number of an action of which the record is on the disk.
+    written_action: u64,
+    /// The highest number that the part has used in a session of this run, when that is over.
+    pub used: u64,
+    /// The highest number that the part can have used before this run.
+    used_before: u64,
+    /// The ends of its actions that its state does not hold yet, by their numbers.
+    pub ends: BTreeMap<u64, Kept>,
+    /// Units to which an action of it has gone.
+    pub units: BTreeSet<String>,
+    /// The spec does not name the part any more.
+    pub is_retired: bool,
     /// What the part may send again, as long as it has no session: see `Session::unstarted`.
-    pub unstarted: BTreeMap<u64, u32>,
+    pub unstarted: BTreeMap<u64, Unstarted>,
     /// Writes of the state, in order. The first of them is at the disk.
     keeps: VecDeque<State>,
     /// The part has said Hello, and is answered when what is at the disk is done.
@@ -196,7 +221,36 @@ impl Default for Told {
 }
 
 impl Remembered {
-    fn apply(&mut self, state: State) {
+    /// Of actions with this origin.
+    pub fn is_of(&self, origin: u64) -> bool {
+        origin != 0 && self.origin == origin
+    }
+
+    pub fn origin(&self) -> u64 {
+        self.origin
+    }
+
+    /// It is on the disk.
+    pub fn is_written(&self) -> bool {
+        self.is_written
+    }
+
+    /// The memory as one that never began, but for what outlives it: inputs that came behind this number, and the
+    /// keys of all, so that none of them comes again.
+    pub fn anew(&mut self, origin: u64, forgotten: u64) -> Self {
+        Self {
+            origin,
+            last_input: self.last_input,
+            inputs: self.inputs.split_off(&forgotten.saturating_add(1)),
+            keys: core::mem::take(&mut self.keys),
+            is_retired: self.is_retired,
+            hello: self.hello.take(),
+            ..Self::default()
+        }
+    }
+
+    /// The actions that it settles are not looked at yet.
+    fn apply(&mut self, state: State) -> Vec<ActionId> {
         for number in &state.inputs {
             self.inputs.remove(number);
         }
@@ -207,6 +261,7 @@ impl Remembered {
             self.records.insert(state.number, state.data);
         }
         self.last_record = self.last_record.max(state.number);
+        state.settles
     }
 
     /// The number of the last record, and the one up to which the last snapshot stands, when all is written that
@@ -253,7 +308,7 @@ impl Remembered {
             .values()
             .map(|waiting| match &waiting.input.what {
                 InputWhat::Said(bytes) => bytes.len(),
-                InputWhat::Cancel | InputWhat::Halted => 0,
+                InputWhat::Cancel | InputWhat::Halted | InputWhat::Late(_) => 0,
             });
         sizes.sum()
     }
@@ -360,7 +415,7 @@ impl Core {
         }
     }
 
-    fn take_input(
+    pub(crate) fn take_input(
         &mut self,
         part: &str,
         key: &str,
@@ -418,6 +473,9 @@ impl Core {
 
     /// The part has a memory from now on.
     pub(crate) fn remember(&mut self, part: &str) {
+        if let Some(known) = self.memories.get_mut(part) {
+            known.is_retired = false;
+        }
         // The disk can hold something that was said to the part and not its memory, which it had no room for.
         if self
             .memories
@@ -430,11 +488,12 @@ impl Core {
         let known = self.memories.entry(part.to_string()).or_default();
         known.origin = origin;
         let record = Record::Memory(known.as_memory(part));
-        self.write(record, Then::Memory(part.to_string()));
+        self.write(record, Then::Memory(part.to_string(), origin));
     }
 
-    pub(crate) fn memory_written(&mut self, part: &str) {
-        if let Some(known) = self.memories.get_mut(part) {
+    pub(crate) fn memory_written(&mut self, part: &str, origin: u64) {
+        let known = self.memories.get_mut(part);
+        if let Some(known) = known.filter(|known| known.origin == origin) {
             known.is_written = true;
         }
         self.answer_hello(part);
@@ -447,22 +506,64 @@ impl Core {
         self.remember(&part);
         let known = self.memories.get_mut(&part)?;
         if known.is_written && known.keeps.is_empty() {
-            return Some((known.origin, known.last_action));
+            return Some((known.origin, known.last_action.max(known.used)));
         }
         known.hello = Some((link, hello.clone()));
         None
     }
 
+    /// The sender of the action is a part that remembers.
+    pub(crate) fn remembers(&self, id: ActionId) -> bool {
+        self.memories.values().any(|known| known.is_of(id.origin))
+    }
+
+    pub(crate) fn is_memory(&self, part: &str, origin: u64) -> bool {
+        self.memories
+            .get(part)
+            .is_some_and(|known| known.is_of(origin))
+    }
+
+    /// The part has not taken in this input.
+    pub(crate) fn is_waiting(&self, part: &str, number: u64) -> bool {
+        let known = self.memories.get(part);
+        known.is_some_and(|known| known.inputs.contains_key(&number))
+    }
+
     /// The memory of which the actions have this origin.
     pub(crate) fn memory_of(&mut self, origin: u64) -> Option<&mut Remembered> {
         let mut all = self.memories.values_mut();
-        all.find(|known| origin != 0 && known.origin == origin)
+        all.find(|known| known.is_of(origin))
     }
 
-    /// The part has used the number of this action.
-    pub(crate) fn action_taken(&mut self, id: ActionId) {
+    /// The record of an action goes to the disk, so the part has used its number.
+    pub(crate) fn action_opened(&mut self, id: ActionId, unit: &str) {
         if let Some(known) = self.memory_of(id.origin) {
             known.last_action = known.last_action.max(id.number);
+            known.ends.remove(&id.number);
+            known.unstarted.remove(&id.number);
+            if !known.units.contains(unit) {
+                known.units.insert(unit.to_string());
+            }
+        }
+    }
+
+    pub(crate) fn number_written(&mut self, id: ActionId) {
+        if let Some(known) = self.memory_of(id.origin) {
+            known.written_action = known.written_action.max(id.number);
+        }
+    }
+
+    /// The sender remembers, and the number is so far beyond what is on the disk that the record has to go there.
+    pub(crate) fn is_far(&self, id: ActionId) -> bool {
+        let known = self.memories.values().find(|known| known.is_of(id.origin));
+        known.is_some_and(|known| id.number > known.written_action.saturating_add(MOST_UNWRITTEN))
+    }
+
+    /// The core begins with what was on the disk.
+    pub(crate) fn begin_numbers(&mut self) {
+        for known in self.memories.values_mut() {
+            known.written_action = known.last_action;
+            known.used_before = known.last_action.saturating_add(MOST_UNWRITTEN);
         }
     }
 
@@ -505,13 +606,19 @@ impl Core {
         let Some(known) = self.remembered_by(link) else {
             return;
         };
+        let session = self.links.get(&link).and_then(|to| to.up.as_ref());
+        let highest = session.map_or(0, |session| session.highest);
         let written = known.inputs.values().filter(|one| one.ticket.is_none());
         let inputs: Vec<W> = written.map(|one| word_of(&one.input)).collect();
-        let next_record = known.last_record + 1;
+        let highest = highest.max(known.used_before);
+        let ready = Ready {
+            next_record: known.last_record + 1,
+            next_action: highest.saturating_add(1),
+        };
         for input in inputs {
             self.send(link, Lane::Sure, input);
         }
-        self.send(link, Lane::Sure, W::Ready(Ready { next_record }));
+        self.send(link, Lane::Sure, W::Ready(ready));
         if let Some(told) = self.up(link).and_then(|session| session.memory.as_mut()) {
             told.is_ready = true;
         }
@@ -586,7 +693,9 @@ impl Core {
             true => (snapshot..=last).contains(&next.number),
             false => next.number == last + 1,
         };
-        let is_open = |id: &ActionId| self.open.get(id).is_some_and(|open| !open.is_over());
+        // Of one of which nobody can tell the part has heard all that it waits for.
+        let is_over = |open: &Open| open.is_over() || open.is_unknown();
+        let is_open = |id: &ActionId| self.open.get(id).is_some_and(|open| !is_over(open));
         let problem = if !is_next {
             Some(KeepWhy::Number)
         } else if next.settles.iter().any(is_open) {
@@ -608,7 +717,7 @@ impl Core {
     }
 
     fn tell_kept(&mut self, link: LinkId, number: u64, snapshot: bool, why: Option<KeepWhy>) {
-        let kept = Kept {
+        let kept = KeptWord {
             number,
             snapshot,
             kept: why.is_none(),
@@ -636,7 +745,8 @@ impl Core {
             return;
         };
         let (number, snapshot) = (state.number, state.snapshot);
-        known.apply(state);
+        let settles = known.apply(state);
+        self.settled_by_part(&settles);
         if let Some(link) = self.ready(part) {
             self.tell_kept(link, number, snapshot, None);
         }
@@ -683,9 +793,26 @@ impl Core {
         Ok(())
     }
 
+    /// The spec does not name this part any more. What it remembers stays, and the body is idle without it. What it
+    /// left running is stopped. [`Core::opened`] brings it back.
+    pub fn retire(&mut self, part: &str) {
+        let Some(known) = self.memories.get_mut(part) else {
+            return;
+        };
+        known.is_retired = true;
+        let origin = known.origin;
+        let own = self.open.keys().filter(|id| id.origin == origin);
+        for id in own.copied().collect::<Vec<_>>() {
+            if self.mark_to_stop(id) {
+                self.send_stop(id);
+            }
+        }
+    }
+
     /// No part that remembers has something to take in or to do, and each of them is there.
     pub(crate) fn nobody_thinks(&self) -> bool {
-        self.memories.iter().all(|(part, known)| {
+        let mut waited_for = self.memories.iter().filter(|(_, known)| !known.is_retired);
+        waited_for.all(|(part, known)| {
             let link = self.links.values().find(|to| to.part.name == *part);
             let told = link
                 .and_then(|to| to.up.as_ref())
@@ -702,6 +829,7 @@ impl Core {
         known.last_input = known.last_input.max(memory.last_input);
         known.last_record = known.last_record.max(memory.last_record);
         known.last_action = known.last_action.max(memory.last_action);
+        known.units.extend(memory.units);
         known.keys = memory
             .keys
             .into_iter()
@@ -722,7 +850,8 @@ impl Core {
 
     pub(crate) fn restore_state(&mut self, state: State) {
         let known = self.memories.entry(state.part.clone()).or_default();
-        known.apply(state);
+        let settles = known.apply(state);
+        self.restore_settled(&settles);
     }
 
     /// What makes the memories as they are on the disk or on their way there.
@@ -746,6 +875,12 @@ impl Core {
             all.extend(records.map(|(number, data)| state(*number, false, data)));
             let inputs = known.inputs.values();
             all.extend(inputs.map(|waiting| Record::Input(waiting.input.clone())));
+            all.extend(
+                known
+                    .ends
+                    .values()
+                    .map(|kept| Record::Ended(kept.end.clone())),
+            );
             all.extend(known.keeps.front().cloned().map(Record::State));
         }
         all
@@ -753,7 +888,7 @@ impl Core {
 }
 
 impl Remembered {
-    fn as_memory(&self, part: &str) -> Memory {
+    pub fn as_memory(&self, part: &str) -> Memory {
         Memory {
             part: part.to_string(),
             origin: self.origin,
@@ -761,6 +896,7 @@ impl Remembered {
             last_record: self.last_record,
             last_action: self.last_action,
             keys: self.keys.iter().cloned().collect(),
+            units: self.units.iter().cloned().collect(),
         }
     }
 }
@@ -775,6 +911,7 @@ fn word_of(input: &Input) -> W {
             InputWhat::Said(bytes) => input::What::Said(bytes.to_vec()),
             InputWhat::Cancel => input::What::Cancel(Cancel {}),
             InputWhat::Halted => input::What::Halted("the body was halted".to_string()),
+            InputWhat::Late(report) => input::What::Late(report.clone()),
         }),
         more: false,
     })

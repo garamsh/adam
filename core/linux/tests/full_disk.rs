@@ -10,8 +10,9 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
-use adam_core_decide::{ActionId, Opened, Record};
+use adam_core_decide::{ActionId, Event, Opened, Record};
 use adam_core_linux::store::{Room, Store, StoreError};
+use adam_link::Act;
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_FULL_DISK";
 const MOST_ACTIONS: u64 = 4_000;
@@ -45,9 +46,12 @@ fn opened(number: u64) -> Record {
         unit: "arm".repeat(1_000),
         device: "left".into(),
         retry: 0,
+        digest: [9; 32],
         ends_with_device: false,
         under: None,
         takes_pieces: false,
+        by: "mind".into(),
+        keeps: false,
     })
 }
 
@@ -129,6 +133,35 @@ fn ends_do_not_take_the_room_of_stops() {
     store.write(&Record::Halted(1)).unwrap();
 }
 
+/// Events that wait take none of the room that is set aside: a halt and a stop get in without them.
+#[test]
+#[ignore = "run by what_must_not_be_lost_gets_into_a_full_disk"]
+fn events_that_wait_keep_no_record_out() {
+    let folder = std::env::var_os(FOLDER).expect("started by the test");
+    let folder = Path::new(&folder);
+    let (mut store, _) = Store::open(&folder.join("body"), room()).unwrap();
+    for number in 0..20 {
+        store.write(&opened(number)).unwrap();
+    }
+    fill(&folder.join("filler"));
+    let events: Vec<Event> = (0..200)
+        .map(|number| Event::Sent {
+            by: "mind".into(),
+            unit: "arm".into(),
+            device: "left".into(),
+            r#type: "bend".into(),
+            act: Act {
+                key: Some(id(number).into()),
+                arguments: vec![7; 60_000],
+                ..Act::default()
+            },
+        })
+        .collect();
+    assert!(!store.write_with(&Record::Settled(id(1)), &events).unwrap());
+    assert!(!store.write_with(&Record::Stopped(id(2)), &events).unwrap());
+    assert!(!store.write_with(&Record::Halted(1), &events).unwrap());
+}
+
 fn on_a_filesystem_of(size: &str, test: &str) {
     let folder = tempfile::tempdir().unwrap();
     let mount = format!(
@@ -148,4 +181,5 @@ fn on_a_filesystem_of(size: &str, test: &str) {
 fn what_must_not_be_lost_gets_into_a_full_disk() {
     on_a_filesystem_of("32m", "on_a_small_filesystem");
     on_a_filesystem_of("32m", "ends_do_not_take_the_room_of_stops");
+    on_a_filesystem_of("32m", "events_that_wait_keep_no_record_out");
 }

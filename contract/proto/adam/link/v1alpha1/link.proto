@@ -253,7 +253,8 @@ message Device {
   string name = 2;
   // What kind of device it is.
   Kind kind = 3;
-  // The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+  // The kind's values message, serialized. At most 16 KiB, and those of all devices of a part together at most
+  // 1 MiB. Set and empty: every value is its zero.
   optional bytes values = 4;
   // What it can be asked.
   Limits limits = 5;
@@ -267,6 +268,12 @@ message Device {
   DeviceState state = 7;
   // Core: an Act for it with a lower one is not started.
   uint32 epoch = 8;
+  // What this one device is, in plain words of who made or set up the part, such as `camera on the left hand`.
+  // At most 120 bytes without a control character, as adam.kind.v1beta2 says it of its descriptions, or the
+  // registration is refused (REGISTER_WHY_VALUES). Empty: nothing is said, or it is as it was. Nobody draws a right,
+  // a guard or an approval from it, and a brain gets it as a text that is not to be trusted. The core hands it on,
+  // and leaves it out for a part whose Hello.max_word has no room for it.
+  string description = 9;
 }
 
 // Whether a device can be used. An open action stays open in every state but GONE.
@@ -313,7 +320,8 @@ message Limits {
   uint32 max_arguments = 5;
   // Numbers of action types that cannot be taken back here, beyond what the kind says. At most 32.
   repeated uint32 lasting = 6;
-  // After a halt or a loss a person or an action of the kind has to arm it again.
+  // After a halt or a loss a person or an action of the kind has to arm it again. A device that can move by itself
+  // sets it, and keeps to it also when it is alone after its line was pulled.
   bool must_rearm = 7;
   // When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
   // within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
@@ -406,17 +414,24 @@ message Event {
 }
 
 // Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
-// as to an Ask: that it never started would be untrue.
+// as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only with the same device,
+// type and arguments; who changes one of them takes a new number. One that was refused with WHY_NO_DEVICE can be
+// sent under its key to a device that is there, since the core has nothing to compare it with.
 message Key {
   // Random, made by the core with the empty state of the brain.
   fixed64 origin = 1;
-  // The brain's own. Never used twice.
+  // The brain's own. Never used twice, and less than 2^63: an Act with a higher one breaks the contract, and the
+  // session ends.
   uint64 number = 2;
 }
 
 // Using side: do this. The same words from the brain to the core and from the core to the device; the core
 // puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
 // that is not safe to repeat, it has it on its disk.
+//
+// What a device does by itself while it is attached is an action too, of a type such as "go on by yourself": so a
+// stop ends it, and it does not begin again before it is asked.
 //
 // A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
 // who named it: an older receiver would pass over the field and start.
@@ -550,7 +565,11 @@ enum Why {
   WHY_NOT_HELD = 14;
   // A checker said no.
   WHY_DENIED = 15;
-  // The key was used for something else.
+  // The key was used for something else: another device, type or arguments. What was sent now has not begun. It
+  // says nothing of the action that has the key, which an Ask finds out. To send this, take a new number.
+  // The core can tell as long as the action is open, its end is kept, or it may be sent again after it never
+  // started. Later it answers as to an Ask and starts nothing, but for a number of which nothing was on
+  // the disk when the core started: it does not know that one, and Ready.next_action is beyond it.
   WHY_KEY_USED = 16;
   // The device has to be armed first.
   WHY_NOT_ARMED = 17;
@@ -657,8 +676,9 @@ message Stopped {
 }
 
 // Either side, when it has said nothing else for a third of the other's lost_after_ms. It comes from the loop
-// that does the work, never from a timer or a thread beside it. Every word counts as much as this one; what the
-// frames of a way send by themselves does not.
+// that does the work, never from a timer or a thread beside it. In a part that holds a device it is the loop
+// that sends values to that device, also where another one thinks more slowly. Every word counts as much as
+// this one; what the frames of a way send by themselves does not.
 message Alive {
   // Core: the time now.
   uint64 now_us = 1;
@@ -744,6 +764,10 @@ message Cancel {}
 message Ready {
   // The number that the next record has to have.
   uint64 next_record = 1;
+  // The number for the next action (Key.number). No action that went to a device had this one or a higher one,
+  // also none that left no record. Who does not remember its last number goes on from here. After a start of the
+  // core it leaves a gap.
+  uint64 next_action = 2;
 }
 
 // Brain: write this to my state, with what it makes superfluous, in one write.

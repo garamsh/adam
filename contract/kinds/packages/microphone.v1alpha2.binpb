@@ -1,12 +1,12 @@
 
-ƒ
-)adam/microphone/v1alpha2/microphone.protoadam.microphone.v1alpha2adam/kind/v1beta2/kind.proto"B
-Values8
-format (2 .adam.microphone.v1alpha2.FormatRformat"8
-Format
-rate (Rrate
-channels (Rchannels"N
-Sound
-position (Rposition
-samples (Rsamples:¢ôsoundBHšôD
-!adam.garam.sh/microphone/v1alpha2adam.microphone.v1alpha2.Valuesbproto3
+ß
+)adam/microphone/v1alpha2/microphone.protoadam.microphone.v1alpha2adam/kind/v1beta2/kind.proto"c
+ValuesY
+format (2 .adam.microphone.v1alpha2.FormatBšôBHow its sound is written.Rformat"¬
+FormatL
+rate (B8šô4B2Samples of one channel in a second, such as 16000.RrateT
+channels (B8šô4B2How many channels: 1 is mono, 2 is left and right.Rchannels"ƒ
+Soundv
+position (BZšôVBTWhere the piece begins, in samples of one channel. A jump shows that sound was lost.Rpositiont
+samples (BZšôVBTSigned 16-bit samples, little-endian, the channels of one moment next to each other.Rsamples:‹¢ô†sound"yWhat was heard since the piece before, in short pieces. When the reader is slow, sound can be missing between two pieces.B×šôÒ
+!adam.garam.sh/microphone/v1alpha2adam.microphone.v1alpha2.Values"‹Where sound is heard: a room, a call, or what the programs of a computer play. Use it to listen. Whoever attached it decides when it hears.bproto3
