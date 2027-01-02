@@ -9,8 +9,11 @@ use adam_link::kind::{ActionRule, Lasting};
 use adam_link::word::Word as W;
 use adam_link::{Act, Ask, DeviceState, NotStarted, Outcome, Report, Sent, Settle, Why, report};
 
+use crate::devices::Device;
 use crate::links::Breach;
-use crate::{ActionId, Core, Lane, LinkId, Lost, Opened, Record, Then, ended, links, report_of};
+use crate::{
+    Action, ActionId, Core, Lane, LinkId, Lost, Opened, Record, Then, ended, links, report_of,
+};
 
 /// Most actions that are open in a body.
 const MOST_OPEN: usize = 256;
@@ -18,6 +21,12 @@ const MOST_OPEN: usize = 256;
 const MOST_UNKNOWN: usize = 64;
 /// Most actions of a part that the core remembers as never started.
 const MOST_UNSTARTED: usize = 256;
+/// Longest text of a report, in bytes.
+const MOST_TEXT: usize = 200;
+/// Longest detail of an action that runs, in bytes.
+const MOST_RUNNING: usize = 1 << 10;
+/// Most bytes of a report beside its text and its detail.
+const AROUND_A_DETAIL: usize = 96;
 /// Longest wait for the answer to a question.
 const ANSWER_US: u64 = 30_000_000;
 
@@ -77,7 +86,15 @@ struct Rule<'a> {
     lasting_here: bool,
 }
 
-impl Rule<'_> {
+impl<'a> Rule<'a> {
+    fn of(device: &Device, action: &'a Action) -> Self {
+        Self {
+            of: &action.rule,
+            trusted: device.trusted,
+            lasting_here: device.limits.lasting.contains(&action.rule.number),
+        }
+    }
+
     fn has_intent(&self) -> bool {
         let harmless = self.of.safe_to_repeat && self.of.lasting() == Lasting::Never;
         !self.trusted || self.lasting_here || !harmless
@@ -163,10 +180,17 @@ impl Core {
             }
             _ => {}
         }
+        let is_new = id.number > session.highest;
+        let is_stopped =
+            session.early_stops.contains(&id.number) || is_new && id.number <= session.stopped_to;
         session.highest = session.highest.max(id.number);
         session.unstarted.remove(&id.number);
         let retry = retry.unwrap_or(0);
-        if let Err((why, text)) = self.accept(link, id, retry, act) {
+        let taken = match is_stopped {
+            true => refuse(Why::StoppedBefore, "it was stopped before it came"),
+            false => self.accept(link, id, retry, act),
+        };
+        if let Err((why, text)) = taken {
             self.remember_unstarted(link, id, retry);
             self.tell_not_started(link, id, retry, why, &text);
         }
@@ -192,36 +216,14 @@ impl Core {
         else {
             return refuse(Why::NoType, "the kind has no such action");
         };
-        let rule = Rule {
-            of: &action.rule,
-            trusted: device.trusted,
-            lasting_here: device.limits.lasting.contains(&act.r#type),
-        };
+        let rule = Rule::of(device, action);
         if rule.needs_hold() && device.holder != Some(link) {
             return refuse(Why::NotHeld, "another part holds the device");
         }
-        match device.state {
-            DeviceState::Ready if device.freeing.is_none() => {}
-            DeviceState::Taken => return refuse(Why::Taken, "somebody else has the device"),
-            DeviceState::Gone => return refuse(Why::NoDevice, "the device is taken out"),
-            _ => return refuse(Why::Away, "the device is not reached"),
-        }
-        if act.epoch < device.epoch {
-            return refuse(Why::OldEpoch, "the device was stopped since");
-        }
-        let unguarded = self.links.get(&link_of_unit(self, &device.unit));
-        let opened = unguarded.is_some_and(|to| to.part.unguarded.contains(&device.full_name()));
-        if rule.needs_guard() && !device.is_guarded() && !opened {
-            return refuse(
-                Why::NotGuarded,
-                "nothing would stop the device if its program died",
-            );
-        }
-        if act.arguments.len() > device.limits.max_arguments as usize {
-            return refuse(
-                Why::TooLarge,
-                "the arguments are larger than the device takes",
-            );
+        self.may_start(device, &rule, &act)?;
+        let session = self.links.get(&link).and_then(|to| to.up.as_ref());
+        if session.is_some_and(|session| act.epoch < session.epoch) {
+            return refuse(Why::OldEpoch, "it was stopped since");
         }
         if let Err(problem) = rules.check_arguments(action, &act.arguments) {
             return refuse(Why::Invalid, &problem);
@@ -273,6 +275,37 @@ impl Core {
         Ok(())
     }
 
+    /// Whether the device, as it is now, can be given this. It is looked at when the action comes, and again when it
+    /// goes, since it may have waited for the disk or for an answer.
+    fn may_start(&self, device: &Device, rule: &Rule, act: &Act) -> Result<(), Refusal> {
+        match device.state {
+            DeviceState::Ready if device.freeing.is_none() => {}
+            DeviceState::Taken => return refuse(Why::Taken, "somebody else has the device"),
+            DeviceState::Gone => return refuse(Why::NoDevice, "the device is taken out"),
+            _ => return refuse(Why::Away, "the device is not reached"),
+        }
+        if act.epoch < device.epoch {
+            return refuse(Why::OldEpoch, "the device was stopped since");
+        }
+        let to = self
+            .link_of(&device.unit)
+            .and_then(|link| self.links.get(&link));
+        let opened = to.is_some_and(|to| to.part.unguarded.contains(&device.full_name()));
+        if rule.needs_guard() && !device.is_guarded() && !opened {
+            return refuse(
+                Why::NotGuarded,
+                "nothing would stop the device if its program died",
+            );
+        }
+        if act.arguments.len() > device.limits.max_arguments as usize {
+            return refuse(
+                Why::TooLarge,
+                "the arguments are larger than the device takes",
+            );
+        }
+        Ok(())
+    }
+
     fn remember_unstarted(&mut self, link: LinkId, id: ActionId, retry: u32) {
         if let Some(session) = self.up(link).filter(|session| session.origin == id.origin) {
             session.unstarted.insert(id.number, retry);
@@ -290,13 +323,38 @@ impl Core {
         self.send(link, Lane::Sure, report_of(id, retry, what));
     }
 
-    fn tell_owner(&mut self, id: ActionId, what: report::What) {
+    fn tell_owner(&mut self, id: ActionId, mut what: report::What) {
         let Some((owner, retry)) = self.open.get(&id).map(|open| (open.owner, open.retry)) else {
             return;
         };
-        if let Some(owner) = owner {
-            self.send(owner, Lane::Sure, report_of(id, retry, what));
+        let Some(owner) = owner else { return };
+        let max_word = self.up(owner).map_or(0, |session| session.max_word);
+        // The detail has no place in a small word. That it ended, and how, matters more.
+        match &mut what {
+            report::What::Running(running) => {
+                if running.detail.len() > max_word.saturating_sub(AROUND_A_DETAIL) {
+                    running.detail.clear();
+                }
+            }
+            report::What::Ended(ended) => {
+                let around = AROUND_A_DETAIL + ended.text.len();
+                if ended.detail.len() > max_word.saturating_sub(around) {
+                    ended.detail.clear();
+                }
+                if ended.detail.is_empty() {
+                    ended.text =
+                        links::shorten(&ended.text, max_word.saturating_sub(AROUND_A_DETAIL));
+                }
+            }
+            report::What::NotStarted(not) => {
+                not.text = links::shorten(
+                    &not.text,
+                    max_word.saturating_sub(AROUND_A_DETAIL).min(MOST_TEXT),
+                );
+            }
+            report::What::Sent(_) => {}
         }
+        self.send(owner, Lane::Sure, report_of(id, retry, what));
     }
 
     /// The action is on the disk.
@@ -353,6 +411,17 @@ impl Core {
         let (Some(link), Some(device)) = (self.link_of(&unit), self.devices.get(&device)) else {
             return self.not_started(id, Why::Away, "the device is not reached");
         };
+        let action = device
+            .rules
+            .as_ref()
+            .and_then(|r| r.actions.get(&act.r#type));
+        let may_start = match action {
+            Some(action) => self.may_start(device, &Rule::of(device, action), &act),
+            None => refuse(Why::NoType, "the kind has no such action"),
+        };
+        if let Err((why, text)) = may_start {
+            return self.not_started(id, why, &text);
+        }
         (act.device, act.epoch) = (device.number, device.epoch);
         let said = W::Act(act);
         if self.up(link).is_none_or(|to| !to.takes(&said)) {
@@ -433,6 +502,18 @@ impl Core {
         let Some(key) = report.key else {
             return Err("a report has no key".into());
         };
+        let text = match &report.what {
+            Some(report::What::Ended(ended)) => &ended.text,
+            Some(report::What::NotStarted(not)) => &not.text,
+            _ => "",
+        };
+        let running = match &report.what {
+            Some(report::What::Running(running)) => running.detail.len(),
+            _ => 0,
+        };
+        if text.len() > MOST_TEXT || running > MOST_RUNNING {
+            return Err("a report says more than a report may".into());
+        }
         let id = ActionId::from(key);
         let Some(open) = self.open.get_mut(&id) else {
             // It was forgotten here before the device side heard that it may forget it too.
@@ -440,8 +521,18 @@ impl Core {
             return Ok(());
         };
         let unit = open.unit.clone();
-        if report.retry < open.retry || matches!(open.stage, Stage::Over) {
+        if matches!(open.stage, Stage::Over) {
             return Ok(());
+        }
+        let mut report = report;
+        if report.retry < open.retry {
+            // A late word of a sending before. But who was asked in this session and still speaks of an earlier one
+            // has never got the last one, and the words of the session before do not come any more.
+            if open.asked.is_none() {
+                return Ok(());
+            }
+            report.retry = open.retry;
+            report.what = Some(report::What::NotStarted(NotStarted::default()));
         }
         if report.retry > open.retry || open.waits() {
             return Err("a report is of an action that was not sent".into());
@@ -521,7 +612,7 @@ impl Core {
         let unknown = self
             .open
             .iter()
-            .filter(|(_, open)| matches!(open.stage, Stage::Unknown));
+            .filter(|(_, open)| matches!(open.stage, Stage::Unknown) && !open.stop);
         let mut unknown: Vec<_> = unknown.map(|(id, open)| (open.place, *id)).collect();
         unknown.sort_unstable();
         for (_, id) in unknown.iter().rev().skip(MOST_UNKNOWN) {
@@ -663,8 +754,8 @@ impl Core {
         Some((open.retry, self.link_of(&open.unit)))
     }
 
-    /// The action has to stop, which stays so until its end is known. False: it had not gone out yet, and does
-    /// not.
+    /// The action has to stop, which stays so until its end is known. False: the device side needs not be told,
+    /// since it had not gone out yet, and does not, or since it was told in this session.
     pub(crate) fn mark_to_stop(&mut self, id: ActionId) -> bool {
         let Some(open) = self.open.get_mut(&id) else {
             return false;
@@ -677,10 +768,6 @@ impl Core {
         if first && open.is_kept() {
             self.write(Record::Stopped(id), Then::Nothing);
         }
-        true
+        first
     }
-}
-
-fn link_of_unit(core: &Core, unit: &str) -> LinkId {
-    core.link_of(unit).unwrap_or(LinkId::MAX)
 }
