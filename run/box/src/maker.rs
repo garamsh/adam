@@ -500,17 +500,24 @@ impl Maker {
             SUPERVISOR_PATH.to_owned(),
             VERB.to_owned(),
         ]);
-        let process = self.spawn(&argv, &passed, notes)?;
+        // The watcher is there before the box is, so that no box runs that nobody reaps.
+        let (spawned, process) = std::sync::mpsc::channel();
         let record = record.clone();
         std::thread::Builder::new()
             .name("box".to_owned())
             .spawn(move || {
+                // Without a process there is no box, and the caller was told why.
+                let Ok(process) = process.recv() else {
+                    return;
+                };
                 let followed = record.follow_open(&watched, changed);
                 // What it exits with says nothing that is not in the record.
                 let _ = nix::sys::wait::waitpid(process, None);
                 ended(followed);
             })
             .map_err(failed("watch a box"))?;
+        // The watcher waits for this.
+        let _ = spawned.send(self.spawn(&argv, &passed, notes)?);
         Ok(())
     }
 
