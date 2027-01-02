@@ -34,6 +34,8 @@ struct Kept {
     connection: Option<UnixStream>,
     connected: bool,
     made: u64,
+    /// The mark of the last `KeepMark`, 0 with none.
+    mark: u64,
     /// Nobody is served before this.
     away_until: Option<Instant>,
 }
@@ -67,6 +69,7 @@ impl Launcher {
                 own: "desk-1".to_owned(),
                 mark: vec![7; 16].into(),
             }),
+            memory_mark: 0,
             folder: folder.display().to_string(),
             outputs: outputs.display().to_string(),
             folders: [(&folder, true), (&read_only, false)]
@@ -177,7 +180,14 @@ fn answer(
         let mut now = locked(kept);
         now.connected = true;
         let answer = match request {
-            Request::GetUnit(_) => Answer::Unit(unit.clone()),
+            Request::GetUnit(_) => Answer::Unit(wire::Unit {
+                memory_mark: now.mark,
+                ..unit.clone()
+            }),
+            Request::KeepMark(keep) => {
+                now.mark = keep.mark;
+                Answer::MarkKept(wire::MarkKept {})
+            }
             Request::OpenBox(open) => open_box(&mut now, kept, open, outputs),
             Request::LookAtBox(look) => Answer::BoxState(look_at(&mut now, name(look.name))),
             Request::SignalBox(signal) => Answer::BoxState(signal_box(&mut now, signal)),
