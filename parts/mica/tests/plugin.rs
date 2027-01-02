@@ -375,6 +375,11 @@ impl Drop for Core {
 
 /// Starts a plugin for the computer at `node` and answers its `Hello`.
 async fn core(node: &Node, token_file: &Path, mark: u64) -> Made<Core> {
+    core_of(node, token_file, mark, "computer").await
+}
+
+/// As [`core`], for the computer whose Sandbox has this name.
+async fn core_of(node: &Node, token_file: &Path, mark: u64, sandbox: &str) -> Made<Core> {
     let written = token_file.with_file_name(".adam").join("core-mark");
     let (main, core_main) = Blocking::pair()?;
     let (halt, core_halt) = Blocking::pair()?;
@@ -386,7 +391,7 @@ async fn core(node: &Node, token_file: &Path, mark: u64) -> Made<Core> {
     let settings = [
         ("url", node.url.as_str()),
         ("namespace", "test"),
-        ("sandbox", "computer"),
+        ("sandbox", sandbox),
         ("token_file", &token_file),
     ];
     let settings = settings.into_iter();
@@ -783,6 +788,27 @@ const MARK: u64 = 42;
 
 fn mark_of(register: &link::Register) -> u64 {
     register.unit.as_ref().map_or(0, |unit| unit.mark)
+}
+
+#[tokio::test]
+async fn a_computer_of_the_longest_name_is_registered_in_the_bytes_a_unit_has() -> Test {
+    let computer = Computer::new().await?;
+    let (long, other) = ("n".repeat(253), format!("{}m", "n".repeat(252)));
+    let token = computer.folder().join("token");
+    let mut owns = Vec::new();
+
+    for sandbox in [&long, &other] {
+        let mut core = core_of(&computer.node, &token, MARK, sandbox).await?;
+        let unit = core.registered(Vec::new()).await?.unit;
+        owns.push(unit.ok_or("no unit")?.own);
+    }
+
+    assert_eq!(
+        owns.iter().map(|own| own.len()).collect::<Vec<_>>(),
+        [32, 32]
+    );
+    assert_ne!(owns.first(), owns.last(), "another computer");
+    Ok(())
 }
 
 #[tokio::test]

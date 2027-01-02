@@ -9,7 +9,7 @@ use adam_contract::text::v1beta1::Heard;
 use adam_kinds::files as files_wire;
 use adam_link::word::Word as W;
 use adam_link::{self as wire};
-use adam_sdk::brain::{Brain, Inputted, News, Request, Told, Write};
+use adam_sdk::brain::{Activity, Brain, Inputted, News, Request, Told, Write};
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Kind, Use};
 use adam_sdk::kinds::{command, files};
@@ -385,5 +385,23 @@ async fn the_content_of_a_file_is_read_from_pieces() -> Result<(), Failed> {
 async fn a_read_that_lacks_a_piece_fails() -> Result<(), Failed> {
     let end = read_of(&[(6, b"world")]).await?;
     assert_eq!(end.outcome, adam_sdk::end::Outcome::Failed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_core_hears_that_an_idle_brain_is_not_busy() -> Result<(), Failed> {
+    let (brain, mut core, _) = open(1 << 20).await?;
+    for (activity, no_work, busy) in [
+        (Activity::Working, false, true),
+        (Activity::Idle, false, false),
+        (Activity::Stuck, false, true),
+        (Activity::Stuck, true, false),
+    ] {
+        brain.report(activity, "", no_work, None).await?;
+        let W::Doing(doing) = core.sure.hear().await? else {
+            return Err("not what the brain is doing".into());
+        };
+        assert_eq!(doing.busy, busy, "{activity:?}, no work: {no_work}");
+    }
     Ok(())
 }

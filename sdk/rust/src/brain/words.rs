@@ -698,6 +698,8 @@ impl Brain {
         cause: Option<Cause>,
     ) -> Result<(), SessionError> {
         use core_wire::BrainActivity as Wire;
+        // The core takes a brain that is not busy for one with nothing to do.
+        let busy = activity != Activity::Idle && !no_work;
         let activity = match activity {
             Activity::Idle => Wire::Idle,
             Activity::Working => Wire::Working,
@@ -719,7 +721,7 @@ impl Brain {
             cause: cause.into(),
         };
         self.say(W::Doing(wire::Doing {
-            busy: !no_work,
+            busy,
             activity: shown.encode_to_vec(),
         }))
     }

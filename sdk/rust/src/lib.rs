@@ -15,5 +15,6 @@ pub mod link;
 pub mod moment;
 mod spoken;
 pub mod start;
+pub mod tunnel;
 
 pub use adam_sdk_old::{channel, pool, session};
