@@ -18,7 +18,7 @@ use adam_core_decide::{ActionId, Event as Happened, Input, InputWhat, Record};
 use adam_link::{Message as _, Why, report};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-use super::StoreError;
+use super::{StoreError, forget};
 
 /// The largest event kept without a spec that says another, in bytes of all together.
 const MAX_BYTES: u64 = 1 << 30;
@@ -169,6 +169,16 @@ fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
 /// The events of what happened to actions.
 pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), StoreError> {
     for one in all {
+        // It can come after its conversation was forgotten, and holds what was said or done in it.
+        let id = match one {
+            Happened::Sent { act, .. } => act.key.map(ActionId::from),
+            Happened::Ended { id, .. } | Happened::NotStarted { id, .. } => Some(*id),
+        };
+        if let Some(id) = id
+            && forget::is_forgotten(tx, id.origin)?
+        {
+            continue;
+        }
         match one {
             Happened::Sent {
                 by,
@@ -392,7 +402,12 @@ fn known(tx: &Transaction<'_>, unit: &str) -> Result<bool, StoreError> {
 }
 
 /// Writes one event and lets go of the oldest that are past what is kept. The newest is always kept.
-fn add(tx: &Transaction<'_>, source: &str, name: &str, data: Data) -> Result<(), StoreError> {
+pub(super) fn add(
+    tx: &Transaction<'_>,
+    source: &str,
+    name: &str,
+    data: Data,
+) -> Result<(), StoreError> {
     let ns = now_ns();
     let event = Event {
         source: source.to_owned(),

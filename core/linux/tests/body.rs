@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    CancelRequest, ConfigureRequest, ForgetRequest, GetStatusRequest, HaltRequest, Plugin,
+    AttachHaltsRequest, CancelRequest, ConfigureRequest, GetStatusRequest, HaltRequest, Plugin,
     ReadEventsRequest, ResumeRequest, SayRequest, Spec, Status, event::Data,
     read_events_response::Message as Read,
 };
@@ -112,7 +112,8 @@ async fn a_halt_holds_over_a_restart_until_it_is_resumed() {
 async fn what_is_not_done_yet_says_so() {
     let folder = tempfile::tempdir().unwrap();
     let (core, mut client) = Core::start(folder.path()).await;
-    let refused = client.forget(ForgetRequest::default()).await.unwrap_err();
+    let silent = tokio_stream::empty::<AttachHaltsRequest>();
+    let refused = client.attach_halts(silent).await.unwrap_err();
     assert_eq!(refused.code(), Code::Unimplemented);
     core.end().await;
 }

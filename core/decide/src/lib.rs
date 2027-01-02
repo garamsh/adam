@@ -38,7 +38,7 @@ pub use ends::End;
 pub use erase::Erasure;
 pub use joins::Joined;
 pub use kind::{Action, Kind, PackageError, Pieces};
-pub use memory::{Input, InputKey, InputWhat, Memory, NotTaken, State, Taken};
+pub use memory::{FORGOTTEN, Input, InputKey, InputWhat, Memory, NotTaken, State, Taken};
 pub use record::{ActionId, Opened, Record};
 
 use actions::Open;

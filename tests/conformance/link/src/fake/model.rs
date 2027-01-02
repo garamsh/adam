@@ -50,6 +50,8 @@ pub enum Trouble {
 struct State {
     troubles: VecDeque<Trouble>,
     requests: u32,
+    /// The bodies of the requests that told the model something.
+    told: Vec<Vec<u8>>,
 }
 
 /// A fake model that runs until it is dropped.
@@ -97,6 +99,14 @@ impl FakeModel {
     pub fn requests(&self) -> u32 {
         lock(&self.state).requests
     }
+
+    /// Whether a request for an answer after the first `after` of them held `text`.
+    pub fn told(&self, text: &str, after: u32) -> bool {
+        let state = lock(&self.state);
+        let after = usize::try_from(after).unwrap_or(usize::MAX);
+        let mut since = state.told.iter().skip(after);
+        since.any(|body| body.windows(text.len()).any(|at| at == text.as_bytes()))
+    }
 }
 
 impl Drop for FakeModel {
@@ -140,6 +150,7 @@ async fn serve(mut socket: TcpStream, key: &str, state: &Mutex<State>) -> io::Re
             let trouble = {
                 let mut state = lock(state);
                 state.requests += 1;
+                state.told.push(body.to_vec());
                 state.troubles.pop_front()
             };
             if trouble == Some(Trouble::Silence) {

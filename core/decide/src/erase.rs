@@ -82,7 +82,6 @@ impl Core {
         let mut units: BTreeSet<String> = open.clone().map(|(_, open)| open.unit.clone()).collect();
         let open: Vec<ActionId> = open.map(|(id, _)| *id).collect();
         units.extend(before.units.iter().cloned());
-        units.retain(|unit| self.units.contains_key(unit));
         let erasure = Erasure {
             part: part.to_string(),
             origin: before.origin(),
@@ -100,6 +99,20 @@ impl Core {
             self.settle_at(&kept.end.unit, kept.end.id);
         }
         Some(ticket)
+    }
+
+    /// The origin of the actions of a part and the number of its last input, where the core keeps anything of it.
+    /// What [`Core::forget`] takes out of use is named so.
+    #[must_use]
+    pub fn kept_of(&self, part: &str) -> Option<(u64, u64)> {
+        let known = self.memories.get(part)?;
+        Some((known.origin(), known.last_input()))
+    }
+
+    /// A way leads to the unit.
+    #[must_use]
+    pub fn is_reached(&self, unit: &str) -> bool {
+        self.units.get(unit).is_some_and(|unit| unit.at.is_some())
     }
 
     /// Units that may still keep something of actions of this part that are forgotten.

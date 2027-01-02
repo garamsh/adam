@@ -5,10 +5,12 @@
 //! an action may use, and one that only a halt and a stop may use. Until both are back, nothing new is taken.
 
 mod events;
+mod forget;
 mod memory;
 mod reserve;
 mod stop;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Opened, Record};
@@ -16,6 +18,7 @@ use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
 pub use events::{Found, Keep};
+pub use forget::{Asked, Forgetting};
 use reserve::Reserve;
 
 /// The layout of the tables. A store of another is not opened.
@@ -96,6 +99,17 @@ CREATE TABLE speech (
 );
 -- The units that may keep something of actions of a part.
 CREATE TABLE memory_unit (part TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (part, unit));
+-- Each call that forgot, with what of its conversation is left on this disk while `wiped` is not set:
+-- events up to `events_up_to`, and the keys of inputs up to `last_input`. `asked`: the brain as it was named.
+CREATE TABLE forgotten (
+    key TEXT PRIMARY KEY,
+    asked TEXT NOT NULL,
+    brain TEXT NOT NULL,
+    origin INTEGER NOT NULL,
+    last_input INTEGER NOT NULL,
+    events_up_to INTEGER NOT NULL,
+    wiped INTEGER NOT NULL
+);
 -- What is still to be erased of memories that are forgotten.
 CREATE TABLE erasure (
     origin INTEGER NOT NULL,
@@ -238,6 +252,10 @@ pub struct Store {
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
+    /// The calls that forget and are not on the disk yet, by the origin of what they forget.
+    expected: BTreeMap<u64, Forgetting>,
+    /// The last event that was read in deleting what a conversation left, by the key of the call.
+    emptied: BTreeMap<String, i64>,
 }
 
 impl Store {
@@ -266,6 +284,8 @@ impl Store {
         // Held for as long as the store is open, so that a second core cannot write it.
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        // What is deleted is written over, so that a conversation that is forgotten is not left in a free page.
+        db.pragma_update(None, "secure_delete", true)?;
         // Every commit waits until it is on the disk, past the drive's own cache on macOS.
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "fullfsync", true)?;
@@ -297,6 +317,8 @@ impl Store {
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), room.ends),
             for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
+            expected: BTreeMap::new(),
+            emptied: BTreeMap::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match store.take_room() {
@@ -331,10 +353,15 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
+        let expected = self.expected.clone();
+        let change = |tx: &Transaction<'_>| {
+            apply(tx, record)?;
+            forget::taken_out(tx, &expected, record)
+        };
         if !happened.is_empty() {
             let both = self.attempt(stop::RECORD_AND_EVENTS, &|tx| {
                 events::happened(tx, happened)?;
-                apply(tx, record)
+                change(tx)
             });
             if !matches!(both, Err(StoreError::Full)) {
                 return both.map(|()| true);
@@ -356,7 +383,6 @@ impl Store {
                 return both.map(|()| true);
             }
         }
-        let change = |tx: &Transaction<'_>| apply(tx, record);
         let mut done = self.attempt(stop::RECORD, &change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
