@@ -162,6 +162,8 @@ From the release after v0.2.0. A skill is a text that says how a piece of work i
 
 The model follows what these texts say, so `trusted` is for a folder that only you write: none that a `command_box` of the spec holds as writable, and none inside one. Without that line the bot is given none of them.
 
+A tool server that answers `list_skills` and `read_skill` can be the source in place of the folder. The settings are then `{server: {url: https://skills.example/mcp}}`, where `server` also takes `key`, `call_timeout_ms` and `retry_most_ms` as a connection to a tool server does, and its host is also in `box.hosts` of `guide`. Write `trusted` only for a server on which no bot writes skills.
+
 ## When it does not work
 
 A command says on its last line what is wrong. `adam run` shows the last line of a program of its own that ends, and starts it again until it stays.
