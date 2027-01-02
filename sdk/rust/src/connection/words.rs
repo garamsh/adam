@@ -1200,6 +1200,10 @@ impl Connection {
         for device in book.devices.values_mut() {
             device.epoch = 0;
         }
+        // What was told to stop for the loss may go on, and a stop of the core has to reach it.
+        for held in book.actions.values_mut() {
+            held.stopping = false;
+        }
         let dropped: Vec<u32> = (book.actions.values())
             .filter(|held| held.dropped)
             .map(|held| held.device)
