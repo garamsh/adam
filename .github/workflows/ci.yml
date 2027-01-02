@@ -180,6 +180,9 @@ jobs:
         include:
           - rows: restart_at_each_write
           - skip: restart_at_each_write
+          # The same with the sandbox of parts/sandbox, until it takes the place of the Go one (#226).
+          - sandbox: rust
+            skip: restart_at_each_write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -204,6 +207,7 @@ jobs:
           THREADS: 3
           ROWS: ${{ matrix.rows }}
           SKIP: ${{ matrix.skip }}
+          SANDBOX: ${{ matrix.sandbox }}
         run: make test-stability
 
   audit:
