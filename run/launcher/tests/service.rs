@@ -643,7 +643,8 @@ fn the_program_serves_until_its_parent_is_gone() {
     let mut launcher = std::process::Command::new("sh")
         .args([
             "-c",
-            r#"exec "$0" --dir "$1" --parent-fd 3 --key model=4 3<&0 4<"$2""#,
+            // 8 is a file that came along and was not named.
+            r#"exec "$0" --dir "$1" --parent-fd 3 --key model=4 3<&0 4<"$2" 8<"$2""#,
         ])
         .args([Path::new(program), &folder, &key])
         .stdin(std::process::Stdio::piped())
@@ -656,7 +657,11 @@ fn the_program_serves_until_its_parent_is_gone() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let core = connect(&socket);
-    let mut start = plugin("brain", "one", body.program("brain", "exec sleep 300"));
+    let mut start = plugin(
+        "brain",
+        "one",
+        body.program("brain", "ls /proc/self/fd; exec sleep 300"),
+    );
     start.key = "model".to_owned();
     let _sockets = start_over(&core, 4, start);
     let (id, started, _) = answer(&core);
@@ -664,6 +669,15 @@ fn the_program_serves_until_its_parent_is_gone() {
         matches!(started, wire::launcher_to_core::Message::PluginStarted(_)),
         "{id} {started:?}"
     );
+    // What the core sent, what the launcher was started with and what it opened itself: a plugin has
+    // its seven and no other. The last is the one that lists them.
+    let log = Layout::of(&folder).logs().join("brain.log");
+    while fs::read_to_string(&log).unwrap_or_default().lines().count() < 8 {
+        assert!(Instant::now() < until, "nothing is listed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let listed = fs::read_to_string(&log).expect("the log");
+    assert_eq!(listed, "0\n1\n2\n3\n4\n5\n6\n7\n");
     drop(launcher.stdin.take());
     let status = launcher.wait().expect("ended");
     assert!(status.success(), "{status}");
