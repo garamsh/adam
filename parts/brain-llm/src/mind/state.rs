@@ -305,7 +305,6 @@ impl State {
                 self.stuck = None;
                 self.stuck_cause = None;
                 // What a person says can change what the same call gives.
-                self.last_call.clear();
                 self.same = 0;
                 self.unanswered.push(number);
                 self.inbox.push(Block::Text(text));

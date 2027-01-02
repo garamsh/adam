@@ -47,6 +47,8 @@ struct World {
     written: Vec<Vec<u8>>,
     /// How often a text is refused for a halt.
     halted: u32,
+    /// Whether each input is given twice.
+    redelivers: bool,
     /// What happened, in order.
     order: Vec<&'static str>,
 }
@@ -81,6 +83,7 @@ impl World {
             written: Vec::new(),
             sleeping: Vec::new(),
             snapshot: None,
+            redelivers: false,
         }
     }
 
@@ -117,10 +120,12 @@ impl World {
         events.push_back(Event::CaughtUp);
         events.push_back(Event::Devices(devices.to_vec()));
         for (number, said) in &self.inputs {
-            events.push_back(Event::Input {
-                number: *number,
-                said: said.clone(),
-            });
+            for _ in 0..=u8::from(self.redelivers) {
+                events.push_back(Event::Input {
+                    number: *number,
+                    said: said.clone(),
+                });
+            }
         }
         let mut writes = 0;
         let mut taken = 0;
@@ -624,4 +629,13 @@ fn a_text_that_a_halt_refused_goes_out_after_it() {
     world.halted = 3;
     world.run(None).unwrap();
     assert_eq!(world.said, ["I ran it."]);
+}
+
+#[test]
+fn an_input_that_is_given_twice_is_heard_once() {
+    let mut world = World::new(|_| answer("done", &[], 1)).hears(1, "go");
+    world.redelivers = true;
+    world.run(None).unwrap();
+    let asked = format!("{:?}", world.asked.last().unwrap().turns);
+    assert_eq!(asked.matches("\"go\"").count(), 1, "{asked}");
 }
