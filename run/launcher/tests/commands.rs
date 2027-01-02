@@ -91,7 +91,6 @@ fn an_erased_conversation_leaves_nothing_and_takes_no_name() {
     let kept = settled(&commands, &at, &format!("{PREFIX}b"), b"b");
     let other = settled(&commands, &at, "other", b"o");
 
-    assert!(commands.mark_erased("short-").is_err());
     let running = commands.mark_erased(PREFIX).expect("marked");
     assert_eq!(running, std::slice::from_ref(&kept));
     let late = BoxName::new(&format!("{PREFIX}c"), 1).expect("a name");
@@ -127,8 +126,20 @@ fn a_file_that_a_crash_left_hides_no_box_and_goes() {
 #[test]
 fn only_the_beginning_of_a_conversation_s_keys_erases() {
     let (_folder, _at, commands) = body();
-    for prefix in ["", "abcdefghijkl", "abcd-fghijkl-", "abcdefghijk--"] {
+    for prefix in [
+        "",
+        "-",
+        "abcdefghijkl",
+        "abcd-fghijkl-",
+        "abcdefghijk--",
+        "0123456789abcdef0-",
+    ] {
         assert!(commands.mark_erased(prefix).is_err(), "{prefix:?}");
     }
-    assert!(commands.mark_erased(PREFIX).is_ok());
+    // The 12 characters of a key of the plugin contract, and the number of a core in hexadecimal.
+    for prefix in [PREFIX, "7-", "0123456789abcdef-"] {
+        assert!(commands.mark_erased(prefix).is_ok(), "{prefix:?}");
+        let late = BoxName::new(&format!("{prefix}1"), 1).expect("a name");
+        assert!(matches!(commands.take(&late), Err(CommandError::Exists)));
+    }
 }

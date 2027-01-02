@@ -429,6 +429,27 @@ impl Body {
     }
 
     /// The folder that the commands and the files are in, `/work` to the parts.
+    /// The files that the body and the launcher keep which hold `text`. Those that only root reads are not looked at.
+    pub fn holding(&self, text: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut folders = vec![self.folder.path().to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    folders.push(entry.path());
+                } else if kind.is_file()
+                    && fs::read(entry.path()).is_ok_and(|bytes| {
+                        bytes.windows(text.len()).any(|at| at == text.as_bytes())
+                    })
+                {
+                    found.push(entry.path());
+                }
+            }
+        }
+        found
+    }
+
     pub fn work(&self) -> &Path {
         self.work.path()
     }

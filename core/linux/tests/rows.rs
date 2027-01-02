@@ -16,6 +16,7 @@ use std::time::Duration;
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::core::v1beta1::Outcome;
 
+#[expect(dead_code, reason = "the rows look at no file that the body keeps")]
 mod harness;
 
 use harness::Body;
