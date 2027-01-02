@@ -512,7 +512,12 @@ impl Record {
 
 /// Makes the start mark from the file of its maker. It reports whether this call made it.
 pub(crate) fn make_mark(folder: BorrowedFd<'_>, from: &str, mark: &Mark) -> io::Result<bool> {
-    fill_at(folder, from, &serde_json::to_vec(mark)?)?;
+    let mark = match mark {
+        Mark::Start => Mark::Start,
+        Mark::Refused(cause, reason) => Mark::Refused(*cause, shortened(reason)),
+        Mark::Settled(cause, reason) => Mark::Settled(*cause, shortened(reason)),
+    };
+    fill_at(folder, from, &serde_json::to_vec(&mark)?)?;
     match rustix::fs::linkat(folder, from, folder, START_MARK, AtFlags::empty()) {
         Ok(()) => {
             rustix::fs::fsync(folder)?;
@@ -537,6 +542,14 @@ pub(crate) fn hold_alive(folder: BorrowedFd<'_>) -> io::Result<File> {
 
 /// Writes the end, whole or not at all.
 pub(crate) fn write_end(folder: BorrowedFd<'_>, ending: &Ending) -> io::Result<()> {
+    let ending = match ending {
+        Ending::NotStarted { cause, reason, why } => &Ending::NotStarted {
+            cause: *cause,
+            reason: shortened(reason),
+            why: shortened(why),
+        },
+        Ending::Ran { .. } => ending,
+    };
     fill_at(folder, END_ROOM, &serde_json::to_vec(ending)?)?;
     rustix::fs::renameat(folder, END_ROOM, folder, END)?;
     Ok(rustix::fs::fsync(folder)?)
@@ -570,4 +583,46 @@ fn write_room(file: &File, content: &[u8]) -> io::Result<()> {
 pub(crate) fn shortened(sentence: &str) -> String {
     const MOST: usize = 500;
     sentence[..sentence.floor_char_boundary(MOST)].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::os::fd::AsFd as _;
+
+    use super::{Cause, Ending, Mark, Record, SUPERVISOR_MARK, Status, make_mark, write_end};
+
+    #[test]
+    fn a_long_reason_of_a_supervisor_is_shortened_and_written()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        // Each byte of it takes six when it is written.
+        let long = "\u{1}".repeat(5000);
+
+        let refused = Record::make(folder.path().join("refused"))?;
+        let opened = File::open(refused.path())?;
+        let mark = Mark::Refused(Cause::Other, long.clone());
+        assert!(make_mark(opened.as_fd(), SUPERVISOR_MARK, &mark)?);
+        let Status::NotStarted { reason, .. } = refused.state()?.status else {
+            return Err("the mark says that nothing started".into());
+        };
+        assert_eq!(reason.len(), 500);
+
+        let ended = Record::make(folder.path().join("ended"))?;
+        let opened = File::open(ended.path())?;
+        assert!(make_mark(opened.as_fd(), SUPERVISOR_MARK, &Mark::Start)?);
+        write_end(
+            opened.as_fd(),
+            &Ending::NotStarted {
+                cause: Cause::Other,
+                reason: long.clone(),
+                why: String::new(),
+            },
+        )?;
+        let Status::NotStarted { reason, .. } = ended.state()?.status else {
+            return Err("the end says that nothing started".into());
+        };
+        assert_eq!(reason.len(), 500);
+        Ok(())
+    }
 }

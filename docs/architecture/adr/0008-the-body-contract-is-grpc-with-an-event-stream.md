@@ -1,6 +1,6 @@
 # ADR 0008: The Body contract is gRPC with an event stream
 
-> Status: accepted
+> Status: accepted; on a small board its messages go over a Unix socket without gRPC ([ADR 0032](0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md))
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
