@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-**Not all of this is in the core that ships.** `core/linux` does not yet answer `Attach`, `AttachHalts` or `Forget`, and a spec of it has no `routes`, roles or `host_connections` ([the spec as a file](#the-spec-as-a-file)). The text below on those says what v0.1.0 does. This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), the SDKs' side of a host that [attaches devices](#attaching-a-device), and the fake core in `tests/conformance` are built.
+**Not all of this is in the core that ships.** `core/linux` does not yet answer `Attach`, `AttachHalts` or `Forget`, and a spec of it has no `routes`, roles or `host_connections` ([the spec as a file](#the-spec-as-a-file)). The text below on those says what v0.1.0 does. This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, and `core/linux`, which serves it on a PC's socket (not over a network), are built.
 
 ## Current decisions
 

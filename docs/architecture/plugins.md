@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-**This describes v0.1.0.** From v0.2.0 on the parts speak [the Link contract](link.md), and the launcher below starts them. This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `old/sdk` for Rust and in `sdk/go`, the core's side of starting, watching and halting a plugin, in `old/core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
+**This describes v0.1.0.** From v0.2.0 on the parts speak [the Link contract](link.md), and the launcher below starts them. This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 
@@ -219,7 +219,7 @@ The rule: what every event passes, and a connection that itself handles a stream
 | Rules checker | Rust | on the path of every checked action |
 | Brain plugins for LLM APIs, realtime APIs, Claude Code and Codex; the tool server connection; MCP and A2A edges | Go | they wait on the network, and libraries exist in Go |
 | Launcher, PC sandbox, approval checker, command line | Go | they start processes, pass text on or ask a person, and garam's PC sandbox to start from is in Go |
-| Plugin SDKs | Rust and Go; Python later | each has its own small transport and receiver's check, and one file of cases (`sdk/go/receive/testdata/cases.json`) holds the checks to the same decisions. A Go binding to the Rust code would make every Go plugin need a Rust build and a C linker, for a frame reader and a check. Python because control and speech models live there |
+| Plugin SDKs | Rust; Python later | [`sdk/rust`](../../sdk/rust) speaks the Link contract, with its own transport. Python because control and speech models live there |
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
@@ -231,7 +231,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 - **What is not a part's to read is closed**: the name of an action, what a decision was made from, and a time within one session.
 - **The messages of the kind `command`.** Those of `files`, `tools` and `text` are not yet types of the SDK, and neither are a checker's.
 
-An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone, and so is the connection to a MICA computer in [`parts/mica`](../../parts/mica), which will take the place of `adam-mica`. `adam-mica`, in [`old/mica`](../../old/mica), and `adam-arm` are still written with the session of [`old/sdk`](../../old/sdk), in the contract that it speaks.
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone, and so is the connection to a MICA computer in [`parts/mica`](../../parts/mica).
 
 ## Rationale
 

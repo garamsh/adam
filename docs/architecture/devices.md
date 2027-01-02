@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-**This describes v0.1.0.** From v0.2.0 on the packages start the core that speaks [the Link contract](link.md), which replaces what is said here about the plugin contract. This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. [The Link contract](link.md) replaces the one by which a device is registered here. Built so far is the receiver's check, in `old/sdk` for Rust and in `sdk/go`.
+**This describes v0.1.0.** From v0.2.0 on the packages start the core that speaks [the Link contract](link.md), which replaces what is said here about the plugin contract. This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. [The Link contract](link.md) replaces the one by which a device is registered here. The programs and SDKs that spoke that one are no longer in the tree.
 
 ## Current decisions
 
@@ -73,7 +73,7 @@ A computer's screen is three devices: a `monitor`, and a `pointer` and a `keyboa
 - **A person who uses the computer has the devices at once.** What the brain held goes up, what runs ends, and every action is refused until the person lets go. The state of the pointer and of the keyboard says so.
 - Halt and neutral let all buttons and keys go. The pictures go on.
 
-No connection has these kinds yet. The fake screen of `tests/conformance` passes their suites. [ADR 0026](adr/0026-a-picture-stays-in-shared-memory-and-is-lent-to-one-reader-at-a-time-by-the-core.md) says where they differ from MICA's devices.
+No connection has these kinds yet. [ADR 0026](adr/0026-a-picture-stays-in-shared-memory-and-is-lent-to-one-reader-at-a-time-by-the-core.md) says where they differ from MICA's devices.
 
 #### Sight
 
