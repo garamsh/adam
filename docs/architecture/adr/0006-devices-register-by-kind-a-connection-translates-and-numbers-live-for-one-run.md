@@ -1,6 +1,6 @@
 # ADR 0006: Devices register by kind, a connection translates, and numbers live for one run
 
-> Status: accepted
+> Status: accepted; one device can be registered anew alone, and what a thing remembers is named by a mark of the core ([ADR 0032](0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md))
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

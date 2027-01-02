@@ -1,6 +1,6 @@
 # ADR 0003: One brain holds a device
 
-> Status: accepted
+> Status: accepted; `propose` is replaced and the holder is found by what a part uses ([ADR 0031](0031-the-core-knows-no-kind-and-a-part-says-only-what-it-gives-and-what-it-uses.md))
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

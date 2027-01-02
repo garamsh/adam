@@ -23,6 +23,7 @@ T is a target and M is measured. The targets hold on one machine with the PC oth
 - A route with a checker adds one more plugin in and out, about the same again as the core loop (expected, not measured).
 - The targets of the core loop and of the whole path hold for actions that need no intent. One that needs it takes about 4 ms more. Whether a click can do without is looked at when the whole path is measured in [step 9](order.md#the-steps).
 - A model's own thinking comes on top and is far larger.
+- How often a value may pass the core to something that moves is said in [moving.md](moving.md#who-does-what).
 - The whole path is also not measured over a network, and no target is set there.
 - The targets and numbers inside a computer (pixel change, click, redraw, first frame after a wake) are [MICA's](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
