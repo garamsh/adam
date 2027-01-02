@@ -2,7 +2,7 @@
 
 What a person who uses v0.1.0 has to do for the next version, v0.2.0: a host, who makes a part and who runs a body.
 
-v0.2.0 is not released, and its body does not run yet: the core does not speak [the Link contract](../architecture/link.md) that its parts speak. Until then the [guides](run.md) and what runs are those of v0.1.
+v0.2.0 is not released, and its body does not do all that a body of v0.1 does yet. Until it is released, the [guides](run.md) are those of v0.1.
 
 ## For everyone
 
@@ -12,7 +12,8 @@ v0.2.0 is not released, and its body does not run yet: the core does not speak [
 
 ## For a host
 
-- [The Body contract](../architecture/body-contract.md) stays.
+- [The Body contract](../architecture/body-contract.md) stays. The new core does not do all of it yet: `Forget` and `Attach` answer `UNIMPLEMENTED`, and `GetStatus` names no units and no plugins.
+- There is no `Said` yet. It will come for what a brain says through the part that `host.from` names, and no such part is released.
 - The messages of the common kinds, which its events carry, have a new version:
 
 | Kind | v0.1 | v0.2 |
@@ -34,6 +35,17 @@ v0.2.0 is not released, and its body does not run yet: the core does not speak [
 
 ## For who runs a body
 
-- Begin a new body, as above. The guide for it comes with the release.
-- The text brain of v0.2 takes `instructions`, `models` and `limits` in its settings, under the names that they have today, and refuses a setting whose name it does not know.
+- Begin a new body, as above, in a new folder. The new core does not know the folder of a v0.1 body: it starts an empty one there without saying so. The guide for a new body comes with the release.
+- The spec has a new form, and the old one is refused with a sentence that says what to write:
+
+| v0.1 | v0.2 |
+|---|---|
+| `routes` | `uses` of the part that uses another, and `host.to` for the part that the host talks with |
+| `trusted_sources` of a route from the host | `host.trusted_sources` |
+| `brain: {key, settings}` | `remembers`, `key` and `settings` on the plugin itself |
+| `connection: {...}` | its fields on the plugin itself |
+| `seats` | the part itself, under `uses` and in `host.to` |
+| `host_connections`, `memory`, a `checker` | not in this version |
+
+- The text brain of v0.2 takes `instructions`, `models`, `limits`, `results_folder` and `base_url` in its settings, and refuses a setting whose name it does not know. Write each name with underscores, as in `window_tokens` and `max_cost_microusd`, and each number as a number: the forms `windowTokens` and `"200000"`, which v0.1 also took, are refused.
 - A tool of a tool server is named by the part's name in the spec and the tool's name. In v0.1 the name that the server says of itself comes first, so instructions that name a tool may need the new name.
