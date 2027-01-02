@@ -535,7 +535,7 @@ impl Core {
     async fn ask(&mut self, name: &str) -> Test {
         self.say(W::Ask(link::Ask {
             key: Some(key(name)?),
-            retry: 1,
+            retry: 0,
             device: COMMAND,
             from: 0,
         }))
@@ -566,7 +566,7 @@ impl Core {
             device: COMMAND,
             r#type: action,
             key: Some(key(name)?),
-            retry: 1,
+            retry: 0,
             arguments,
             epoch: self.kept.epoch.load(Ordering::SeqCst),
             ..link::Act::default()
@@ -577,7 +577,7 @@ impl Core {
     async fn cancel(&mut self, name: &str) -> Test {
         let one = link::StopOne {
             key: Some(key(name)?),
-            retry: 1,
+            retry: 0,
         };
         let epoch = self.kept.epoch.load(Ordering::SeqCst);
         self.stop_word(epoch, link::stop::What::One(one)).await
