@@ -9,6 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use adam_contract::body::v1beta1 as body;
 use adam_contract::command::v1beta1 as command_module;
 use adam_contract::core::v1beta1 as core_wire;
+use adam_contract::files::v1beta1 as files_v1beta1;
 use adam_contract::text::v1beta1 as text;
 use adam_link as wire;
 use adam_link::word::Word as W;
@@ -27,11 +28,15 @@ use crate::connection::words::{
 use crate::device::{Device, Limits, Observation, Seen, State, Use};
 use crate::end::{End, Outcome, Why};
 use crate::key::Key;
+use crate::kinds::files;
 use crate::moment::Moment;
 use crate::session::SessionError;
 
 /// Most inputs and most keys that one write names.
 const MOST_NAMED: usize = 256;
+
+/// Most bytes of one read of a file, as the kind `files` has it.
+const MOST_READ: usize = 8 << 20;
 
 /// A device as the core has said it so far.
 #[derive(Debug)]
@@ -74,6 +79,8 @@ pub(super) struct Brain {
     next_action: AtomicU64,
     /// The kind of the device of each action sent in this session.
     sent: Mutex<HashMap<Id, Arc<Family>>>,
+    /// The reads of files whose content comes.
+    reads: Mutex<HashMap<Id, Reading>>,
     flow: Mutex<Flow>,
 }
 
@@ -150,6 +157,7 @@ impl Brain {
             events: HashMap::new(),
             next_action: AtomicU64::new(0),
             sent: Mutex::new(HashMap::new()),
+            reads: Mutex::new(HashMap::new()),
             flow: Mutex::new(Flow::new(if takes { core.room as usize } else { 0 })),
         })
     }
@@ -223,15 +231,23 @@ impl Brain {
             W::Kept(kept) => self.kept(&kept),
             W::Report(report) => {
                 if let (Some(name), Some(what)) = (report.key, report.what) {
-                    if matches!(
-                        what,
-                        wire::report::What::Ended(_) | wire::report::What::NotStarted(_)
-                    ) {
-                        locked(&self.sent).remove(&(name.origin, name.number));
+                    let id = (name.origin, name.number);
+                    let mut news = news(what);
+                    if matches!(news, News::Ended(_) | News::NotStarted { .. }) {
+                        locked(&self.sent).remove(&id);
+                        // What was still to be given to it goes nowhere.
+                        let mut flow = locked(&self.flow);
+                        flow.forget(|other| other == id);
+                        flow.pump(&self.out)?;
+                        if let Some(reading) = locked(&self.reads).remove(&id)
+                            && let News::Ended(end) = &mut news
+                        {
+                            reading.end(end);
+                        }
                     }
                     self.waiting.push_back(Told::Action {
-                        key: key((name.origin, name.number))?,
-                        news: news(what),
+                        key: key(id)?,
+                        news,
                     });
                 }
             }
@@ -453,6 +469,17 @@ impl Brain {
             count => u64::from(count),
         };
         let next_offset = piece.position.saturating_add(count);
+        // It is the brain's now.
+        self.out.queue(W::Reached(wire::Reached {
+            key: Some(name),
+            retry: piece.retry,
+            position: next_offset,
+        }))?;
+        // The content of a file is given whole, with the end of the read.
+        if let Some(reading) = locked(&self.reads).get_mut(&id) {
+            reading.add(piece.position, &piece.data);
+            return Ok(());
+        }
         // Of an action that was sent before a new start the kind is not known here; of the common
         // kinds only a command gives pieces.
         let command = match locked(&self.sent).get(&id) {
@@ -467,12 +494,6 @@ impl Brain {
         } else {
             data
         };
-        // It is the brain's now.
-        self.out.queue(W::Reached(wire::Reached {
-            key: Some(name),
-            retry: piece.retry,
-            position: next_offset,
-        }))?;
         self.waiting.push_back(Told::Action {
             key: key(id)?,
             news: News::Output {
@@ -527,17 +548,47 @@ impl Brain {
         ))?;
         let valid_us = u64::try_from(request.valid_for.as_micros()).unwrap_or(u64::MAX);
         let name = self.taken(&request.key)?;
-        locked(&self.sent).insert((name.origin, name.number), Arc::clone(family));
+        let id = (name.origin, name.number);
+        let mut arguments = Vec::from(request.arguments);
+        let mut content = None;
+        if family.name == adam_kinds::files::KIND.name {
+            if request.action == files::WRITE {
+                let (said, bytes) = without_content(&arguments)?;
+                if locked(&self.flow).room == 0 {
+                    return Err(SessionError::Misuse("the core takes no pieces"));
+                }
+                arguments = said;
+                content = Some(bytes);
+            } else if request.action == files::READ {
+                locked(&self.reads).insert(id, Reading::default());
+            }
+        }
+        locked(&self.sent).insert(id, Arc::clone(family));
         self.say(W::Act(wire::Act {
             device: number,
             r#type: action,
             key: Some(name),
-            arguments: request.arguments.into(),
+            arguments,
             seen_us: request.seen.map_or(0, Seen::sequence),
             epoch: u32::try_from(request.epoch).unwrap_or(u32::MAX),
             start_before_us: self.now_us().saturating_add(valid_us),
             ..wire::Act::default()
-        }))
+        }))?;
+        let Some(content) = content else {
+            return Ok(());
+        };
+        let count = u32::try_from(content.len())
+            .map_err(|_| SessionError::Misuse("a file too large to write"))?;
+        let piece = wire::Piece {
+            key: Some(name),
+            count,
+            data: content.into(),
+            last: true,
+            ..wire::Piece::default()
+        };
+        let mut flow = locked(&self.flow);
+        flow.add(id, piece, self.max_word)?;
+        flow.pump(&self.out)
     }
 
     pub(super) fn cancel(&self, key: &Key) -> Result<(), SessionError> {
@@ -679,6 +730,69 @@ impl Brain {
         // An error says that the core is gone, and so that nobody waits for the word.
         if let Ok(wait) = self.out.queue(W::Bye(bye)) {
             let _ = timeout(Duration::from_secs(1), written(wait)).await;
+        }
+    }
+}
+
+/// The arguments of a `write` as the Link contract has them, and the content, which it takes in
+/// pieces.
+fn without_content(arguments: &[u8]) -> Result<(Vec<u8>, Bytes), SessionError> {
+    let write = files_v1beta1::Write::decode(arguments)
+        .map_err(|_| SessionError::Misuse("arguments that are no write"))?;
+    let from = write.from.map(|from| match from {
+        files_v1beta1::write::From::Digest(digest) => {
+            adam_kinds::files::write::From::Digest(digest.into())
+        }
+        files_v1beta1::write::From::Absent(absent) => {
+            adam_kinds::files::write::From::Absent(absent)
+        }
+    });
+    let without = adam_kinds::files::Write {
+        path: write.path,
+        from,
+        to: write.to.into(),
+    };
+    Ok((without.encode_to_vec(), write.content))
+}
+
+/// What came of the content of a file that is read.
+#[derive(Debug, Default)]
+struct Reading {
+    content: Vec<u8>,
+    /// A piece did not come, or there is more than a read holds.
+    broken: bool,
+}
+
+impl Reading {
+    fn add(&mut self, position: u64, data: &[u8]) {
+        let fits = self.content.len() + data.len() <= MOST_READ;
+        if position == self.content.len() as u64 && fits {
+            self.content.extend_from_slice(data);
+        } else {
+            self.broken = true;
+        }
+    }
+
+    /// Makes the end of the read into one that holds the content.
+    fn end(self, end: &mut End) {
+        if end.outcome != Outcome::Done {
+            return;
+        }
+        let read = adam_kinds::files::ReadEnd::decode(end.detail.as_ref());
+        match read {
+            Ok(read) if !self.broken => {
+                let whole = files::Content {
+                    content: self.content.into(),
+                    digest: read.digest.into(),
+                    size: read.size,
+                };
+                end.detail = whole.encode();
+            }
+            _ => {
+                end.outcome = Outcome::Failed;
+                "the content of the file did not come whole".clone_into(&mut end.text);
+                end.detail = Bytes::new();
+            }
         }
     }
 }
