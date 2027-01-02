@@ -184,6 +184,7 @@ pub(super) fn intent<N: Names>(
         action: action.to_owned(),
         args: args.to_vec(),
         writes,
+        stopped: false,
     })
 }
 
@@ -208,6 +209,7 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         action: text::SAY.to_owned(),
         args: say.encode().to_vec(),
         writes: None,
+        stopped: false,
     })
 }
 

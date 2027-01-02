@@ -170,6 +170,7 @@ impl World {
                     Effect::Look(key) => {
                         let news = self.done.get(&key).cloned().unwrap_or(News::NotStarted {
                             unexplained: true,
+                            again: false,
                             text: String::new(),
                         });
                         events.push_back(Event::Acted { key, news });

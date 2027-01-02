@@ -7,6 +7,7 @@
 mod state;
 mod tools;
 
+use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -69,6 +70,11 @@ pub enum Said {
         /// The words.
         text: String,
     },
+    /// An action that ended uncertain turns out to run.
+    Runs {
+        /// Its key.
+        key: String,
+    },
     /// The task is to stop.
     Stop {
         /// Why.
@@ -85,6 +91,8 @@ pub enum News {
         unexplained: bool,
         /// Why, in words.
         text: String,
+        /// It was sent in an epoch that is over, so it is sent again.
+        again: bool,
     },
     /// It ended.
     Ended {
@@ -243,8 +251,11 @@ pub struct Mind<N> {
     marked: bool,
     retries: Retries,
     failing_since: Option<Duration>,
-    activity: Activity,
+    /// What was reported last. Nothing after a start.
+    activity: Option<Activity>,
     no_work: bool,
+    /// The numbers of the inputs that were taken since the start.
+    taken: BTreeSet<u64>,
 }
 
 impl<N: Names> Mind<N> {
@@ -266,8 +277,9 @@ impl<N: Names> Mind<N> {
             marked: false,
             retries: Retries::default(),
             failing_since: None,
-            activity: Activity::Idle,
+            activity: None,
             no_work: false,
+            taken: BTreeSet::new(),
         }
     }
 
@@ -299,6 +311,14 @@ impl<N: Names> Mind<N> {
             Event::CaughtUp => {
                 self.caught_up = true;
                 self.resumed = self.state.intent.is_some();
+                if let Some(intent) = &self.state.intent
+                    && intent.stopped
+                {
+                    out.push(Effect::Cancel(intent.key.clone()));
+                }
+                if self.busy() {
+                    self.report(Activity::Working, "", None, &mut out);
+                }
             }
             Event::Devices(devices) => self.devices = Some(devices),
             Event::Input { number, said } => self.input(number, said, &mut out),
@@ -308,7 +328,7 @@ impl<N: Names> Mind<N> {
                     self.writing = false;
                     self.waiting = true;
                     self.report(Activity::WaitingForDisk, "no room to write", None, &mut out);
-                    out.push(Effect::Wait(Duration::from_secs(5)));
+                    out.push(Effect::Wait(Duration::from_millis(500)));
                 }
             }
             Event::Answered {
@@ -340,6 +360,10 @@ impl<N: Names> Mind<N> {
     }
 
     fn input(&mut self, number: u64, said: Said, out: &mut Vec<Effect>) {
+        // The core can give an input again before it saw the record that holds it.
+        if !self.taken.insert(number) {
+            return;
+        }
         // Busy is said before the input is written down.
         if matches!(said, Said::Words { .. }) && self.caught_up {
             self.report(Activity::Working, "", None, out);
@@ -356,6 +380,16 @@ impl<N: Names> Mind<N> {
                     format!("From {source}, who is not trusted:\n{text}")
                 };
                 Record::Heard { number, text }
+            }
+            Said::Runs { key } => {
+                // After a stop nothing of the task may go on.
+                if self.state.unsure.get(&key) == Some(&true) {
+                    out.push(Effect::Cancel(key));
+                    Record::Noted
+                } else {
+                    let text = format!("The action {key}, whose end was uncertain, runs.");
+                    Record::Heard { number, text }
+                }
             }
             Said::Stop { reason } => {
                 if std::mem::take(&mut self.asking) {
@@ -395,7 +429,7 @@ impl<N: Names> Mind<N> {
             self.resumed = false;
         }
         self.state.apply(number, pending.record);
-        if self.activity == Activity::WaitingForDisk {
+        if self.activity == Some(Activity::WaitingForDisk) {
             self.report(Activity::Working, "", None, out);
         }
     }
@@ -416,7 +450,7 @@ impl<N: Names> Mind<N> {
             Ok(reply) => {
                 self.retries = Retries::default();
                 self.failing_since = None;
-                if self.activity == Activity::WaitingForModel {
+                if self.activity == Some(Activity::WaitingForModel) {
                     self.report(Activity::Working, "", None, out);
                 }
                 let heard = self.state.inbox.len();
@@ -428,7 +462,8 @@ impl<N: Names> Mind<N> {
         };
         if let Some(wait) = self.retries.failed(failure.kind, jitter) {
             let since = *self.failing_since.get_or_insert(now);
-            if now.saturating_sub(since) >= QUIET_WAIT && self.activity != Activity::WaitingForModel
+            if now.saturating_sub(since) >= QUIET_WAIT
+                && self.activity != Some(Activity::WaitingForModel)
             {
                 let message = format!("waiting for the model: {}", failure.reason);
                 self.report(
@@ -466,19 +501,20 @@ impl<N: Names> Mind<N> {
             return;
         };
         // A result that is already waiting to be written takes no second one.
-        if intent.key != key || !self.queue.is_empty() {
+        let written = |p: &Pending| matches!(p.record, Record::Result { .. } | Record::Said);
+        if intent.key != key || self.queue.iter().any(written) {
             return;
         }
-        if self.resumed
-            && matches!(
-                news,
-                News::NotStarted {
-                    unexplained: true,
-                    ..
-                }
-            )
-        {
-            // The core never got it, so it is sent now, under the same key.
+        // The core never got it, or the epoch it was sent in is over: it goes out under the same
+        // key, unless a stop came after it.
+        let resend = match &news {
+            News::NotStarted {
+                unexplained, again, ..
+            } => *again || (self.resumed && *unexplained),
+            News::Ended { .. } => false,
+        };
+        let stop = |p: &Pending| matches!(p.record, Record::Stop { .. });
+        if resend && !intent.stopped && !self.queue.iter().any(stop) {
             self.resumed = false;
             out.push(Effect::Send(intent));
             return;
@@ -486,12 +522,21 @@ impl<N: Names> Mind<N> {
         let record = match intent.call {
             None => Record::Said,
             Some(call) => {
+                let unsure = matches!(
+                    news,
+                    News::Ended {
+                        outcome: Outcome::Unknown,
+                        ..
+                    }
+                )
+                .then(|| intent.key.clone());
                 let (text, failed, seen) = tools::result(&intent, news);
                 Record::Result {
                     call,
                     text,
                     failed,
                     seen,
+                    unsure,
                 }
             }
         };
@@ -544,10 +589,10 @@ impl<N: Names> Mind<N> {
         out: &mut Vec<Effect>,
     ) {
         let no_work = activity == Activity::Stuck && !self.busy();
-        if (self.activity, self.no_work) == (activity, no_work) {
+        if (self.activity, self.no_work) == (Some(activity), no_work) {
             return;
         }
-        (self.activity, self.no_work) = (activity, no_work);
+        (self.activity, self.no_work) = (Some(activity), no_work);
         out.push(Effect::Report {
             activity,
             message: message.to_owned(),
@@ -622,6 +667,7 @@ impl<N: Names> Mind<N> {
                         text,
                         failed: true,
                         seen: None,
+                        unsure: None,
                     },
                 };
                 self.write(record);
@@ -648,7 +694,7 @@ impl<N: Names> Mind<N> {
                     self.marked = true;
                     self.write(Record::Asking);
                 } else {
-                    if !matches!(self.activity, Activity::WaitingForModel) {
+                    if !matches!(self.activity, Some(Activity::WaitingForModel)) {
                         self.report(Activity::Working, "", None, out);
                     }
                     self.asking = true;

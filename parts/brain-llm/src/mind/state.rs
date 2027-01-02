@@ -32,11 +32,15 @@ pub struct Intent {
     pub args: Vec<u8>,
     /// The file it writes and the digest it has then.
     pub writes: Option<(String, [u8; 32])>,
+    /// A stop came after it.
+    pub stopped: bool,
 }
 
 /// One change of what the brain remembers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Record {
+    /// An input that asks nothing of the model.
+    Noted,
     /// An input with words.
     Heard {
         /// Its number.
@@ -75,6 +79,8 @@ pub enum Record {
         failed: bool,
         /// A file that was read or written, with its digest.
         seen: Option<(String, [u8; 32])>,
+        /// The key of the action, when its end was uncertain.
+        unsure: Option<String>,
     },
     /// The text that was due is said, or will never be.
     Said,
@@ -209,6 +215,8 @@ pub struct State {
     pub stuck: Option<String>,
     /// The cause of that, where the model's API is the reason.
     pub stuck_cause: Option<Why>,
+    /// The keys of the actions that ended uncertain, and whether a stop came after.
+    pub unsure: BTreeMap<String, bool>,
 }
 
 impl State {
@@ -239,8 +247,12 @@ impl State {
                 text,
                 failed,
                 seen,
+                unsure,
             } => {
                 self.files.extend(seen);
+                if let Some(key) = unsure {
+                    self.unsure.insert(key, false);
+                }
                 if self.intent.as_ref().is_some_and(|i| i.call == Some(call)) {
                     self.intent = None;
                 }
@@ -254,6 +266,7 @@ impl State {
                 }
                 self.count(number, made);
             }
+            Record::Noted => {}
             Record::Said => {
                 self.intent = None;
                 self.say = None;
@@ -276,6 +289,10 @@ impl State {
                     }
                 }
                 self.stopped = true;
+                if let Some(intent) = &mut self.intent {
+                    intent.stopped = true;
+                }
+                self.unsure.values_mut().for_each(|stopped| *stopped = true);
                 self.stuck_cause = cause.filter(|_| stuck.is_some());
                 self.stuck = stuck;
                 self.asked = 0;

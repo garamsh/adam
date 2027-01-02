@@ -107,8 +107,13 @@ pub async fn serve(
         uses.push(used);
     }
     let mut brain = Brain::open(link, program, uses).await?;
-    let Told::Start { keys, next_record } = brain.next().await? else {
-        return Err(SessionError::Broken("no start of the brain").into());
+    // A halt comes before all else, also before the start.
+    let (keys, next_record) = loop {
+        match brain.next().await? {
+            Told::Start { keys, next_record } => break (keys, next_record),
+            Told::Halt => {}
+            _ => return Err(SessionError::Broken("no start of the brain").into()),
+        }
     };
     let mut work = Work {
         mind: Mind::new(config, Named(keys)),
@@ -229,6 +234,12 @@ impl Work {
                     Inputted::Halted { by, reason } => Said::Stop {
                         reason: format!("the body was halted by {by}: {reason}"),
                     },
+                    Inputted::Late {
+                        key,
+                        news: Told_::Running { .. },
+                    } => Said::Runs {
+                        key: key.to_string(),
+                    },
                     Inputted::Late { key, .. } => Said::Words {
                         source: "the body".to_owned(),
                         trusted: false,
@@ -244,6 +255,7 @@ impl Work {
                 let news = match news {
                     Told_::NotStarted { why, text } => News::NotStarted {
                         unexplained: why == Why::Unspecified,
+                        again: why == Why::OldEpoch,
                         text,
                     },
                     Told_::Ended(end) => News::Ended {
@@ -310,6 +322,7 @@ impl Work {
                         key: intent.key,
                         news: News::NotStarted {
                             unexplained: false,
+                            again: false,
                             text: "the device is gone".to_owned(),
                         },
                     }));
