@@ -212,6 +212,8 @@ message SandboxToLauncher {
     ListBoxes list_boxes = 7;
     // Delete all of these commands now.
     EraseBoxes erase_boxes = 8;
+    // Keep the mark of the memory of commands.
+    KeepMark keep_mark = 9;
   }
 }
 
@@ -236,6 +238,8 @@ message LauncherToSandbox {
     BoxListing box_listing = 8;
     // Nothing is left of them.
     BoxesErased boxes_erased = 9;
+    // The mark is kept.
+    MarkKept mark_kept = 10;
   }
 }
 
@@ -256,6 +260,9 @@ message Unit {
   // always names them all, and `folder` is one of them. A connection that gets none, or none that is
   // `folder`, does not register. `outputs` is not among them.
   repeated UnitFolder folders = 4;
+  // The mark of the last KeepMark, for as long as the disk holds the boxes' names. 0 when none is
+  // kept.
+  fixed64 memory_mark = 5;
 }
 
 // A folder that a unit's boxes hold, as they see it. A `files` action that ends outside all of them,
@@ -433,6 +440,17 @@ message BoxesErased {
   // Of the EraseBoxes.
   string key_prefix = 1;
 }
+
+// Sandbox: keep this mark with what is known of the boxes, in place of the one before. The core makes
+// it for the memory of the commands (docs/architecture/link.md), and the launcher does not read it.
+// Answered by MarkKept.
+message KeepMark {
+  // The mark. 0: none.
+  fixed64 mark = 1;
+}
+
+// Launcher: the mark is on its disk.
+message MarkKept {}
 
 // Sandbox, after a restart of either side. Answered by BoxListing.
 message ListBoxes {}

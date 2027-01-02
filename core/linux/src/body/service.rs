@@ -23,6 +23,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::listen::{self, Busy};
 use super::spec;
+use super::unknown::Unknown;
 use crate::store::{Found, Keep};
 use crate::way::{Refused, Remote};
 
@@ -60,6 +61,7 @@ pub async fn serve(socket: &Path, remote: Remote, run: u64) -> io::Result<()> {
         streams: Arc::new(Semaphore::new(STREAMS)),
     };
     Server::builder()
+        .layer(Unknown::default())
         .add_service(BodyServiceServer::new(service).max_decoding_message_size(MOST_REQUEST))
         .serve_with_incoming(incoming)
         .await
@@ -134,6 +136,7 @@ async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
         halt: Some(halt),
         idle,
         last_event: *remote.last_event().borrow(),
+        launcher_answers: remote.launcher_answers(),
         ..BodyStatus::default()
     })
 }

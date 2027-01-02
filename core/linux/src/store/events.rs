@@ -259,6 +259,13 @@ pub(super) fn says(tx: &Connection, event: &Happened, id: ActionId) -> Result<bo
     Ok(is_it && r#type == "say" && unit.split('/').next() == speaker(tx)?.as_deref())
 }
 
+/// Whether the action `id` says something to the owner that is not there as a whole yet.
+pub(super) fn is_being_said(tx: &Connection, id: ActionId) -> Result<bool, StoreError> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM speech WHERE origin = ?1 AND number = ?2)";
+    let of = (id.origin.cast_signed(), id.number.cast_signed());
+    Ok(tx.query_row(sql, of, |row| row.get(0))?)
+}
+
 /// The part whose devices take what is said to the owner.
 fn speaker(tx: &Connection) -> Result<Option<String>, StoreError> {
     let spec: Option<Vec<u8>> = tx

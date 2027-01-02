@@ -6,7 +6,7 @@ version = 4
 name = "adam-arm"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sdk-old",
  "hyper-util",
  "prost",
@@ -37,7 +37,7 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-kinds",
  "adam-link",
  "adam-sdk",
@@ -63,7 +63,7 @@ dependencies = [
 name = "adam-cli"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-kinds",
  "getrandom 0.4.4",
  "hyper-util",
@@ -89,7 +89,7 @@ dependencies = [
 name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sdk",
  "adam-sdk-old",
  "bytes",
@@ -143,10 +143,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-contract"
+version = "0.0.0"
+source = "git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50#8dfde242eef863de3fb7e4ad0be010f40b368a50"
+dependencies = [
+ "bytes",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "protox",
+ "sha2",
+ "thiserror",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
 name = "adam-core"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-core",
  "adam-sdk-old",
  "bytes",
@@ -184,7 +201,8 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
+ "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50)",
  "adam-core-decide",
  "adam-link",
  "command-fds",
@@ -200,13 +218,15 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "tonic-prost",
+ "tower-layer",
 ]
 
 [[package]]
 name = "adam-fake-sound"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sdk-old",
  "hyper-util",
  "prost",
@@ -216,6 +236,18 @@ dependencies = [
  "tokio",
  "tonic",
  "tower",
+]
+
+[[package]]
+name = "adam-host"
+version = "0.0.0"
+dependencies = [
+ "adam-kinds",
+ "adam-link",
+ "adam-sdk",
+ "bytes",
+ "prost",
+ "tokio",
 ]
 
 [[package]]
@@ -236,7 +268,7 @@ version = "0.0.0"
 dependencies = [
  "adam-box",
  "adam-conformance",
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sluice",
  "nix",
  "prost",
@@ -266,7 +298,7 @@ dependencies = [
 name = "adam-mica"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-mica",
  "adam-sdk-old",
  "base64 0.23.1",
@@ -293,7 +325,7 @@ name = "adam-pod"
 version = "0.0.0"
 dependencies = [
  "adam-box",
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-launcher",
  "landlock",
  "libc",
@@ -312,7 +344,7 @@ dependencies = [
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",
  "adam-link",
@@ -333,7 +365,7 @@ name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
  "adam-conformance-link",
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",
  "adam-kinds",
@@ -355,7 +387,7 @@ dependencies = [
 name = "adam-sdk-old"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "bytes",
  "command-fds",
  "getrandom 0.4.4",
@@ -396,7 +428,7 @@ dependencies = [
 name = "adam-stability"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "bytes",
  "futures-util",
  "http-body-util",
@@ -416,7 +448,7 @@ dependencies = [
 name = "adam-tools"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-core-decide",
  "adam-core-linux",
  "adam-link",

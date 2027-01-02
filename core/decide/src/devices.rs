@@ -461,6 +461,41 @@ impl Core {
         Ok(())
     }
 
+    /// The spec names these parts and no other. The units of any other are taken out, and who uses them is told.
+    /// What another one remembers stays, as with [`Core::retire`]. Its way has to be closed before.
+    pub fn keep_parts(&mut self, named: &BTreeSet<&str>) {
+        let units = self.units.iter();
+        let gone: Vec<String> = units
+            .filter(|(_, of)| !named.contains(of.part.as_str()))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &gone {
+            let own = self.devices.iter().filter(|(_, of)| of.unit == *name);
+            let numbers: Vec<u32> = own.map(|(number, _)| *number).collect();
+            for number in &numbers {
+                if let Some(device) = self.devices.get_mut(number) {
+                    device.state = DeviceState::Gone;
+                }
+            }
+            self.tell(name);
+            self.units.remove(name);
+            for number in numbers {
+                self.close_pools_of(None, Some(number));
+                self.devices.remove(&number);
+                self.device_gone(name, number);
+            }
+            self.write(Record::Forgotten(name.clone()), Then::Nothing);
+        }
+        if !gone.is_empty() {
+            self.assign_holders();
+        }
+        let retired = self.memories.keys();
+        let retired = retired.filter(|part| !named.contains(part.as_str()));
+        for part in retired.cloned().collect::<Vec<_>>() {
+            self.retire(&part);
+        }
+    }
+
     /// Forgets what is away until this batch has room: first devices of the unit that this session has not named,
     /// then units of the part, the one first that is away the longest. Nothing with an open action or with something to
     /// erase is forgotten.

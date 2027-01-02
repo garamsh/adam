@@ -1,22 +1,25 @@
 //! The loop: one thread that gives the deciding part the words, the news of the disk and the time, and carries out
 //! what it says, in its order. `Alive` comes from this loop, so a loop that hangs says none.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use adam_contract::body::v1beta1::Spec;
 use adam_core_decide::{
     ActionId, Core, Event, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record,
     Settings, Taken, Ticket,
 };
 use adam_link::Reach;
+use prost::Message as _;
 use tokio::sync::{oneshot, watch};
 
 use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
 use super::socket::{self, PartSockets};
+use crate::parts::log;
 use crate::store::{Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
@@ -113,9 +116,27 @@ pub struct Remote {
     links: Arc<AtomicU32>,
     configured: watch::Receiver<Option<Configured>>,
     last_event: watch::Receiver<u64>,
+    /// When the launcher was last heard. None: there is none, or it is gone.
+    launcher: Arc<Mutex<Option<Instant>>>,
 }
 
+/// A launcher from which nothing came for this long does not answer.
+const LAUNCHER_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
+
 impl Remote {
+    /// Notes that the launcher was heard now, or with `false` that it is gone.
+    pub fn launcher_heard(&self, is_there: bool) {
+        let mut heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
+        *heard = is_there.then(Instant::now);
+    }
+
+    /// Whether the launcher answers.
+    #[must_use]
+    pub fn launcher_answers(&self) -> bool {
+        let heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.is_some_and(|at| at.elapsed() < LAUNCHER_ANSWERS_WITHIN)
+    }
+
     fn open(&self, part: Part) -> (LinkId, Arc<Outbox>) {
         let link = self.links.fetch_add(1, Ordering::Relaxed);
         let out = Arc::new(Outbox::default());
@@ -256,6 +277,8 @@ pub struct Run {
     sessions: BTreeMap<LinkId, u32>,
     /// The ways that were closed and are not told yet.
     closed: Vec<LinkId>,
+    /// The names of the parts by their ways, for the log.
+    names: BTreeMap<LinkId, String>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
 }
@@ -287,6 +310,9 @@ impl Run {
             revision,
             spec: spec.into(),
         });
+        let spec = stored
+            .as_ref()
+            .and_then(|stored| Spec::decode(&*stored.spec).ok());
         let (configured, is_configured) = watch::channel(stored);
         let (last_event, is_last_event) = watch::channel(store.last_event()?);
         let started = Instant::now();
@@ -299,12 +325,17 @@ impl Run {
             readers: MOST_PARTS,
         };
         let now = now(started);
-        let core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        let mut core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        // The core may have ended between the spec and what follows from it.
+        if let Some(spec) = &spec {
+            core.keep_parts(&named(spec));
+        }
         let remote = Remote {
             inbox: Arc::new(Inbox::default()),
             links: Arc::new(AtomicU32::new(1)),
             configured: is_configured,
             last_event: is_last_event,
+            launcher: Arc::default(),
         };
         Ok(Self {
             core,
@@ -321,6 +352,7 @@ impl Run {
             happened: Vec::new(),
             sessions: BTreeMap::new(),
             closed: Vec::new(),
+            names: BTreeMap::new(),
             broken: None,
         })
     }
@@ -401,7 +433,13 @@ impl Run {
         match input {
             Input::Open { link, part, out } => {
                 self.out.insert(link, out);
-                self.core.opened(link, part);
+                // Asked for before a spec that drops the part, it can come after it.
+                if self.is_dropped(&part.name) {
+                    self.close(link);
+                } else {
+                    self.names.insert(link, part.name.clone());
+                    self.core.opened(link, part);
+                }
             }
             Input::Heard { link, said } => {
                 if self.out.contains_key(&link)
@@ -461,6 +499,7 @@ impl Run {
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
                     self.core.set_kinds(asked.kinds);
+                    self.take_out(&asked.spec);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
                     }
@@ -479,6 +518,34 @@ impl Run {
         };
         // Who asked may have gone.
         let _ = asked.answer.send(done);
+    }
+
+    /// A spec is in force and does not name `part`.
+    fn is_dropped(&self, part: &str) -> bool {
+        let configured = self.configured.borrow();
+        let spec = configured
+            .as_ref()
+            .and_then(|it| Spec::decode(&*it.spec).ok());
+        spec.is_some_and(|spec| !named(&spec).contains(part))
+    }
+
+    /// Takes out what is of parts that `spec` does not name.
+    fn take_out(&mut self, spec: &[u8]) {
+        let Ok(spec) = Spec::decode(spec) else {
+            return;
+        };
+        let named = named(&spec);
+        let dropped: Vec<LinkId> = (self.out.keys().copied())
+            .filter(|link| {
+                let part = self.core.part(*link);
+                part.is_some_and(|part| !named.contains(part))
+            })
+            .collect();
+        // Nothing more is heard of a part that is taken out.
+        for link in dropped {
+            self.close(link);
+        }
+        self.core.keep_parts(&named);
     }
 
     /// Wakes who waits for an event, when there is one more.
@@ -519,6 +586,9 @@ impl Run {
             if self.sessions.get(&link).copied().unwrap_or(0) != session {
                 self.sessions.insert(link, session);
                 let up = session != 0;
+                if up && let Some(name) = self.names.get(&link) {
+                    log(&format!("{name} is attached"));
+                }
                 seen(Seen::Session { link, up });
             }
         }
@@ -622,7 +692,15 @@ impl Run {
                     unsure,
                     unsure_devices,
                 }),
-                Out::Lost { link, why } => seen(Seen::Lost { link, why }),
+                Out::Lost { link, why } => {
+                    if let Some(name) = self.names.get(&link) {
+                        log(&format!("{name} is detached: {}", reason(&why)));
+                    }
+                    if why == Lost::Closed {
+                        self.names.remove(&link);
+                    }
+                    seen(Seen::Lost { link, why });
+                }
             }
         }
         self.tell_happened()
@@ -669,4 +747,22 @@ fn size(event: &Event) -> usize {
         Event::Ended { ended, .. } => ended.detail.len(),
         _ => 0,
     }
+}
+
+/// Why a session is over, for the log. A sentence that may be the part's own is left out: it can hold what was said.
+fn reason(why: &Lost) -> &'static str {
+    match why {
+        Lost::Silent => "nothing was heard of it",
+        Lost::NoAnswer => "it did not answer in time",
+        Lost::Broken(_) => "the contract was broken",
+        Lost::Left => "it left or began anew",
+        Lost::DoesNotFit(_) => "what it uses does not fit",
+        Lost::Forgotten => "what it remembered is forgotten",
+        Lost::Closed => "its way is closed",
+    }
+}
+
+/// The names of the parts of `spec`.
+fn named(spec: &Spec) -> BTreeSet<&str> {
+    spec.plugins.iter().map(|one| one.name.as_str()).collect()
 }

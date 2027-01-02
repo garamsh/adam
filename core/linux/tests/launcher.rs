@@ -3,35 +3,52 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::io::{IoSlice, IoSliceMut, Read as _, Write as _};
+use std::io::{IoSlice, IoSliceMut, PipeWriter, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use adam_contract::body::v1beta1::{Plugin, Spec};
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{ConfigureRequest, GetStatusRequest, Plugin, Spec};
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
     CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginStarted, Reach, RunningPlugin,
     StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
 };
-use adam_core_linux::body;
+use adam_core_linux::body::{self, serve};
 use adam_core_linux::launcher::Launcher;
 use adam_core_linux::parts;
 use adam_core_linux::store::Keep;
 use adam_core_linux::way::{Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{Addition, Alive, Hello, Register, Registered, Unit, Word};
+use command_fds::{CommandFdExt as _, FdMapping};
 use prost::Message as _;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
+use rustix::process::{Pid, Signal, kill_process};
 
-/// The next request, and the descriptors that came with it.
+/// The next request, and the descriptors that came with it. What the core asks again and again, to see that the
+/// launcher answers, is answered here.
 fn next(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
+    loop {
+        match request(core) {
+            (id, Request::List(_), _) if id > 1 => {
+                answer(core, id, Told::Listing(Listing::default()));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The next request as it comes.
+fn request(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
     let mut length = [0; 4];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut beside = RecvAncillaryBuffer::new(&mut space);
@@ -196,6 +213,229 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
     drop(core);
     run.join().unwrap();
     keeping.join().unwrap();
+}
+
+/// Runs the program before a launcher played here, has it start a part, and has `stop` ask it to end.
+fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter, &str)) -> String {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (reading, writing) = std::io::pipe().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+    command.arg(folder.path()).args(["--parent-fd", "9"]);
+    let mapping = FdMapping {
+        parent_fd: reading.into(),
+        child_fd: 9,
+    };
+    command.fd_mappings(vec![mapping]).unwrap();
+    command.stderr(Stdio::piped());
+    let mut program = command.spawn().unwrap();
+    drop(command);
+
+    let (mut core, _) = listener.accept().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let (id, Request::List(_), _) = next(&mut core) else {
+        panic!("not asked what runs");
+    };
+    answer(&mut core, id, Told::Listing(Listing::default()));
+
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![Plugin {
+            name: "llm".to_owned(),
+            key: "model".to_owned(),
+            remembers: true,
+            program: Some(Program::default()),
+            ..Plugin::default()
+        }],
+        ..Spec::default()
+    };
+    let address = format!("unix:{}", folder.path().join("body.sock").display());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut client = loop {
+            if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+                break client;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let configure = ConfigureRequest {
+            spec: spec.encode_to_vec().into(),
+            replaces: 0,
+        };
+        client.configure(configure).await.unwrap();
+
+        // A call that the body does not serve, twice.
+        let channel = tonic::transport::Endpoint::new(address.clone()).unwrap();
+        let mut grpc = tonic::client::Grpc::new(channel.connect().await.unwrap());
+        for _ in 0..2 {
+            grpc.ready().await.unwrap();
+            let path = "/adam.body.v1beta1.BodyService/Nothing".parse().unwrap();
+            let codec = tonic_prost::ProstCodec::<(), ()>::default();
+            let refused = grpc.unary(tonic::Request::new(()), path, codec).await;
+            assert_eq!(refused.unwrap_err().code(), tonic::Code::Unimplemented);
+        }
+    });
+    let (first, files) = started(&mut core);
+    speaks(&files);
+
+    stop(&program, writing, &address);
+    assert_eq!(end(&mut core), first.instance);
+    // Soon: a part that says no more is ended after a while too, and the program goes on then.
+    let since = Instant::now();
+    let status = loop {
+        if let Some(status) = program.try_wait().unwrap() {
+            break status;
+        }
+        if since.elapsed() > AT_LAST {
+            program.kill().unwrap();
+            panic!("the program goes on");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "{status}");
+
+    let mut log = String::new();
+    program
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut log)
+        .unwrap();
+    for line in [
+        "adam-core-linux 0.0.0, speaks adam.body.v1beta1",
+        "a call that is not known: /adam.body.v1beta1.BodyService/Nothing (2 so far)",
+        "llm is attached",
+    ] {
+        assert!(log.contains(line), "no `{line}` in: {log}");
+    }
+    log
+}
+
+#[test]
+fn the_end_of_the_parents_pipe_ends_the_parts_and_the_program() {
+    the_program_ends_its_parts(|_, writing, _| drop(writing));
+}
+
+#[test]
+fn a_terminate_signal_ends_the_parts_and_the_program() {
+    the_program_ends_its_parts(|program, writing, _| {
+        let id = Pid::from_child(program);
+        kill_process(id, Signal::TERM).unwrap();
+        // Held until the signal is sent: the pipe is not what ends it here.
+        std::mem::forget(writing);
+    });
+}
+
+#[test]
+fn the_log_says_that_a_part_is_detached_and_why() {
+    let log = the_program_ends_its_parts(|_, writing, address| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let nothing = Spec {
+            name: "demo".to_owned(),
+            ..Spec::default()
+        };
+        runtime.block_on(async {
+            let connected = BodyServiceClient::connect(address.to_owned()).await;
+            let configure = ConfigureRequest {
+                spec: nothing.encode_to_vec().into(),
+                replaces: 1,
+            };
+            connected.unwrap().configure(configure).await.unwrap();
+        });
+        drop(writing);
+    });
+    assert!(log.contains("llm is detached: its way is closed"), "{log}");
+}
+
+#[test]
+fn a_parent_fd_that_is_no_inherited_pipe_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    for number in ["0", "2", "900", "x"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+        command.arg(folder.path()).args(["--parent-fd", number]);
+        let status = command.stderr(Stdio::null()).status().unwrap();
+        assert!(!status.success(), "{number}");
+    }
+}
+
+#[tokio::test]
+async fn the_status_says_whether_the_launcher_answers() {
+    let folder = tempfile::tempdir().unwrap();
+    let (silence, silent) = std::sync::mpsc::channel();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let launcher = thread::spawn(move || {
+        let (mut core, _) = listener.accept().unwrap();
+        let (id, Request::List(_), _) = request(&mut core) else {
+            panic!("not asked what runs");
+        };
+        answer(&mut core, id, Told::Listing(Listing::default()));
+        // Asked again, and answered, until told to say no more. The connection stays.
+        while silent.try_recv().is_err() {
+            let (id, Request::List(_), _) = request(&mut core) else {
+                panic!("not asked what runs");
+            };
+            answer(&mut core, id, Told::Listing(Listing::default()));
+        }
+        core
+    });
+
+    let run = Run::open(folder.path(), body::kinds).unwrap();
+    let (remote, id) = (run.remote(), run.id());
+    assert!(!remote.launcher_answers());
+    let connected = Launcher::connect(&socket, remote.clone()).unwrap();
+    let run = thread::spawn(move || run.run(|_| {}).unwrap());
+    let body = folder.path().join("body.sock");
+    let (at, to) = (body.clone(), remote.clone());
+    let server = tokio::spawn(async move { serve(&at, to, id).await.unwrap() });
+    let address = format!("unix:{}", body.display());
+    let mut client = loop {
+        if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+            break client;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let mut answers = async || {
+        let request = GetStatusRequest::default();
+        let status = client.get_status(request).await.unwrap().into_inner();
+        status.status.unwrap().launcher_answers
+    };
+    assert!(answers().await);
+
+    silence.send(()).unwrap();
+    // Past the time it is given, from the last answer.
+    tokio::time::sleep(Duration::from_secs(37)).await;
+    assert!(!answers().await);
+
+    // One that does not answer is not asked again: what it does not read would end the connection in time.
+    let mut core = launcher.join().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let (unanswered, Request::List(_), _) = request(&mut core) else {
+        panic!("not asked what runs");
+    };
+    assert!(
+        core.read(&mut [0]).is_err(),
+        "asked again before it answered"
+    );
+    // And is asked on when it answers.
+    answer(&mut core, unanswered, Told::Listing(Listing::default()));
+    core.set_read_timeout(Some(AT_LAST)).unwrap();
+    let (_, Request::List(_), _) = request(&mut core) else {
+        panic!("not asked what runs again");
+    };
+
+    server.abort();
+    remote.end();
+    run.join().unwrap();
+    drop(connected);
 }
 
 fn say(to: &mut UnixStream, word: W) {

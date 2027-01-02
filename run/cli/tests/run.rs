@@ -28,7 +28,7 @@ fn main() -> ExitCode {
     let name = arguments.next().unwrap_or_default();
     let arguments: Vec<String> = arguments.collect();
     match Path::new(&name).file_name().and_then(|name| name.to_str()) {
-        Some("adam-core-linux") => core(&arguments),
+        Some("adam-core") => core(&arguments),
         Some("adam-launcher") => launcher(&arguments),
         _ => tests(&arguments),
     }
@@ -324,7 +324,7 @@ impl Machine {
         fs::create_dir_all(&libexec).unwrap();
         fs::create_dir_all(dir.path().join("bin")).unwrap();
         let this = std::env::current_exe().unwrap();
-        for name in ["adam-core-linux", "adam-launcher"] {
+        for name in ["adam-core", "adam-launcher"] {
             symlink(&this, libexec.join(name)).unwrap();
         }
         fs::write(libexec.join("adam-sandbox"), "sandbox").unwrap();

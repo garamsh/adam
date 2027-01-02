@@ -4,5 +4,6 @@
 mod listen;
 mod service;
 pub mod spec;
+mod unknown;
 
 pub use service::{kinds, serve};
