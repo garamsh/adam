@@ -32,6 +32,8 @@ pub struct Intent {
     pub args: Vec<u8>,
     /// The file it writes and the digest it has then.
     pub writes: Option<(String, [u8; 32])>,
+    /// When it was written down, in milliseconds of the brain's clock.
+    pub at: u64,
     /// How long a call waits for a command.
     pub wait_seconds: u64,
     /// A stop came after it.
@@ -43,6 +45,8 @@ pub struct Intent {
 pub struct Running {
     /// The device's name.
     pub device: String,
+    /// When it was started, as [`Intent::at`].
+    pub since: u64,
     /// A stop came after it was left running.
     pub stopped: bool,
 }
@@ -74,6 +78,8 @@ pub enum Record {
     Heard {
         /// Its number.
         number: u64,
+        /// When it came, as [`Intent::at`].
+        at: u64,
         /// It comes from a person whom the body trusts.
         person: bool,
         /// What the model is told.
@@ -238,6 +244,8 @@ pub struct State {
     pub words: Vec<String>,
     /// The files that were written.
     pub changed: BTreeSet<String>,
+    /// When the present task began, as [`Intent::at`].
+    pub began: Option<u64>,
     /// A stop came and nothing new since.
     pub stopped: bool,
     /// The digests of the files that the model has seen as a whole.
@@ -270,9 +278,11 @@ impl State {
         match record {
             Record::Heard {
                 number,
+                at,
                 person,
                 text,
             } => {
+                self.began.get_or_insert(at);
                 if person {
                     self.words.push(text.clone());
                 }
@@ -306,6 +316,7 @@ impl State {
                     if left {
                         let running = Running {
                             device: intent.device.clone(),
+                            since: self.running.get(&intent.key).map_or(intent.at, |c| c.since),
                             stopped: intent.stopped,
                         };
                         self.running.insert(intent.key.clone(), running);
@@ -360,6 +371,7 @@ impl State {
                 self.unanswered.clear();
                 if !self.wants_model() {
                     self.words.clear();
+                    self.began = None;
                     self.steps = 0;
                     self.cost = 0;
                 }
@@ -377,6 +389,7 @@ impl State {
                     }
                 }
                 self.stopped = true;
+                self.began = None;
                 if let Some(intent) = &mut self.intent {
                     intent.stopped = true;
                 }

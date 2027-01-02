@@ -39,6 +39,10 @@ pub struct Config {
     pub max_steps: u32,
     /// The most a task may cost, in millionths of a dollar. 0: no limit.
     pub max_cost: u64,
+    /// The longest a task may take, or zero.
+    pub max_time: Duration,
+    /// The longest a command may run, or zero.
+    pub max_command: Duration,
     /// The price of a million tokens of each sort, in millionths of a dollar: input, cache write,
     /// cache read and output.
     pub price: [u64; 4],
@@ -268,7 +272,11 @@ pub struct Mind<N> {
     sent: bool,
     /// The intent was stored by an earlier run.
     resumed: bool,
-    waiting: bool,
+    retry_at: Option<Duration>,
+    /// The time that the last [`Effect::Wait`] ends.
+    wake: Option<Duration>,
+    /// The commands that ran too long and were cancelled by this run.
+    expired: BTreeSet<String>,
     /// The request that is due is written down as asked by this run.
     marked: bool,
     retries: Retries,
@@ -307,7 +315,9 @@ impl<N: Names> Mind<N> {
             asking: false,
             sent: false,
             resumed: false,
-            waiting: false,
+            retry_at: None,
+            wake: None,
+            expired: BTreeSet::new(),
             marked: false,
             retries: Retries::default(),
             failing_since: None,
@@ -380,9 +390,8 @@ impl<N: Names> Mind<N> {
             Event::NotStored(number) => {
                 if self.writing && number == self.next_record {
                     self.writing = false;
-                    self.waiting = true;
+                    self.retry_at = Some(now + Duration::from_millis(500));
                     self.report(Activity::WaitingForDisk, "no room to write", None, &mut out);
-                    out.push(Effect::Wait(Duration::from_millis(500)));
                 }
             }
             Event::Answered {
@@ -395,11 +404,12 @@ impl<N: Names> Mind<N> {
                 self.spend(used, true, &mut out);
             }
             Event::Timer => {
-                self.waiting = false;
-                match self.deadline {
-                    Some(deadline) if deadline <= now => self.leave(),
-                    Some(deadline) => out.push(Effect::Wait(deadline - now)),
-                    None => {}
+                self.wake = None;
+                if self.retry_at.is_some_and(|at| at <= now) {
+                    self.retry_at = None;
+                }
+                if self.deadline.is_some_and(|at| at <= now) {
+                    self.leave();
                 }
             }
             Event::Halt => {
@@ -409,7 +419,32 @@ impl<N: Names> Mind<N> {
             }
         }
         self.pump(&mut out);
+        self.time(&mut out);
         out
+    }
+
+    /// Cancels the commands that ran too long, and asks to be woken for the next thing that is
+    /// due by the clock.
+    fn time(&mut self, out: &mut Vec<Effect>) {
+        let mut next = [self.retry_at, self.deadline].into_iter().flatten().min();
+        if self.caught_up && !self.config.max_command.is_zero() {
+            for (key, command) in &self.state.running {
+                let until = Duration::from_millis(command.since) + self.config.max_command;
+                if self.expired.contains(key) {
+                } else if until <= self.now {
+                    self.expired.insert(key.clone());
+                    out.push(Effect::Cancel(key.clone()));
+                } else {
+                    next = Some(next.map_or(until, |next| next.min(until)));
+                }
+            }
+        }
+        if let Some(next) = next
+            && self.wake != Some(next)
+        {
+            self.wake = Some(next);
+            out.push(Effect::Wait(next.saturating_sub(self.now)));
+        }
     }
 
     fn write(&mut self, record: Record) {
@@ -446,6 +481,7 @@ impl<N: Names> Mind<N> {
                 };
                 Record::Heard {
                     number,
+                    at: millis(self.now),
                     person: trusted,
                     text,
                 }
@@ -459,6 +495,7 @@ impl<N: Names> Mind<N> {
                     let text = format!("The action {key}, whose end was uncertain, runs.");
                     Record::Heard {
                         number,
+                        at: millis(self.now),
                         person: false,
                         text,
                     }
@@ -473,7 +510,7 @@ impl<N: Names> Mind<N> {
                 {
                     out.push(Effect::Cancel(intent.key.clone()));
                 }
-                self.waiting = false;
+                self.retry_at = None;
                 Record::Stop {
                     reason,
                     cause: None,
@@ -562,8 +599,7 @@ impl<N: Names> Mind<N> {
                     out,
                 );
             }
-            self.waiting = true;
-            out.push(Effect::Wait(wait));
+            self.retry_at = Some(now + wait);
             return;
         }
         self.retries = Retries::default();
@@ -649,6 +685,7 @@ impl<N: Names> Mind<N> {
             args: Vec::new(),
             writes: None,
             wait_seconds: 0,
+            at: 0,
             stopped: command.stopped,
         };
         let (text, _, _) = tools::result(&intent, news);
@@ -799,7 +836,15 @@ impl<N: Names> Mind<N> {
     /// Why the model is not asked again.
     fn spent_out(&self) -> Option<&'static str> {
         let (config, state) = (&self.config, &self.state);
-        if config.max_steps > 0 && state.steps >= config.max_steps {
+        let spent = |began| self.now.saturating_sub(Duration::from_millis(began));
+        if !config.max_time.is_zero()
+            && state
+                .began
+                .map(spent)
+                .is_some_and(|spent| spent >= config.max_time)
+        {
+            Some("the limit of time was reached")
+        } else if config.max_steps > 0 && state.steps >= config.max_steps {
             Some("the limit of steps was reached")
         } else if config.max_cost > 0 && state.cost >= config.max_cost {
             Some("the limit of cost was reached")
@@ -812,7 +857,7 @@ impl<N: Names> Mind<N> {
 
     /// Does the next thing that can be done now.
     fn pump(&mut self, out: &mut Vec<Effect>) {
-        while self.caught_up && !self.writing && !self.waiting {
+        while self.caught_up && !self.writing && self.retry_at.is_none() {
             if let Some(pending) = self.queue.front() {
                 let Ok(data) = serde_json::to_vec(&pending.record) else {
                     return;
@@ -841,8 +886,14 @@ impl<N: Names> Mind<N> {
                     );
                     if waits && intent.call.is_some() {
                         let wait = Duration::from_secs(intent.wait_seconds);
-                        self.deadline = Some(self.now + wait);
-                        out.push(Effect::Wait(wait));
+                        let mut until = self.now + wait;
+                        // Nor past the time that the task has.
+                        if let Some(began) = self.state.began
+                            && !self.config.max_time.is_zero()
+                        {
+                            until = until.min(Duration::from_millis(began) + self.config.max_time);
+                        }
+                        self.deadline = Some(until);
                     }
                 }
                 return;
@@ -862,7 +913,10 @@ impl<N: Names> Mind<N> {
             };
             if let Some(at) = self.state.open_call() {
                 let record = match tools::intent(&self.state, at, devices, &self.names) {
-                    Ok(intent) => Record::Intent(intent),
+                    Ok(mut intent) => {
+                        intent.at = millis(self.now);
+                        Record::Intent(intent)
+                    }
                     Err(text) => Record::Result {
                         call: at,
                         text,
@@ -921,4 +975,8 @@ impl<N: Names> Mind<N> {
             }
         }
     }
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }

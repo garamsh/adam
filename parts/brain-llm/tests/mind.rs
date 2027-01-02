@@ -60,6 +60,8 @@ impl World {
                 instructions: String::new(),
                 max_steps: 0,
                 max_cost: 0,
+                max_time: Duration::ZERO,
+                max_command: Duration::ZERO,
                 price: [1_000_000; 4],
             },
             model,
@@ -115,11 +117,18 @@ impl World {
             });
         }
         let mut writes = 0;
-        let mut seconds = 0;
-        while let Some(event) = events.pop_front() {
-            seconds += 1;
-            assert!(seconds < 2_000, "the brain does not come to rest");
-            for effect in mind.step(Duration::from_secs(seconds), event) {
+        let mut taken = 0;
+        let mut now = Duration::from_secs(1);
+        let mut wakes: Option<Duration> = None;
+        // A timer runs out only when nothing else is left to happen.
+        while let Some(event) = events.pop_front().or_else(|| {
+            let at = wakes.take()?;
+            now = now.max(at);
+            Some(Event::Timer)
+        }) {
+            taken += 1;
+            assert!(taken < 2_000, "the brain does not come to rest");
+            for effect in mind.step(now, event) {
                 match effect {
                     Effect::Write {
                         number, data, held, ..
@@ -216,7 +225,9 @@ impl World {
                         });
                         events.push_back(Event::Acted { key, news });
                     }
-                    Effect::Wait(_) => events.push_back(Event::Timer),
+                    Effect::Wait(time) => {
+                        wakes = Some(now + time);
+                    }
                     Effect::Report {
                         activity, no_work, ..
                     } => {
@@ -508,4 +519,37 @@ fn a_command_that_takes_long_is_left_running_and_can_be_stopped() {
             assert!(world.sleeping.is_empty(), "write {at} {stored}");
         }
     }
+}
+
+/// Leaves a command running, and says what it hears of it later.
+fn leaves(request: &Request) -> Result<Reply, Failure> {
+    let Some(Turn::Brain(blocks)) = request.turns.last() else {
+        panic!("no turn of the brain");
+    };
+    match blocks.last() {
+        Some(Block::Text(text)) if text.starts_with("The command") => answer("it ended", &[], 3),
+        Some(Block::Result { .. }) => answer("I left it running", &[], 2),
+        _ => answer("", &[("run", r#"{"command":"sleep","wait_seconds":0}"#)], 1),
+    }
+}
+
+#[test]
+fn a_command_that_runs_past_its_longest_time_is_stopped_and_the_model_hears_of_it() {
+    let mut world = World::new(leaves).hears(1, "go");
+    world.config.max_command = Duration::from_secs(60);
+    let state = world.run(None).unwrap();
+    assert_eq!(world.said, ["I left it running", "it ended"]);
+    assert!(world.sleeping.is_empty() && state.running.is_empty());
+}
+
+#[test]
+fn a_task_stops_at_its_limit_of_time_even_while_it_waits_for_a_command() {
+    let mut world = World::new(sleeps).hears(1, "go");
+    world.config.max_time = Duration::from_secs(3);
+    world.run(None).unwrap();
+    assert!(
+        world.said[0].starts_with("I stopped: the limit of time"),
+        "{:?}",
+        world.said
+    );
 }

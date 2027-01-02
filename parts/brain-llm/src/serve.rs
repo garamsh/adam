@@ -4,6 +4,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::path::PathBuf;
 use std::pin::pin;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_sdk::brain::{
     Activity as Says, Brain, Inputted, ModelUse, News as Told_, NotStored, Request as Action, Told,
@@ -24,6 +25,16 @@ use crate::provider::address::{Address, AddressError};
 use crate::provider::anthropic::{Anthropic, BadKey};
 use crate::provider::door::Gateway;
 use crate::provider::{Provider, Request, Usage};
+
+/// How long a command may run, unless the spec says otherwise.
+const MAX_COMMAND: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The time by the system's clock: what is written down has to hold over a restart.
+fn clock() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
 
 /// Why the brain cannot run.
 #[derive(Debug, thiserror::Error)]
@@ -97,6 +108,11 @@ pub async fn serve(
         instructions: spec.instructions.clone(),
         max_steps: spec.limits.max_steps,
         max_cost: spec.limits.max_cost_microusd,
+        max_time: Duration::from_millis(spec.limits.max_time_ms),
+        max_command: match spec.limits.max_command_ms {
+            0 => MAX_COMMAND,
+            ms => Duration::from_millis(ms),
+        },
         price,
     };
     let mut uses = Vec::new();
@@ -119,7 +135,6 @@ pub async fn serve(
         mind: Mind::new(config, Named(keys)),
         brain,
         devices: Vec::new(),
-        started: Instant::now(),
         wake: None,
         ask: None,
         give_up: false,
@@ -145,7 +160,6 @@ struct Work {
     mind: Mind<Named>,
     brain: Brain,
     devices: Vec<Device>,
-    started: Instant,
     wake: Option<Instant>,
     ask: Option<Box<Request>>,
     give_up: bool,
@@ -301,7 +315,7 @@ impl Work {
     async fn tell(&mut self, event: Event) -> Result<(), ServeError> {
         let mut events = vec![event];
         while let Some(event) = events.pop() {
-            for effect in self.mind.step(self.started.elapsed(), event) {
+            for effect in self.mind.step(clock(), event) {
                 if let Some(next) = self.act(effect).await? {
                     events.push(next);
                 }

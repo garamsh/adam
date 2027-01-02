@@ -177,6 +177,7 @@ pub(super) fn intent<N: Names>(
             args: Vec::new(),
             writes: None,
             wait_seconds: seconds,
+            at: 0,
             stopped: false,
         });
     }
@@ -237,6 +238,7 @@ pub(super) fn intent<N: Names>(
         args: args.to_vec(),
         writes,
         wait_seconds,
+        at: 0,
         stopped: false,
     })
 }
@@ -263,6 +265,7 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         args: say.encode().to_vec(),
         writes: None,
         wait_seconds: 0,
+        at: 0,
         stopped: false,
     })
 }
