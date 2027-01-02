@@ -689,14 +689,14 @@ func (x *Connection) GetContained() []string {
 // The way between a connection and a brain, which it names itself or by its seat.
 //
 // A new spec may lead a connection to another brain. This is a hand over: the connection goes on
-// running, and one that the host holds stays attached. Its devices get a new epoch and are released
+// running. Its devices get a new epoch and are released
 // (release), so what the brain before had flowing out is cut off, and that brain
 // is told each end with its position. The other brain gets the devices under the same numbers, and
 // they are not reachable for it until the connection has answered the release.
 // What the host says goes over in the same way, with nothing to stop first.
 type Route struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the connection, a plugin or one of the host. `host` for what the host says, which goes to
+	// Name of the connection, a plugin. `host` for what the host says, which goes to
 	// the only brain without a route.
 	Connection string `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
 	// Name of the brain. Empty where `seat` is given: a route has exactly one of the two.

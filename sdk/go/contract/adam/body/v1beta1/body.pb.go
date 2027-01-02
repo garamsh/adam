@@ -1540,7 +1540,7 @@ type Input_Cancel struct {
 }
 
 type Input_Halted struct {
-	// The body was halted. The first word of it comes on the halt socket.
+	// The body was halted.
 	Halted *BodyHalted `protobuf:"bytes,5,opt,name=halted,proto3,oneof"`
 }
 

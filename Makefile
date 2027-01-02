@@ -106,9 +106,8 @@ lint-proto:
 # extension that was an alpha's. buf's own switch for this lets breaks in beta names pass too, so the path
 # and the name before decide. A changed rule of a kind
 # counts as a break; buf does not look at options.
-# Once, the old contract goes whole: adam.plugin, checker and pool, then the kinds of that contract, with what
-# the Body contract held of them moved into it under the same numbers and types (core/linux/tests/v010.rs).
-# Nothing fails while the base still has those kinds.
+# Once, adam.plugin goes whole, with checker and pool, and what the Body contract held of them moves into it
+# under the same numbers and types (core/linux/tests/v010.rs). Nothing fails while the base still has it.
 breaking:
 	@set -e; \
 	at=contract; if ! git cat-file -e "$(BASE):contract/proto" 2>/dev/null; then at=; fi; \
@@ -123,7 +122,7 @@ breaking:
 	$(BUF) build contract --as-file-descriptor-set -o "$$old/new.binpb"; \
 	go run ./contract/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
 	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
-	if [ -e "$$old/proto/adam/kind/v1beta1" ]; then echo "$@: $(BASE) has the old contract, so nothing fails"; exit 0; fi; \
+	if [ -e "$$old/proto/adam/plugin" ]; then echo "$@: $(BASE) has the old contract, so nothing fails"; exit 0; fi; \
 	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/| changed (type|name) from "[^"]*\.v[0-9]+alpha[0-9]+\.[^"]*" to ' "$$old/found"; then \
 	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
 	echo "$@: compared with $(BASE), $$(wc -l <"$$old/found") break(s), all in alpha names"
