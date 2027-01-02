@@ -45,6 +45,10 @@ pub struct Boxes {
     pub erases: usize,
     /// The mark that the part had kept.
     pub mark: u64,
+    /// Every mark that the part had kept, and every prefix that it had erased, in order.
+    pub had: Vec<String>,
+    /// So many of the next erasings fail.
+    pub refuses: usize,
     pub signals: Vec<i32>,
 }
 
@@ -219,6 +223,7 @@ fn answer(
             ..unit.clone()
         }),
         Request::KeepMark(keep) => {
+            boxes.had.push(format!("mark {}", keep.mark));
             boxes.mark = keep.mark;
             Answer::MarkKept(wire::MarkKept::default())
         }
@@ -254,7 +259,22 @@ fn answer(
             Answer::BoxState(taken(boxes, signal.name, Cause::Cancelled))
         }
         Request::LookAtBox(look) => Answer::BoxState(taken(boxes, look.name, Cause::Asked)),
+        Request::EraseBoxes(_) if boxes.refuses > 0 => {
+            boxes.refuses -= 1;
+            return Ok(Said::Break);
+        }
         Request::EraseBoxes(erase) => {
+            boxes.had.push(format!("erase {}", erase.key_prefix));
+            // As the launcher does, which deletes the outputs with the boxes.
+            if let Some(folder) = output.parent() {
+                for entry in fs::read_dir(folder)? {
+                    let entry = entry?;
+                    let name = entry.file_name().into_string().unwrap_or_default();
+                    if name.starts_with(&erase.key_prefix) {
+                        fs::remove_file(entry.path())?;
+                    }
+                }
+            }
             boxes.states.retain(|state| {
                 let key = state.name.as_ref().map(|name| name.repeat_key.as_str());
                 !key.is_some_and(|key| key.starts_with(&erase.key_prefix))

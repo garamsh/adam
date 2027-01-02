@@ -1,7 +1,8 @@
 //! The loop of the part: it registers the unit that the launcher names, hands each action to a task,
 //! and answers halts and releases. It never waits for the launcher or the disk itself.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -48,6 +49,8 @@ enum Told {
     },
     /// Nothing that a process before this one started runs any more.
     Cleared,
+    /// A mark of the core is kept, after what was of another memory is gone.
+    Marked,
 }
 
 /// A write whose content is not whole yet.
@@ -84,6 +87,8 @@ struct Part {
     took_over: bool,
     /// What ran before this process was started is being ended or has been, where it had to be.
     clearing: bool,
+    /// How many marks of the core are not kept yet. The devices are not ready until none is.
+    marking: usize,
     writing: HashMap<Name, Writing>,
     told: mpsc::UnboundedSender<Told>,
     /// Ends when the last command was given to the launcher.
@@ -122,6 +127,7 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
         mark: 0,
         took_over: false,
         clearing: false,
+        marking: 0,
         writing: HashMap::new(),
         told,
         opened: oneshot::channel().1,
@@ -145,6 +151,7 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
                 Told::Down => part.reach(State::Away),
                 Told::Unit(unit) => part.keep(*unit)?,
                 Told::Cleared => part.register(&mut connection).await?,
+                Told::Marked => part.marked(),
                 Told::Stopped { epoch, unsure } => connection.stopped(epoch, unsure).await?,
             },
         }
@@ -216,6 +223,75 @@ async fn end_all(boxes: &Boxes) {
         }
         sleep(CLEAR_LOOK).await;
     }
+}
+
+/// Has the launcher keep this mark, 0 for none.
+async fn keep(boxes: &Boxes, mark: u64) {
+    let keep = wire::sandbox_to_launcher::Request::KeepMark(wire::KeepMark { mark });
+    // A launcher that refuses keeps none, and the next process then ends what runs.
+    while boxes.ask(keep.clone()).await.is_err() {
+        boxes.wait().await;
+        sleep(CLEAR_LOOK).await;
+    }
+}
+
+/// Ends and removes all that the launcher keeps of another memory of the core than the one that is
+/// about to be kept. `before` is the mark that was kept, 0 for none. No mark is kept while this is
+/// not done, so that it is done again after a stop in between.
+async fn drop_memory(boxes: &Boxes, outputs: PathBuf, before: u64) {
+    if before != 0 {
+        keep(boxes, 0).await;
+    }
+    end_all(boxes).await;
+    let mut said = false;
+    loop {
+        match conversations(boxes, outputs.clone()).await {
+            Some(left) if left.is_empty() => return,
+            Some(left) => {
+                for key_prefix in left {
+                    let erase = wire::EraseBoxes { key_prefix };
+                    let request = wire::sandbox_to_launcher::Request::EraseBoxes(erase);
+                    let answer = boxes.ask(request).await;
+                    if !matches!(
+                        answer,
+                        Ok(wire::launcher_to_sandbox::Message::BoxesErased(_))
+                    ) && !std::mem::replace(&mut said, true)
+                    {
+                        eprintln!("adam-sandbox: what ran before cannot be removed yet");
+                    }
+                }
+            }
+            None => {}
+        }
+        boxes.wait().await;
+        sleep(CLEAR_LOOK).await;
+    }
+}
+
+/// What the keys of each conversation begin with that has a box or an output. `None` where that
+/// cannot be told now.
+async fn conversations(boxes: &Boxes, outputs: PathBuf) -> Option<BTreeSet<String>> {
+    let boxed = known(boxes).await?;
+    let written = tokio::task::spawn_blocking(move || {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(outputs)? {
+            names.extend(entry?.file_name().into_string());
+        }
+        std::io::Result::Ok(names)
+    });
+    let written = written.await.ok()?.ok()?;
+    let keys = boxed.into_keys().map(|name| name.key).chain(written);
+    Some(
+        keys.filter_map(|key| {
+            let (id, _) = key.split_once('-')?;
+            let is_id = (1..=16).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+            is_id.then(|| format!("{id}-"))
+        })
+        .collect(),
+    )
 }
 
 /// Keeps that an action is to stop. One that was only to be let go is now to be stopped.
@@ -422,7 +498,9 @@ impl Part {
             }
             return Ok(());
         }
-        self.reach(State::Ready);
+        if self.marking == 0 {
+            self.reach(State::Ready);
+        }
         let (boxes, commands) = (self.boxes.clone(), self.commands.clone());
         // The states come by themselves, with all that was missed.
         self.tasks.spawn(async move {
@@ -708,7 +786,7 @@ impl Part {
 
     /// Has the launcher keep the mark that the core gave. No command is opened and no file is
     /// touched until it has. With another mark than was kept, the core knows nothing of what
-    /// runs, which is ended first.
+    /// was before, which is ended and removed first; the devices are away meanwhile.
     fn keep_mark(&mut self, mark: &Mark) {
         let Ok(mark) = <[u8; 8]>::try_from(mark.as_bytes()) else {
             return;
@@ -725,23 +803,31 @@ impl Part {
         let last_opened = std::mem::replace(&mut self.opened, next);
         let (changed, next) = oneshot::channel::<()>();
         let last_changed = self.changed.replace(next);
-        let boxes = self.boxes.clone();
+        self.marking += 1;
+        if before != 0 {
+            self.reach(State::Away);
+        }
+        let outputs = self.unit.as_ref().map(|unit| unit.outputs.clone());
+        let outputs = PathBuf::from(outputs.unwrap_or_default());
+        let (boxes, told) = (self.boxes.clone(), self.told.clone());
         self.tasks.spawn(async move {
-            if before != 0 {
-                end_all(&boxes).await;
-            }
-            let keep = wire::sandbox_to_launcher::Request::KeepMark(wire::KeepMark { mark });
-            // A launcher that refuses keeps none, and the next process then ends what runs.
-            while boxes.ask(keep.clone()).await.is_err() {
-                boxes.wait().await;
-                sleep(CLEAR_LOOK).await;
-            }
+            // What was on its way is there before it is looked for.
             let _ = last_opened.await;
             if let Some(last) = last_changed {
                 let _ = last.await;
             }
+            drop_memory(&boxes, outputs, before).await;
+            keep(&boxes, mark).await;
             drop((opened, changed));
+            let _ = told.send(Told::Marked);
         });
+    }
+
+    fn marked(&mut self) {
+        self.marking -= 1;
+        if self.marking == 0 {
+            self.reach(State::Ready);
+        }
     }
 
     /// Stops one sending: a command by its box, an action on files only when it has not begun.
