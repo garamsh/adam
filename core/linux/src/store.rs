@@ -502,7 +502,14 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             )?;
             erase(tx, erasure)?;
         }
-        Record::Erase(erasure) => erase(tx, erasure)?,
+        // A forgetting that the disk refused comes as this one once a newer memory is written.
+        Record::Erase(erasure) => {
+            tx.execute(
+                "DELETE FROM ending WHERE origin = ?1",
+                [erasure.origin.cast_signed()],
+            )?;
+            erase(tx, erasure)?;
+        }
         Record::Erased { unit, origin } => {
             tx.execute(
                 "DELETE FROM erasure WHERE origin = ?1 AND unit = ?2",
