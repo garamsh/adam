@@ -820,3 +820,28 @@ fn an_action_has_its_events() {
     );
     assert!(other.cut && end.detail.is_empty());
 }
+
+#[test]
+fn a_folder_with_the_body_of_an_earlier_version_is_refused_and_left_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let old = folder.path().join("core");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("journal.db"), "the old body").unwrap();
+
+    let refused = Store::open(folder.path(), room()).map(|_| ()).unwrap_err();
+    let refused = refused.to_string();
+    assert!(
+        refused.contains(&folder.path().display().to_string())
+            && refused.contains("another folder"),
+        "{refused}"
+    );
+    let there: Vec<_> = std::fs::read_dir(folder.path())
+        .unwrap()
+        .map(|one| one.unwrap().file_name())
+        .collect();
+    assert_eq!(there, ["core"]);
+    assert_eq!(
+        std::fs::read(old.join("journal.db")).unwrap(),
+        b"the old body"
+    );
+}
