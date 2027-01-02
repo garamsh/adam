@@ -14,6 +14,7 @@ use adam_mica_link::api::{ApiError, Endpoint, Exec, NodeApi};
 use adam_mica_link::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica_link::command::{Started, Stop};
 use adam_mica_link::{Computer, Settings};
+use adam_sdk::key::Key;
 use adam_sdk::kinds::messages::command::start_end::How;
 use adam_sdk::kinds::messages::command::{Signal, SignalFailureReason, Start, StartFailureReason};
 use http_body_util::{BodyExt, Full};
@@ -1511,5 +1512,40 @@ async fn a_name_that_the_connection_gives_to_nothing_stays() -> Test {
     .map(str::to_owned);
     left.sort();
     assert_eq!(kept(&unit)?, left);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_kept_under_a_name_of_the_part_is_removed() -> Test {
+    // The numbers of a name are written with letters as well as digits.
+    let key = Key::numbered(0xd3c2_9ecc_f390_b22a, 0x1c1c).to_string();
+    let sending = Sending {
+        key: &key,
+        number: 1,
+    };
+    for clean in ["the whole memory", "a conversation", "what was let go"] {
+        let unit = unit().await?;
+        unit.computer.start(sending, &script("echo said")).await?;
+        ended(&unit, sending).await?;
+        let record = unit.folder.path().join(format!(".adam/commands/{key}.1"));
+        let writes = unit.folder.path().join(".adam/writes");
+        std::fs::create_dir_all(&writes)?;
+        std::fs::write(writes.join(&key), "/none")?;
+
+        match clean {
+            "the whole memory" => assert_eq!(unit.computer.forsake().await?, None),
+            "a conversation" => assert!(unit.computer.erase("d3c29eccf390b22a-").await?),
+            _ => {
+                unit.computer.forget_commands(&[&key]).await?;
+                age(&record.join("forgotten"))?;
+                unit.computer.forget_commands(&[]).await?;
+            }
+        }
+
+        assert!(!record.exists(), "{clean}");
+        if clean != "what was let go" {
+            assert!(!writes.join(&key).exists(), "{clean}");
+        }
+    }
     Ok(())
 }

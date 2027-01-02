@@ -20,7 +20,7 @@ first() {
 # is_key <name>: `<conversation>-<number>`.
 is_key() {
     case ${1%-*} in "$1" | "" | *[!0-9a-z-]*) return 1 ;; esac
-    case ${1##*-} in "" | *[!0-9]*) return 1 ;; esac
+    case ${1##*-} in "" | *[!0-9a-f]*) return 1 ;; esac
 }
 
 # is_record <name>: the folder of one sending, `<key>.<number>`.
