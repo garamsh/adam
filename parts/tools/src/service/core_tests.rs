@@ -15,10 +15,12 @@ use adam_sdk::given::{self, Value};
 use adam_sdk::kinds::tools::{self, Call};
 use adam_sdk::link::Link;
 use prost::Message as _;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::Mutex;
 use tokio::task::JoinSet;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use super::tests::{Fake, served};
 use crate::Settings;
@@ -28,7 +30,8 @@ type Failed = Box<dyn Error + Send + Sync>;
 const SOON: Duration = Duration::from_secs(20);
 
 struct Core {
-    words: UnixStream,
+    words: OwnedReadHalf,
+    says: Arc<Mutex<OwnedWriteHalf>>,
     urgent: UnixStream,
     _part: JoinSet<()>,
     unit: u32,
@@ -38,10 +41,17 @@ struct Core {
 impl Core {
     /// Starts the part for this server and says hello to it.
     async fn start(fake: Arc<Fake>) -> Result<Self, Failed> {
+        Self::start_with(fake, &[]).await
+    }
+
+    async fn start_with(fake: Arc<Fake>, numbers: &[(&str, f64)]) -> Result<Self, Failed> {
         let url = Value::Text(format!("http://{}", served(fake)?));
+        let numbers = numbers
+            .iter()
+            .map(|(name, number)| ((*name).to_owned(), Value::Number(*number)));
         let given = given::Part {
             name: "web".to_owned(),
-            settings: [("url".to_owned(), url)].into(),
+            settings: numbers.chain([("url".to_owned(), url)]).collect(),
             ..given::Part::default()
         };
         let settings = Settings::read(&given)?;
@@ -55,8 +65,24 @@ impl Core {
             // What it ends with shows as words that do not come.
             let _ = crate::run(link, &given, settings).await;
         });
+        let (words, says) = UnixStream::from_std(core)?.into_split();
+        let says = Arc::new(Mutex::new(says));
+        // A core that says nothing for a while is lost to the part.
+        let alive = says.clone();
+        part.spawn(async move {
+            loop {
+                sleep(Duration::from_secs(1)).await;
+                if write(&alive, W::Alive(link::Alive::default()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let mut core = Self {
-            words: UnixStream::from_std(core)?,
+            words,
+            says,
             urgent: UnixStream::from_std(urgent)?,
             _part: part,
             unit: 0,
@@ -103,9 +129,7 @@ impl Core {
     }
 
     async fn say(&mut self, word: W) -> Result<(), Failed> {
-        let word = Word { word: Some(word) }.encode_to_vec();
-        self.words.write_u32(u32::try_from(word.len())?).await?;
-        Ok(self.words.write_all(&word).await?)
+        write(&self.says, word).await
     }
 
     async fn hear(&mut self) -> Result<W, Failed> {
@@ -148,9 +172,13 @@ impl Core {
     }
 
     async fn call(&mut self, origin: u64, number: u64) -> Result<(), Failed> {
+        self.call_with(origin, number, "{}").await
+    }
+
+    async fn call_with(&mut self, origin: u64, number: u64, arguments: &str) -> Result<(), Failed> {
         let call = Call {
             tool: "echo".to_owned(),
-            arguments: "{}".to_owned(),
+            arguments: arguments.to_owned(),
         };
         self.say(W::Act(link::Act {
             device: self.device,
@@ -202,7 +230,14 @@ impl Core {
     }
 }
 
-async fn from(way: &mut UnixStream) -> Result<W, Failed> {
+async fn write(way: &Mutex<OwnedWriteHalf>, word: W) -> Result<(), Failed> {
+    let word = Word { word: Some(word) }.encode_to_vec();
+    let mut way = way.lock().await;
+    way.write_u32(u32::try_from(word.len())?).await?;
+    Ok(way.write_all(&word).await?)
+}
+
+async fn from(way: &mut (impl AsyncRead + Unpin)) -> Result<W, Failed> {
     let length = way.read_u32().await?;
     let mut bytes = vec![0; usize::try_from(length)?];
     way.read_exact(&mut bytes).await?;
@@ -244,24 +279,153 @@ async fn a_server_that_was_never_reached_is_not_registered() -> Result<(), Faile
     Ok(())
 }
 
+/// Long enough for the part to see that its server is gone, and for the next try to be far off.
+const LONG_GONE: Duration = Duration::from_millis(8500);
+
+fn states(register: &link::Register) -> Vec<link::DeviceState> {
+    register.devices.iter().map(link::Device::state).collect()
+}
+
 #[tokio::test]
-async fn the_device_is_away_while_its_server_is() -> Result<(), Failed> {
+async fn a_server_that_is_lost_in_the_background_leaves_the_device_ready() -> Result<(), Failed> {
     let fake = Arc::new(Fake::default());
     let mut core = Core::meet(fake.clone()).await?;
-    for (gone, away) in [(true, true), (false, false)] {
-        fake.gone.store(gone, Ordering::SeqCst);
-        let register = core.register().await?;
-        let states: Vec<_> = register.devices.iter().map(link::Device::state).collect();
-        assert_eq!(
-            states
-                .iter()
-                .map(|s| *s == link::DeviceState::Away)
-                .collect::<Vec<_>>(),
-            [away]
-        );
-    }
-    // What the server has is told again.
+    fake.gone.store(true, Ordering::SeqCst);
+    let said = timeout(Duration::from_secs(5), core.register()).await;
+    assert!(said.is_err(), "{said:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_that_cannot_reach_the_server_makes_the_device_away_until_it_is_reached()
+-> Result<(), Failed> {
+    let fake = Arc::new(Fake::default());
+    let mut core = Core::start_with(fake.clone(), &[("retry_most_ms", 1000.0)]).await?;
+    core.take().await?;
+    core.list().await?;
+    fake.gone.store(true, Ordering::SeqCst);
+    sleep(Duration::from_secs(3)).await;
+    core.call(0xa, 1).await?;
+    // The end of the call and the state of the device, in either order.
+    let (mut ended, mut away) = (None, false);
+    timeout(SOON, async {
+        while ended.is_none() || !away {
+            match core.hear().await? {
+                W::Report(report) => {
+                    if let Some(report::What::Ended(end)) = report.what {
+                        ended = Some(end);
+                    }
+                }
+                W::Register(register) => {
+                    assert_eq!(states(&register), [link::DeviceState::Away]);
+                    away = true;
+                }
+                _ => {}
+            }
+        }
+        Ok::<_, Failed>(())
+    })
+    .await??;
+    assert_eq!(
+        ended.map(|end| end.text),
+        Some("the server is not reached".to_owned())
+    );
+    fake.gone.store(false, Ordering::SeqCst);
+    assert_eq!(states(&core.register().await?), [link::DeviceState::Ready]);
     assert_eq!(core.list().await?.tools.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_first_call_after_the_server_is_back_does_not_wait_for_the_next_try()
+-> Result<(), Failed> {
+    let fake = Arc::new(Fake::default());
+    let mut core = Core::meet(fake.clone()).await?;
+    fake.gone.store(true, Ordering::SeqCst);
+    sleep(LONG_GONE).await;
+    fake.gone.store(false, Ordering::SeqCst);
+    let started = fake.started.load(Ordering::SeqCst);
+    let asked = Instant::now();
+    // Two that come together are answered over one new session.
+    core.call_with(0xa, 1, r#"{"bytes":1}"#).await?;
+    core.call_with(0xa, 2, r#"{"bytes":1}"#).await?;
+    for _ in 0..2 {
+        let (_, what) = core.report().await?;
+        assert_eq!(outcome(&what), Some(link::Outcome::Done), "{what:?}");
+    }
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(fake.started.load(Ordering::SeqCst), started + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_spec_shortens_the_wait_between_two_tries() -> Result<(), Failed> {
+    let fake = Arc::new(Fake::default());
+    let mut core = Core::start_with(fake.clone(), &[("retry_most_ms", 1000.0)]).await?;
+    core.take().await?;
+    core.list().await?;
+    fake.gone.store(true, Ordering::SeqCst);
+    sleep(LONG_GONE).await;
+    let started = fake.started.load(Ordering::SeqCst);
+    fake.gone.store(false, Ordering::SeqCst);
+    // No call asks for it.
+    timeout(Duration::from_secs(4), async {
+        while fake.started.load(Ordering::SeqCst) == started {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_waits_ten_seconds_at_most_for_a_server_that_does_not_answer() -> Result<(), Failed>
+{
+    let fake = Arc::new(Fake::default());
+    let mut core = Core::meet(fake.clone()).await?;
+    fake.mute.store(true, Ordering::SeqCst);
+    sleep(Duration::from_secs(4)).await;
+    let asked = Instant::now();
+    core.call(0xa, 1).await?;
+    let (_, what) = core.report().await?;
+    let waited = asked.elapsed();
+    assert!(
+        (Duration::from_secs(9)..Duration::from_secs(13)).contains(&waited),
+        "{waited:?}"
+    );
+    assert!(
+        matches!(&what, report::What::Ended(end) if end.text == "the server is not reached"),
+        "{what:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_that_is_stopped_while_it_waits_for_the_server_is_not_sent() -> Result<(), Failed> {
+    let fake = Arc::new(Fake::default());
+    let mut core = Core::meet(fake.clone()).await?;
+    fake.mute.store(true, Ordering::SeqCst);
+    sleep(Duration::from_secs(4)).await;
+    core.call(0xa, 1).await?;
+    let asked = Instant::now();
+    core.stop(
+        2,
+        link::stop::What::One(link::StopOne {
+            key: Some(link::Key {
+                origin: 0xa,
+                number: 1,
+            }),
+            retry: 1,
+        }),
+    )
+    .await?;
+    let (_, what) = core.report().await?;
+    assert_eq!(outcome(&what), Some(link::Outcome::Stopped), "{what:?}");
+    assert!(asked.elapsed() < Duration::from_secs(4));
     Ok(())
 }
 

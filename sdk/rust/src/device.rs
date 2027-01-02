@@ -254,8 +254,9 @@ impl Mark {
 pub struct Unit {
     /// Its name within the part; empty for a part that has one.
     pub name: String,
-    /// The thing's own identity, or empty where it has none.
-    pub own: String,
+    /// The thing's own identity, or empty where it has none. A part in a box says it to the core as
+    /// text, so there it is UTF-8.
+    pub own: Vec<u8>,
     /// The mark written down with its memory. `None` where there is no memory: the answer to the
     /// registration then says the mark to keep from now on.
     pub mark: Option<Mark>,

@@ -34,6 +34,7 @@ async fn run() -> Result<i32, Box<dyn Error>> {
         token_file: None,
         ca_pem,
         gateway: None,
+        gateway_puts_token: false,
     })?;
     let mut script = String::new();
     std::io::stdin().read_to_string(&mut script)?;

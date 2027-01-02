@@ -94,6 +94,7 @@ impl Desk {
             program: part.program.clone(),
             arguments: part.arguments.clone(),
             settings: part.settings.clone(),
+            folder_shell: part.folder_shell.clone(),
         };
         let mut told = false;
         for value in part.settings.values_mut() {

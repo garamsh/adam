@@ -29,6 +29,6 @@ adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-core-decide = { version = "0.0.0", path = "../../core/decide" }
 adam-core-linux = { version = "0.0.0", path = "../../core/linux" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
+tokio = { version = "1.55.0", features = ["io-util", "net"] }
 # The suite of the kind that the part brings.
 adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
-tokio = { version = "1.55.0", features = ["io-util", "net"] }

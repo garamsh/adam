@@ -226,6 +226,7 @@ dependencies = [
 name = "adam-mica-link"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-link",
  "adam-mica-link",
  "adam-sdk",

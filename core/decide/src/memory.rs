@@ -65,6 +65,10 @@ pub struct Memory {
     pub units: Vec<String>,
 }
 
+/// What stands for the digest of what was said once that is forgotten: the key still stands for its input, with
+/// whatever content.
+pub const FORGOTTEN: [u8; 32] = [0; 32];
+
 /// The key of an input, which is known for longer than the input is kept.
 #[derive(Clone, PartialEq, Debug)]
 pub struct InputKey {
@@ -72,7 +76,7 @@ pub struct InputKey {
     pub key: String,
     /// Of the input.
     pub number: u64,
-    /// SHA-256 of what the input was.
+    /// SHA-256 of what the input was, or [`FORGOTTEN`].
     pub digest: [u8; 32],
 }
 
@@ -230,6 +234,11 @@ impl Remembered {
         self.origin
     }
 
+    /// The highest number of an input that was given.
+    pub fn last_input(&self) -> u64 {
+        self.last_input
+    }
+
     /// It is on the disk.
     pub fn is_written(&self) -> bool {
         self.is_written
@@ -238,6 +247,14 @@ impl Remembered {
     /// The memory as one that never began, but for what outlives it: inputs that came behind this number, and the
     /// keys of all, so that none of them comes again.
     pub fn anew(&mut self, origin: u64, forgotten: u64) -> Self {
+        // A digest says whether a text that somebody has is the one that was said.
+        for known in self
+            .keys
+            .iter_mut()
+            .filter(|known| known.number <= forgotten)
+        {
+            known.digest = FORGOTTEN;
+        }
         Self {
             origin,
             last_input: self.last_input,
@@ -317,7 +334,7 @@ impl Remembered {
     fn under(&self, key: &str, what: &InputWhat) -> Option<Result<Taken, NotTaken>> {
         let mut keys = self.keys.iter().rev();
         let known = keys.find(|known| !key.is_empty() && known.key == key)?;
-        if known.digest != what.digest() {
+        if known.digest != FORGOTTEN && known.digest != what.digest() {
             return Some(Err(NotTaken::OtherUnderKey));
         }
         let waiting = self.inputs.get(&known.number);

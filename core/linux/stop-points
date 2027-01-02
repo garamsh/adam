@@ -1,5 +1,13 @@
 events.after
 events.before
+forget-done.after
+forget-done.before
+forget-empty.after
+forget-empty.before
+forget-nothing.after
+forget-nothing.before
+forget-rewrite.after
+forget-rewrite.before
 open.after
 open.before
 probe.after

@@ -3,6 +3,7 @@
 //! ```text
 //! url              the server's endpoint, http or https; needed
 //! call_timeout_ms  how long one call may take
+//! retry_most_ms    the longest wait between two tries to reach the server
 //! only_reads       names of the tools that only read
 //! key              where the server needs a key: {secret, header, prefix}. `secret` names a secret
 //!                  of the box, `header` is Authorization and `prefix` "Bearer " unless they say else.
@@ -17,6 +18,9 @@ use reqwest::Url;
 
 /// How long a call waits for its answer unless the spec says otherwise.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// The longest wait between two tries unless the spec says otherwise, and the least it can say.
+const RETRY_MOST: Duration = Duration::from_secs(60);
+const RETRY_LEAST_MS: f64 = 1000.0;
 /// The name of the endpoint of the box's HTTP proxy.
 const GATEWAY: &str = "gateway";
 
@@ -29,6 +33,7 @@ pub struct Settings {
     /// The header that carries the placeholder of the server's key, and its value.
     pub(crate) key: Option<(String, String)>,
     pub(crate) call_timeout: Duration,
+    pub(crate) retry_most: Duration,
     pub(crate) only_reads: Vec<String>,
 }
 
@@ -57,7 +62,14 @@ impl Settings {
     /// When a setting is missing or is not what it has to be.
     pub fn read(part: &Part) -> Result<Self, Invalid> {
         let values = &part.settings;
-        only(values, &["url", "call_timeout_ms", "only_reads", "key"])?;
+        let names = [
+            "url",
+            "call_timeout_ms",
+            "retry_most_ms",
+            "only_reads",
+            "key",
+        ];
+        only(values, &names)?;
         let url = match values.get("url") {
             Some(Value::Text(url)) if !url.is_empty() => url,
             _ => return Err(invalid("the setting url is missing")),
@@ -79,6 +91,19 @@ impl Settings {
             Some(_) => {
                 return Err(invalid(
                     "the setting call_timeout_ms is not a positive whole number",
+                ));
+            }
+        };
+        let retry_most = match values.get("retry_most_ms") {
+            None => RETRY_MOST,
+            Some(Value::Number(ms))
+                if *ms >= RETRY_LEAST_MS && *ms <= f64::from(i32::MAX) && ms.fract() == 0.0 =>
+            {
+                Duration::from_secs_f64(ms / 1000.0)
+            }
+            Some(_) => {
+                return Err(invalid(
+                    "the setting retry_most_ms is not a whole number of at least 1000",
                 ));
             }
         };
@@ -104,6 +129,7 @@ impl Settings {
             gateway: part.endpoints.get(GATEWAY).map(PathBuf::from),
             key,
             call_timeout,
+            retry_most,
             only_reads,
         })
     }
@@ -188,6 +214,26 @@ mod tests {
         let url = ("url", text("https://other.test/mcp"));
         assert!(Settings::read(&given(std::slice::from_ref(&url))).is_ok());
         assert!(Settings::read(&given(&[url, ("key", key("mcp"))])).is_err());
+    }
+
+    #[test]
+    fn the_longest_wait_between_tries_is_a_minute_or_at_least_a_second() {
+        let url = ("url", text("http://tools.test"));
+        let read = |more: Option<Value>| {
+            let mut settings = vec![url.clone()];
+            settings.extend(more.map(|value| ("retry_most_ms", value)));
+            Settings::read(&given(&settings))
+                .ok()
+                .map(|settings| settings.retry_most)
+        };
+        assert_eq!(read(None), Some(Duration::from_secs(60)));
+        assert_eq!(
+            read(Some(Value::Number(1000.0))),
+            Some(Duration::from_secs(1))
+        );
+        for refused in [Value::Number(999.0), Value::Number(1500.5), text("2000")] {
+            assert_eq!(read(Some(refused)), None);
+        }
     }
 
     #[test]

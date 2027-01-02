@@ -14,6 +14,7 @@ use adam_link::{
 
 use crate::check::{Failure, Outcome, ensure};
 use crate::launcher::Launcher;
+use crate::machine::Machine;
 use crate::part::Part;
 use crate::play::{Core, PATIENCE};
 use crate::way::Lane;
@@ -27,6 +28,8 @@ const LARGEST: u32 = 1 << 20;
 pub struct Brain {
     /// Its launcher. A part that runs what it does itself does not use it.
     pub launcher: Launcher,
+    /// Where the folder of the check is.
+    pub machine: Machine,
     /// The core that it talks to.
     pub core: Core,
     /// The registration that it made last.
@@ -63,11 +66,14 @@ impl Brain {
     /// Starts the part and takes its unit.
     pub fn meet(part: &Part, folder: &Path) -> Result<Self, Failure> {
         let launcher = Launcher::serve(folder)?;
+        let machine = Machine::new(part.folder_shell.clone());
+        machine.make_folder(launcher.folder())?;
         let mut core = part.start(folder, &[("boxes", launcher.socket())])?;
         core.max_word = LARGEST;
         core.room = LARGEST;
         let mut brain = Self {
             launcher,
+            machine,
             core,
             registered: Register::default(),
             epoch: 1,

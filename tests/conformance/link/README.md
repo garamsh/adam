@@ -64,6 +64,12 @@ whose brain asks a model. It prints its `127.0.0.1:<port>` and serves until it i
 machine that the suite runs on, as its user, in a folder of the check's own, with a second folder that is given to read. `--setting <name>=<value>` gives a
 setting of the part, in which `{folder}` is that folder.
 
+A part whose commands and files are on another machine is checked with `--folder-shell <program>`: the
+program reads a script for `sh` from its standard input, runs it on that machine, writes what it writes and
+ends with its status. The suite makes the folder of each check there at the same path, and reads and writes
+its files and looks at its processes through it. A check that is a rule of a launcher's box is not run, and
+is named as skipped.
+
 `suite tools` brings its own tool server, and tells the part its address in the setting `url`, or in every setting
 whose value holds `{server}`.
 

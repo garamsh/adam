@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adam_sdk::kinds::tools::{CallEnd, Part, Reason, Tool, ToolList};
+use adam_sdk::tunnel::Tunnel;
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CancelledNotificationParam, ClientCapabilities,
@@ -97,6 +98,8 @@ impl ClientHandler for Handler {
 pub(crate) struct Server {
     url: String,
     gateway: Option<String>,
+    /// Where the part itself speaks TLS through the gateway: its socket, which `http` uses.
+    _tunnel: Option<Tunnel>,
     headers: HashMap<HeaderName, HeaderValue>,
     http: reqwest::Client,
 }
@@ -119,20 +122,32 @@ impl Server {
     pub(crate) fn new(settings: &Settings) -> Result<Self, Error> {
         let broken = |message: &str| Error::Server(message.to_owned());
         let mut url = settings.url.clone();
-        let gateway = match &settings.gateway {
-            None => None,
-            Some(socket) => {
-                // The gateway speaks TLS to the server. The port stays, also where it was the
-                // default.
-                if url.scheme() == "https" {
-                    let port = url.port_or_known_default();
-                    url.set_scheme("http")
-                        .and_then(|()| url.set_port(port))
-                        .map_err(|()| broken("a URL the gateway cannot be given"))?;
-                }
-                Some(socket.to_string_lossy().into_owned())
+        let mut gateway = None;
+        let mut tunnel = None;
+        if let Some(socket) = &settings.gateway {
+            if url.scheme() != "https" {
+                gateway = Some(socket.to_string_lossy().into_owned());
+            } else if settings.key.is_some() {
+                // The gateway puts the key in and speaks TLS to the server. The port stays, also
+                // where it was the default.
+                let port = url.port_or_known_default();
+                url.set_scheme("http")
+                    .and_then(|()| url.set_port(port))
+                    .map_err(|()| broken("a URL the gateway cannot be given"))?;
+                gateway = Some(socket.to_string_lossy().into_owned());
+            } else {
+                // With no key the gateway only carries the bytes, so the TLS is the part's.
+                let authority = format!(
+                    "{}:{}",
+                    url.host_str().unwrap_or_default(),
+                    url.port_or_known_default().unwrap_or(443)
+                );
+                tunnel = Some(
+                    Tunnel::open(socket.clone(), authority)
+                        .map_err(|_| broken("no way through the gateway can be made"))?,
+                );
             }
-        };
+        }
         let mut headers = HashMap::new();
         if let Some((name, value)) = &settings.key {
             let name = HeaderName::from_bytes(name.as_bytes())
@@ -141,15 +156,20 @@ impl Server {
                 .map_err(|_| broken("key.prefix has what a header cannot"))?;
             headers.insert(name, value);
         }
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             // A redirect would send a call again, and the key to another place.
             .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
+            .no_proxy();
+        if let Some(tunnel) = &tunnel {
+            http = http.unix_socket(tunnel.path());
+        }
+        let http = http
             .build()
             .map_err(|_| broken("no HTTP client can be made"))?;
         Ok(Self {
             url: url.into(),
             gateway,
+            _tunnel: tunnel,
             headers,
             http,
         })
