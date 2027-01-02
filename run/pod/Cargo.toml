@@ -1,0 +1,38 @@
+[package]
+name = "adam-pod"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-box = { path = "../box" }
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-launcher = { path = "../launcher" }
+landlock = "0.4.8"
+libc = "0.2.189"
+nix = { version = "0.32.0", default-features = false, features = ["signal", "process"] }
+prost = "0.14.6"
+rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "net", "process", "thread"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", default-features = false, features = ["macros", "net", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+# The launcher that the test stands in for, and the plugin, which looks at the kernel.
+rustix = { version = "1.1.7", default-features = false, features = ["net"] }
+tempfile = "3.27.0"
+
+[[bin]]
+name = "adam-wrapper"
+path = "src/main.rs"
+
+[[test]]
+name = "wrapper"
+# The test program is also the wrapper of its containers and the plugin in them.
+harness = false
