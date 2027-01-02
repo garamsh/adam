@@ -34,7 +34,13 @@ impl Body {
         let run = Run::open(folder.path(), |_| Ok(Vec::new())).unwrap();
         let remote = run.remote();
         let (sees, seen) = mpsc::channel();
-        let run = thread::spawn(move || run.run(|one| drop(sees.send(one))));
+        // Of the ways themselves the launcher's tests tell.
+        let told = move |one| {
+            if !matches!(one, Seen::Session { .. } | Seen::Closed { .. }) {
+                drop(sees.send(one));
+            }
+        };
+        let run = thread::spawn(move || run.run(told));
         Self {
             remote,
             seen,

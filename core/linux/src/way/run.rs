@@ -64,6 +64,18 @@ pub enum Seen {
         /// Where the part says that the unit can act.
         reach: Reach,
     },
+    /// A session of a part has begun, anew where there was one, or is over.
+    Session {
+        /// Whose.
+        link: LinkId,
+        /// There is one now.
+        up: bool,
+    },
+    /// The way of a part is closed, whether or not it ever had a session.
+    Closed {
+        /// Whose.
+        link: LinkId,
+    },
     /// A device side has answered a halt or a release, and could not make sure of these.
     Stopped {
         /// Who answered.
@@ -240,6 +252,10 @@ pub struct Run {
     last_event: watch::Sender<u64>,
     /// What happened to actions and is not on the disk yet.
     happened: Vec<Event>,
+    /// The session of each way as [`Run::run`] has last told it.
+    sessions: BTreeMap<LinkId, u32>,
+    /// The ways that were closed and are not told yet.
+    closed: Vec<LinkId>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
 }
@@ -304,6 +320,8 @@ impl Run {
             configured,
             last_event,
             happened: Vec::new(),
+            sessions: BTreeMap::new(),
+            closed: Vec::new(),
             broken: None,
         })
     }
@@ -331,6 +349,7 @@ impl Run {
             if let Some(broken) = self.broken.take() {
                 return Err(broken);
             }
+            self.tell_ways(&mut seen);
             if !self.ended && Instant::now() >= tick_at {
                 self.hear_what_waits();
                 self.core.tick(now(self.started));
@@ -487,6 +506,23 @@ impl Run {
         if let Some(out) = self.out.remove(&link) {
             out.close();
             self.core.closed(link);
+            self.closed.push(link);
+        }
+    }
+
+    /// Tells which ways are closed, and which sessions are others than the last time.
+    fn tell_ways(&mut self, seen: &mut impl FnMut(Seen)) {
+        for link in std::mem::take(&mut self.closed) {
+            self.sessions.remove(&link);
+            seen(Seen::Closed { link });
+        }
+        for &link in self.out.keys() {
+            let session = self.core.session(link);
+            if self.sessions.get(&link).copied().unwrap_or(0) != session {
+                self.sessions.insert(link, session);
+                let up = session != 0;
+                seen(Seen::Session { link, up });
+            }
         }
     }
 

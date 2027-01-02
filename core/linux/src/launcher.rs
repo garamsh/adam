@@ -45,6 +45,8 @@ const MOST_REASON: usize = 120;
 const ASKED_FOR: Duration = Duration::from_secs(10);
 /// A part of which nothing was heard for this long is lost.
 const LOST_AFTER_MS: u32 = 10_000;
+/// A part that has had no session for this long, since it was started or since its last one, does not run.
+const SESSION_WITHIN: Duration = Duration::from_secs(10);
 
 /// The connection to the launcher.
 pub struct Launcher {
@@ -81,6 +83,10 @@ struct Alive {
     link: LinkId,
     /// The core has given its way up, though its process may still be there.
     lost: bool,
+    /// It has a session.
+    up: bool,
+    /// Since when it has run without one. None while it has one, and until it is said to have started.
+    without: Option<Instant>,
 }
 
 /// A question of the deciding part that the launcher has not answered.
@@ -136,6 +142,18 @@ impl Asker {
                     let of_it = parts.alive.values_mut().filter(|one| one.link == *link);
                     of_it.for_each(|one| one.lost = true);
                 }
+            }
+            Seen::Session { link, up } => {
+                let mut parts = self.shared.parts();
+                for one in parts.alive.values_mut().filter(|one| one.link == *link) {
+                    one.up = *up;
+                    one.without = (!up).then(Instant::now);
+                }
+            }
+            Seen::Closed { link } => {
+                let mut parts = self.shared.parts();
+                let of_it = parts.alive.values_mut().filter(|one| one.link == *link);
+                of_it.for_each(|one| one.lost = true);
             }
             Seen::Doing { .. } | Seen::Stopped { .. } => {}
         }
@@ -235,10 +253,13 @@ impl Starter for Launcher {
             key: part.key.clone(),
             command_box: None,
         };
-        self.shared
-            .parts()
-            .alive
-            .insert(instance.clone(), Alive { link, lost: false });
+        let alive = Alive {
+            link,
+            lost: false,
+            up: false,
+            without: None,
+        };
+        self.shared.parts().alive.insert(instance.clone(), alive);
         // Dropped where the message does not go: that ends what may have started, and closes the way.
         let running = Running {
             shared: self.shared.clone(),
@@ -254,7 +275,8 @@ impl Starter for Launcher {
     fn runs(&self, running: &Running) -> bool {
         let parts = self.shared.parts();
         let of_it = parts.alive.get(&running.instance);
-        of_it.is_some_and(|one| !one.lost)
+        let late = |since: Instant| since.elapsed() >= SESSION_WITHIN;
+        of_it.is_some_and(|one| !one.lost && !one.without.is_some_and(late))
     }
 }
 
@@ -333,6 +355,14 @@ impl Shared {
 
     fn hear(&self, told: LauncherToCore) {
         let instance = match told.message {
+            Some(Told::PluginStarted(started)) => {
+                if let Some(one) = self.parts().alive.get_mut(&started.instance)
+                    && !one.up
+                {
+                    one.without = Some(Instant::now());
+                }
+                return;
+            }
             Some(Told::PluginEnded(ended)) => ended.instance,
             Some(Told::PluginNotStarted(not)) => {
                 log(&format!("{} does not start: {}", not.plugin, not.reason));
