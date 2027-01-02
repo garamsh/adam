@@ -8,10 +8,12 @@ mod apart;
 mod filter;
 mod maker;
 mod memory;
+mod place;
 mod record;
 pub mod stop;
 mod supervise;
 mod sys;
+mod wall;
 
 use std::num::NonZeroU64;
 use std::os::fd::BorrowedFd;
@@ -38,6 +40,7 @@ pub const MAX_TASKS: u32 = 4096;
 const SUPERVISOR_PATH: &str = "/run/adam/supervisor";
 
 pub use supervise::supervise;
+pub use wall::{HOME_TARGET, Program, RUN_FOLDER, Wall, WallError, machine_files};
 
 /// One thing a box holds.
 #[derive(Debug)]
