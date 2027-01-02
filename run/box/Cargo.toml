@@ -1,0 +1,25 @@
+[package]
+name = "adam-box"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Lets a test of the whole body stop a launcher or a supervisor at the places at which a crash could
+# matter. A build that serves does not have it.
+stop-points = []
+
+[lints]
+workspace = true
+
+[dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["signal"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "fs", "pipe", "process"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+
+[dev-dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["signal"] }
+tempfile = "3.27.0"
