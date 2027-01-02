@@ -6,6 +6,7 @@
 pub mod boxes;
 mod commands;
 pub mod files;
+mod kind;
 mod service;
 
 use std::path::PathBuf;
@@ -39,7 +40,8 @@ pub enum Error {
     Launcher(String),
 }
 
-/// Runs the sandbox until the core is lost. What runs in boxes goes on after that.
+/// Runs the sandbox until the link to the core ends. What runs in boxes goes on after that. A core
+/// that falls silent is waited for, over the same link.
 ///
 /// # Errors
 ///

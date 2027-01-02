@@ -548,20 +548,41 @@ fn an_end_is_said_once_and_kept(subject: &Subject, folder: &Path) -> Checked {
     Ok(())
 }
 
+/// How long the action glows that is stopped while nobody reads.
+const GLOWS: Duration = Duration::from_secs(10);
+/// A way is full when answers have come and nothing more for this long: longer than a part is silent.
+const STILL: Duration = Duration::from_millis(1_500);
+
+/// Waits until the part has filled the way with answers, by what lies there unread: a part that is only slow has
+/// not met the full way yet, however long it was given.
+fn full(core: &mut Core, before: u64) -> Checked {
+    let until = Instant::now() + GLOWS - STILL * 2;
+    let (mut unread, mut since) = (before, Instant::now());
+    // Two answers at the least.
+    while unread < before + 40 || since.elapsed() < STILL {
+        ensure(Instant::now() < until, "the way did not fill")?;
+        core.nothing("nothing", Duration::from_millis(50), |_| false)?;
+        let now = core.way.unread()?;
+        if now != unread {
+            (unread, since) = (now, Instant::now());
+        }
+    }
+    Ok(())
+}
+
 fn a_stop_is_heard_while_nobody_reads(subject: &Subject, folder: &Path) -> Checked {
     let mut bench = Bench::start(subject, folder)?;
-    let act = bench.act(1, 6_000);
+    let act = bench.act(1, u32::try_from(GLOWS.as_millis())?);
     bench.send(act)?;
     bench.running(1)?;
+    let started = Instant::now();
     bench.core.way.read_sure(false);
+    let before = bench.core.way.unread()?;
     // Far more answers than the way holds.
     for _ in 0..64 {
         bench.ask(1)?;
     }
-    // Time for the part to meet the full way.
-    bench
-        .core
-        .nothing("nothing", Duration::from_millis(2_500), |_| false)?;
+    full(&mut bench.core, before)?;
     let stop = Stop {
         what: Some(stop::What::One(StopOne {
             key: Some(key(1)),
@@ -571,10 +592,9 @@ fn a_stop_is_heard_while_nobody_reads(subject: &Subject, folder: &Path) -> Check
     };
     bench.core.say_on(Lane::Urgent, W::Stop(stop.clone()))?;
     bench.core.say(W::Stop(stop))?;
-    // Longer than the action takes, so that one that was not stopped is done.
-    bench
-        .core
-        .nothing("nothing", Duration::from_secs(5), |_| false)?;
+    // Until after the action's own end, so that one that was not stopped is done.
+    let left = (GLOWS + Duration::from_secs(1)).saturating_sub(started.elapsed());
+    bench.core.nothing("nothing", left, |_| false)?;
     bench.core.way.read_sure(true);
     match bench.end(1)? {
         // By this Stop, and not by what a program does when it finds later that it heard nothing.

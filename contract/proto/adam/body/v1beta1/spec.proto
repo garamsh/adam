@@ -45,6 +45,9 @@ message Host {
   string to = 1;
   // The sources whose texts may be an instruction, such as `person`.
   repeated string trusted_sources = 2;
+  // The part that takes what a brain says to the owner: `Said` is there for each `say` on one of its devices
+  // that ends done. Empty: there is no `Said`.
+  string from = 3;
 }
 
 // A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and
@@ -97,6 +100,9 @@ message Plugin {
   // The new core: where what runs on its units can get to. Unspecified: what the part says. The core
   // takes the wider of the two, so neither can narrow the other.
   adam.plugin.v1beta1.Reach reach = 15;
+  // The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
+  // then gives it the way to open them.
+  adam.core.v1beta1.Box command_box = 16;
 }
 
 // What a spec says of a brain.

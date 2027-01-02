@@ -12,12 +12,12 @@ mod package;
 
 use std::collections::BTreeSet;
 
-use adam_core_decide::{ActionId, Part, Record};
+use adam_core_decide::{ActionId, Joined, Part, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
 use bench::{
-    ARM, BEND, Bench, DIG, FEEL, GROW, MIND, act, device, ended, hello, limb, part, register, said,
-    why,
+    ARM, BEND, Bench, DIG, FEEL, GROW, MIND, OTHER, act, device, ended, hello, limb, part,
+    register, said, why,
 };
 
 /// A mind comes that holds the arm. What it heard at the end, if it remembers.
@@ -219,6 +219,39 @@ fn what_was_refused_for_want_of_its_device_can_be_sent_to_one_that_is_there() {
         ..act(id, BEND, &[8, 5])
     };
     assert_eq!(told(&mut bench, nowhere), (None, Why::NoDevice));
+    bench.say(MIND, W::Act(act(id, BEND, &[8, 5])));
+    assert_eq!(acts(&mut bench), [id.into()]);
+}
+
+#[test]
+fn a_key_refused_for_a_device_that_the_part_does_not_use_is_free() {
+    let mut bench = Bench::empty(vec![limb()]);
+    arm_comes(&mut bench);
+    // The devices 1 and 2 are the arm's, and 3 is the leg's, which the mind is not joined to.
+    bench.join(OTHER, "leg");
+    bench.say(OTHER, register(0, vec![device(7, "left")]));
+    let mind = Part {
+        joined: Joined::To(vec![("hand".into(), "arm".into())]),
+        ..part("mind")
+    };
+    bench.core.opened(MIND, mind);
+    let uses = vec![Use {
+        kind: limb().name,
+        holds: true,
+        ..Use::default()
+    }];
+    bench.say(MIND, W::Hello(Hello { uses, ..hello() }));
+    let_go(&mut bench);
+    let id = ActionId {
+        origin: bench.origin(MIND),
+        number: 1,
+    };
+    bench.out.clear();
+    let unused = Act {
+        device: 3,
+        ..act(id, BEND, &[8, 5])
+    };
+    assert_eq!(told(&mut bench, unused), (None, Why::NoDevice));
     bench.say(MIND, W::Act(act(id, BEND, &[8, 5])));
     assert_eq!(acts(&mut bench), [id.into()]);
 }

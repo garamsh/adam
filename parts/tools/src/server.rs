@@ -32,7 +32,8 @@ use crate::settings::Settings;
 const MAX_LIST: usize = 8 << 20;
 const MAX_DESCRIPTION: usize = 64 << 10;
 /// The most bytes of the parts and the structured value of an answer, and of what a server asked.
-const MAX_ANSWER: usize = 8 << 20;
+/// The end of a call has to fit one word to the core.
+const MAX_ANSWER: usize = 960 << 10;
 /// The most bytes of one response or one event that are read.
 const MAX_RESPONSE: usize = 64 << 20;
 const MAX_PAGES: usize = 1000;
@@ -561,7 +562,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use adam_sdk::given::{Given, Secret, Value};
+    use adam_sdk::given::{Part as Given, Secret, Value};
     use adam_sdk::kinds::tools::{CallEnd, Part, Reason, Tool};
     use rmcp::model::{ErrorCode, ErrorData};
     use rmcp::service::ServiceError;

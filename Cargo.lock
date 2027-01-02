@@ -287,9 +287,13 @@ name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
+ "adam-link",
  "adam-sdk",
  "bytes",
  "libc",
+ "prost",
  "prost-types",
  "rustix",
  "sha2",
@@ -382,11 +386,19 @@ dependencies = [
 name = "adam-tools"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
+ "adam-link",
  "adam-sdk",
  "base64 0.22.1",
+ "command-fds",
+ "prost",
+ "prost-types",
  "reqwest",
  "rmcp",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
 ]

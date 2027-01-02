@@ -59,6 +59,10 @@ fn main() {
             goes_on_while_a_start_waits_for_its_gateway,
         ),
         (
+            "holds_the_boxes_of_commands_to_the_rules_of_a_plugin_s_box",
+            holds_the_boxes_of_commands_to_the_rules_of_a_plugin_s_box,
+        ),
+        (
             "the_program_serves_until_its_parent_is_gone",
             the_program_serves_until_its_parent_is_gone,
         ),
@@ -114,6 +118,10 @@ impl Body {
     }
 
     fn launcher_with(&self, gateway: Option<Rc<Gateway>>) -> Run {
+        self.launcher_changed(|config| config.gateway = gateway)
+    }
+
+    fn launcher_changed(&self, change: impl FnOnce(&mut Config)) -> Run {
         let maker = Maker::new(Tools {
             bubblewrap: std::env::var_os("ADAM_BWRAP").map(PathBuf::from),
             session: std::env::vars_os().collect(),
@@ -121,10 +129,10 @@ impl Body {
         })
         .expect("a maker");
         let (sender, happened) = unbounded_channel();
-        let config = Config {
+        let mut config = Config {
             folder: self.path("bodies/b"),
             maker,
-            gateway,
+            gateway: None,
             secrets: Secrets::new(),
             outside: Vec::new(),
             unknown: None,
@@ -133,6 +141,7 @@ impl Body {
             kept_for: Duration::from_secs(60),
             core_back_within: Duration::from_secs(2),
         };
+        change(&mut config);
         let service = self
             .runtime
             .block_on(Service::open(config, sender))
@@ -605,6 +614,9 @@ fn talk(folder: &Path, connection: core::Program) {
 
     let door = Layout::of(folder).door().join("boxes.sock");
     let boxes = connect(&door);
+    assert_eq!(memory_mark(&boxes, 5), 0);
+    sandbox(&boxes, 6, Ask::KeepMark(wire::KeepMark { mark: 42 }));
+    assert!(matches!(told(&boxes), (6, Told::MarkKept(_))));
     sandbox(
         &boxes,
         7,
@@ -631,6 +643,8 @@ fn talk(folder: &Path, connection: core::Program) {
         }),
     );
     assert!(matches!(told(&boxes), (8, Told::BoxesErased(_))));
+    // Erasing a conversation loses no memory.
+    assert_eq!(memory_mark(&boxes, 9), 42);
 
     // A connection that says what no message is has no more to say.
     (&boxes).write_all(&u32::MAX.to_be_bytes()).expect("sent");
@@ -647,6 +661,18 @@ fn talk(folder: &Path, connection: core::Program) {
     let (id, ended, _) = answer(&again);
     assert_eq!(id, 1);
     assert!(matches!(ended, Message::PluginEnded(_)), "{ended:?}");
+}
+
+/// The mark that the launcher keeps, as the sandbox learns it.
+fn memory_mark(boxes: &UnixStream, id: u64) -> u64 {
+    use wire::launcher_to_sandbox::Message as Told;
+    use wire::sandbox_to_launcher::Request as Ask;
+
+    sandbox(boxes, id, Ask::GetUnit(wire::GetUnit {}));
+    match told(boxes) {
+        (of, Told::Unit(unit)) if of == id => unit.memory_mark,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// A sluice that never answers holds back the starts, and nothing else.
@@ -730,6 +756,202 @@ fn goes_on_while_a_start_waits_for_its_gateway() {
         fs::write(&over, "").expect("written");
         assert_eq!(listed(&core), 1);
     });
+}
+
+const HOST: &str = "api.example.com:443";
+
+fn folder(source: &Path, target: &str, writable: bool) -> core::Box {
+    core::Box {
+        folders: vec![core::Folder {
+            source: source.to_str().expect("a path").to_owned(),
+            target: target.to_owned(),
+            writable,
+        }],
+        ..core::Box::default()
+    }
+}
+
+fn secret(name: &str, host: &str, placeholder: &str) -> core::Secret {
+    core::Secret {
+        name: name.to_owned(),
+        hosts: vec![host.to_owned()],
+        placeholder: placeholder.to_owned(),
+    }
+}
+
+/// Each rule of what a box holds, broken once in the box of a plugin and once in the boxes of its
+/// commands. Both are refused, for the same reason, before anything runs.
+fn holds_the_boxes_of_commands_to_the_rules_of_a_plugin_s_box() {
+    let body = Body::new();
+    let program = body.program("connection", "exec sleep 300");
+    let free = body.path("free");
+    let outside = body.path("outside");
+    for made in [&free, &outside] {
+        fs::create_dir(made).expect("made");
+    }
+    let file = body.path("connection");
+    let held = outside.join("the-core");
+    fs::write(&held, "").expect("written");
+    let run = body.launcher_changed(|config| {
+        config.secrets = [("token", "value"), ("model", "key")]
+            .map(|(name, value)| (name.to_owned(), zeroize::Zeroizing::new(value.into())))
+            .into();
+        config.outside = vec![adam_box::Program {
+            of: "the core".to_owned(),
+            names: vec![held.clone()],
+        }];
+    });
+    let mut service = run.service;
+
+    let with_secrets = |secrets: Vec<core::Secret>| core::Box {
+        hosts: vec![HOST.to_owned()],
+        secrets,
+        ..folder(&free, "/work", false)
+    };
+    let token = |placeholder: &str| secret("token", HOST, placeholder);
+    let cases: Vec<(&str, core::Box)> = vec![
+        (
+            "not an absolute path",
+            folder(Path::new("free"), "/work", false),
+        ),
+        ("not a folder", folder(&file, "/work", false)),
+        (
+            "folder of the bodies",
+            folder(&body.path("bodies"), "/work", false),
+        ),
+        (
+            "may not write in the folder",
+            folder(&outside, "/work", true),
+        ),
+        ("not a clean absolute path", folder(&free, "work", false)),
+        (
+            "not a clean absolute path",
+            folder(&free, "/work/../etc", false),
+        ),
+        (
+            "every box has something else",
+            folder(&free, "/etc/work", false),
+        ),
+        (
+            "every box has something else",
+            folder(&free, "/run/adam/work", false),
+        ),
+        (
+            "every box has for itself",
+            folder(&free, "/home/agent", false),
+        ),
+        (
+            "where the box has its program",
+            folder(&free, &program.path, false),
+        ),
+        (
+            "is not among the hosts",
+            core::Box {
+                private_hosts: vec!["10.0.0.1:80".to_owned()],
+                ..with_secrets(Vec::new())
+            },
+        ),
+        (
+            "is not named in full",
+            core::Box {
+                hosts: vec!["*.local:80".to_owned()],
+                private_hosts: vec!["*.local:80".to_owned()],
+                ..folder(&free, "/work", false)
+            },
+        ),
+        (
+            "is not the name of a secret",
+            with_secrets(vec![secret("A", HOST, "0123456789abcdef")]),
+        ),
+        (
+            "was not given the secret",
+            with_secrets(vec![secret("absent", HOST, "0123456789abcdef")]),
+        ),
+        (
+            "which the box may not reach",
+            with_secrets(vec![secret(
+                "token",
+                "other.example.com:443",
+                "0123456789abcdef",
+            )]),
+        ),
+        ("visible ASCII", with_secrets(vec![token("short")])),
+        (
+            "hold each other",
+            with_secrets(vec![
+                token("0123456789abcdef"),
+                secret("model", HOST, "0123456789abcdefg"),
+            ]),
+        ),
+        (
+            "is there twice",
+            with_secrets(vec![token("0123456789abcdef"), token("fedcba9876543210")]),
+        ),
+        (
+            "this launcher has no gateway",
+            with_secrets(vec![token("0123456789abcdef")]),
+        ),
+    ];
+
+    let mut reason = |start: wire::StartPlugin| {
+        let (ordinary, other) = UnixStream::pair().expect("a pair");
+        let (urgent, second) = UnixStream::pair().expect("a pair");
+        let sockets = vec![OwnedFd::from(other), OwnedFd::from(second)];
+        let refused = body
+            .runtime
+            .block_on(service.start_plugin(start, sockets))
+            .expect_err("refused");
+        drop((ordinary, urgent));
+        refused.to_string()
+    };
+    let start = || plugin("connection", "one", program.clone());
+    for (expected, broken) in cases {
+        let mut own = start();
+        own.r#box = Some(broken.clone());
+        let told = reason(own);
+        assert!(told.contains(expected), "box, {expected}: {told}");
+
+        let mut commands = start();
+        commands.command_box = Some(broken);
+        let told = reason(commands);
+        assert!(told.contains(expected), "command_box, {expected}: {told}");
+    }
+
+    // What only a command box can break.
+    let mut commands = start();
+    commands.command_box = Some(core::Box {
+        sockets: vec![core::LocalSocket {
+            name: "desk".to_owned(),
+            source: "/nowhere".to_owned(),
+        }],
+        ..folder(&free, "/work", false)
+    });
+    assert!(reason(commands).contains("get no socket of the machine"));
+
+    // A brain has no secret in either.
+    for in_commands in [false, true] {
+        let mut brain = start();
+        brain.key = "model".to_owned();
+        let holding = Some(with_secrets(vec![token("0123456789abcdef")]));
+        if in_commands {
+            brain.command_box = holding;
+        } else {
+            brain.r#box = holding;
+        }
+        let told = reason(brain);
+        assert!(told.contains("a brain's box has no secret"), "{told}");
+    }
+
+    // A brain's key is the secret of nothing, also not of its own commands.
+    let mut commands = start();
+    commands.key = "model".to_owned();
+    commands.command_box = Some(with_secrets(vec![secret(
+        "model",
+        HOST,
+        "0123456789abcdef",
+    )]));
+    assert!(reason(commands).contains("a brain's box has no secret"));
+    assert!(service.plugins().is_empty());
 }
 
 /// Serves a launcher of the body to `client` until that returns.

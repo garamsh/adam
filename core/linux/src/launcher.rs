@@ -251,7 +251,7 @@ impl Starter for Launcher {
             start: Some(told_at_its_start(part)),
             r#box: Some(part.contents.clone().unwrap_or_default()),
             key: part.key.clone(),
-            command_box: None,
+            command_box: part.command_box.clone(),
         };
         let alive = Alive {
             link,

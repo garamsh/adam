@@ -7,7 +7,7 @@ mod settings;
 
 use adam_sdk::connection::{Connection, Program};
 use adam_sdk::device::{Kind, KindError};
-use adam_sdk::given::Given;
+use adam_sdk::given;
 use adam_sdk::kinds::tools;
 use adam_sdk::link::Link;
 use adam_sdk::session::SessionError;
@@ -28,19 +28,19 @@ pub enum Error {
     Server(String),
 }
 
-/// Serves the tool server of `given` over `link` until the core is lost.
+/// Serves the tool server of `part` over `link` until the core is lost.
 ///
 /// # Errors
 ///
 /// When the session with the core fails, or no server can be reached with these settings.
-pub async fn run(link: Link, given: &Given, settings: Settings) -> Result<(), Error> {
+pub async fn run(link: Link, part: &given::Part, settings: Settings) -> Result<(), Error> {
     let server = server::Server::new(&settings)?;
     let program = Program {
         name: "adam-tools".to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
     let connection = Connection::open(link, program, vec![Kind::common(tools::KIND)?]).await?;
-    match service::serve(connection, server, given.plugin.clone(), settings).await {
+    match service::serve(connection, server, part.name.clone(), settings).await {
         Err(Error::Session(SessionError::CoreLost)) => Ok(()),
         ended => ended,
     }
