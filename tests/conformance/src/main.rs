@@ -21,7 +21,7 @@ usage:
       [--key <name>=<descriptor>]... [--broken <how>]...
   adam-conformance fake plugin <brain|computer|microphone|screen|speaker|tools> [--broken <how>]...
   adam-conformance fake model --model-key <made-up key> [--authority <file>] [--parent-fd <descriptor>]
-  adam-conformance suite <brain|command|core|files|keyboard|launcher|microphone|monitor|pointer|speaker|tools>
+  adam-conformance suite <brain|command|core|files|keyboard|launcher|launcher-v1beta2|microphone|monitor|pointer|speaker|tools>
       [--setting <name>=<value>]... [--command-box yes] [--folder-shell <program>] [--model <provider>/<name>]
       [--model-key <made-up key>] [--call '<tool> <JSON object>'] [--only <part of a check's name>]
       -- <program> [<argument>]...";
@@ -48,6 +48,7 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["supervise", folder] => boxes::supervise(folder.as_ref()).map_err(FakeError::from),
         ["probe"] => suite::probe::run(),
+        ["probe-v2"] => suite::probe_v2::run(),
         ["fake", "plugin", name, rest @ ..] => match (FakePlugin::named(name), options(rest)) {
             (Some(plugin), Ok(options)) => match Faults::new(options.broken, plugin.faults()) {
                 Ok(faults) => plugin.run_inherited(faults),

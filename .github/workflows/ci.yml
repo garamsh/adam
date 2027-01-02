@@ -95,11 +95,23 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: make lint breaking
 
+  # In two jobs, so that each ends well within its limit. The second takes every crate that the first does
+  # not name, so a new crate is tested without a change here.
   test-rust:
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: conformance
+            tests: -p adam-conformance
+            targets: test-rust
+          - shard: rest
+            tests: --workspace --exclude adam-conformance
+            targets: test-rust test-rust-stops test-rust-root build-rust
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,11 +123,18 @@ jobs:
           echo "runner image: $ImageOS $ImageVersion"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          # Both read one cache. The job that builds the most writes it.
+          shared-key: test-rust
+          save-if: ${{ github.event_name == 'push' && matrix.shard == 'rest' }}
+      # The tests of run/box hold its boxes against those of the Go package.
+      # The release of sluice that the tests of run/sluice run is read from go.mod.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       # The stability tests make a small disk with bubblewrap.
       - uses: ./.github/actions/boxes
       - name: Test the crates
-        run: make test-rust test-rust-root build-rust
+        run: make ${{ matrix.targets }} RUST_TESTS="${{ matrix.tests }}"
 
   # The code of the comparison, with no model. The tests of its gate use the runner's docker.
   test-bench:
@@ -302,7 +321,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.slow == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -313,6 +332,9 @@ jobs:
           test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
           echo "runner image: $ImageOS $ImageVersion"
           echo "kernel: $(uname -r), security modules: $(cat /sys/kernel/security/lsm)"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
