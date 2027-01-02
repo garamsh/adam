@@ -12,9 +12,23 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut files = Vec::new();
     collect(&root, &mut files)?;
-    // The Link contract has a crate of its own, adam-link.
-    let link = [root.join("adam/link"), root.join("adam/kind/v1beta2")];
-    files.retain(|file| !link.iter().any(|folder| file.starts_with(folder)));
+    // The Link contract has a crate of its own, adam-link, and so have the common kinds in their forms of
+    // that contract, which the core cannot use.
+    let elsewhere = [
+        "adam/link",
+        "adam/kind/v1beta2",
+        "adam/command/v1beta2",
+        "adam/files/v1beta2",
+        "adam/keyboard/v1alpha2",
+        "adam/microphone/v1alpha2",
+        "adam/monitor/v1alpha2",
+        "adam/pointer/v1alpha2",
+        "adam/speaker/v1alpha2",
+        "adam/text/v1beta2",
+        "adam/tools/v1alpha2",
+    ]
+    .map(|folder| root.join(folder));
+    files.retain(|file| !elsewhere.iter().any(|folder| file.starts_with(folder)));
     files.sort();
     let mut compiler = protox::Compiler::new([&root])?;
     compiler.include_imports(true).open_files(files)?;
