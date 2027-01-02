@@ -541,7 +541,8 @@ const (
 	// The key was used for something else: another device, type or arguments. What was sent now has not begun. It
 	// says nothing of the action that has the key, which an Ask finds out. To send this, take a new number.
 	// The core can tell as long as the action is open, its end is kept, or it may be sent again after it never
-	// started. Later it answers as to an Ask, and starts nothing either way.
+	// started. Later it answers as to an Ask and starts nothing, but for a number of which nothing was on
+	// the disk when the core started: it does not know that one, and Ready.next_action is beyond it.
 	Why_WHY_KEY_USED Why = 16
 	// The device has to be armed first.
 	Why_WHY_NOT_ARMED Why = 17
