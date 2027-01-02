@@ -201,6 +201,8 @@ test: test-rust test-go
 test-rust: fetch-sluice
 	$(count_rust)
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --workspace --locked
+	# The launcher stopped at each of its writes, which only a build with the stop points can be.
+	cargo test -p adam-launcher --features stop-points --test kill --locked
 
 # Go tests run the suites of tests/conformance, and a real sluice.
 test-go: build-conformance fetch-sluice

@@ -45,3 +45,7 @@ harness = false
 name = "suite"
 # The test program is also the probe that the suite has started.
 harness = false
+
+[[test]]
+name = "kill"
+required-features = ["stop-points"]
