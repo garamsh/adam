@@ -103,7 +103,8 @@ enum May {
 fn may_use(record: &Record) -> May {
     match record {
         Record::Unit { .. } | Record::Opened(_) | Record::Resumed(_) => May::Nothing,
-        Record::Settled(_) => May::Ends,
+        // A forgotten unit makes room, as an end does.
+        Record::Settled(_) | Record::Forgotten(_) => May::Ends,
         Record::Stopped(_) | Record::Halted(_) => May::All,
     }
 }
@@ -238,6 +239,10 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                     (unit, place, name, kind.encode_to_vec()),
                 )?;
             }
+        }
+        Record::Forgotten(unit) => {
+            tx.execute("DELETE FROM device WHERE unit = ?1", [unit])?;
+            tx.execute("DELETE FROM unit WHERE name = ?1", [unit])?;
         }
         Record::Opened(opened) => {
             tx.execute(

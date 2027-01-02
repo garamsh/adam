@@ -75,7 +75,7 @@ fn what_is_read_again_makes_the_state_that_the_written_records_make() {
         store.write(&written[0]).unwrap();
         let mut halts = 0;
         for step in 0..60 {
-            let record = match next(8) {
+            let record = match next(9) {
                 0 => unit("arm", next(u64::MAX)),
                 1 => unit("arm/eye", next(5)),
                 2 | 3 => opened(next(9), step),
@@ -85,7 +85,8 @@ fn what_is_read_again_makes_the_state_that_the_written_records_make() {
                     halts += 1;
                     Record::Halted(halts)
                 }
-                _ => Record::Resumed(halts),
+                7 => Record::Resumed(halts),
+                _ => Record::Forgotten(["arm", "arm/eye"][usize::from(next(2) == 1)].to_owned()),
             };
             store.write(&record).unwrap();
             written.push(record);
