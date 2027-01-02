@@ -441,6 +441,7 @@ fn server_call<N: Names>(
         wait_seconds: 0,
         at: 0,
         stopped: false,
+        again: None,
     })
 }
 
@@ -489,6 +490,7 @@ pub(super) fn intent<N: Names>(
             wait_seconds: seconds,
             at: 0,
             stopped: false,
+            again: None,
         }));
     }
     let mut wait_seconds = 0;
@@ -570,6 +572,7 @@ pub(super) fn intent<N: Names>(
         wait_seconds,
         at: 0,
         stopped: false,
+        again: None,
     }))
 }
 
@@ -603,6 +606,7 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         wait_seconds: 0,
         at: 0,
         stopped: false,
+        again: None,
     })
 }
 

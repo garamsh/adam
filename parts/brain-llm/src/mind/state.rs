@@ -43,6 +43,9 @@ pub struct Intent {
     pub wait_seconds: u64,
     /// A stop came after it.
     pub stopped: bool,
+    /// It is done again, after an end that was uncertain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<super::Again>,
 }
 
 /// A piece of a file to replace.
@@ -108,6 +111,11 @@ pub enum Record {
     },
     /// An input that asks nothing of the model.
     Noted,
+    /// Devices went away.
+    Went {
+        /// What the model is told.
+        text: String,
+    },
     /// An input with words.
     Heard {
         /// Its number.
@@ -445,6 +453,7 @@ impl State {
                 self.count(number, made);
             }
             Record::Noted => {}
+            Record::Went { text } => self.note(&text),
             Record::Ended { key, text, unsure } => {
                 let command = self.running.remove(&key);
                 self.note(&format!(

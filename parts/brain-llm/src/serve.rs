@@ -243,6 +243,12 @@ impl Work {
                     biased;
                     answer = &mut call => break Some(answer),
                     told = self.brain.next() => self.heard(told?).await?,
+                    // Also a call that says nothing ends at a limit of time, and a command that
+                    // runs too long is stopped meanwhile.
+                    () = sleep_until(self.wake.unwrap_or_else(Instant::now)), if self.wake.is_some() => {
+                        self.wake = None;
+                        self.tell(Event::Timer).await?;
+                    }
                 }
             }
         };
@@ -265,9 +271,22 @@ impl Work {
             Told::Ready { next_record } => Event::Started { next_record },
             Told::CaughtUp => Event::CaughtUp,
             Told::Devices(devices) => {
+                let gone = |device: &Device| matches!(device.state, State::Away | State::Gone);
+                let usable = |number| devices.iter().any(|d| d.number == number && !gone(d));
+                let went: Vec<String> = (self.devices.iter())
+                    .filter(|device| !gone(device) && !usable(device.number))
+                    .map(|device| device.name.clone())
+                    .collect();
                 self.devices = devices;
-                self.devices
-                    .retain(|device| !matches!(device.state, State::Away | State::Gone));
+                // A computer that is away stays, so that a call can wait for it.
+                self.devices.retain(|device| match device.state {
+                    State::Gone => false,
+                    State::Away => [command::KIND, files::KIND].contains(&device.kind.as_str()),
+                    _ => true,
+                });
+                if !went.is_empty() {
+                    self.tell(Event::Went(went)).await?;
+                }
                 // Before the tools and the devices, so that no start is made without it.
                 self.tell(Event::Unlisted(self.unlisted())).await?;
                 self.tell(Event::Tools(self.offered())).await?;
