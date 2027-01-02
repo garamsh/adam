@@ -545,7 +545,7 @@ impl Reporter {
             let Some(held) = book.actions.get_mut(&id) else {
                 return Ok(());
             };
-            let same = held.retry == sending.number;
+            let same = held.retry == sending.retry;
             let never = matches!(what, wire::report::What::NotStarted(_));
             if never && same && held.begun == Begun::Running {
                 return Err(SessionError::Misuse("it was said to run, so it did start"));
@@ -567,7 +567,7 @@ impl Reporter {
             }
             let report = wire::Report {
                 key: Some(wire_key(id)),
-                retry: sending.number,
+                retry: sending.retry,
                 what: Some(what),
             };
             // Behind what it printed.
@@ -590,7 +590,7 @@ impl Reporter {
             let mut book = self.book();
             let now = book.now_us();
             if let Some(held) = book.actions.get_mut(&id)
-                && held.retry == sending.number
+                && held.retry == sending.retry
                 && held.over.is_none()
             {
                 held.begun = Begun::Running;
@@ -604,7 +604,7 @@ impl Reporter {
             };
             book.sure.queue(W::Report(wire::Report {
                 key: Some(wire_key(id)),
-                retry: sending.number,
+                retry: sending.retry,
                 what: Some(wire::report::What::Running(running)),
             }))?;
         }
@@ -677,7 +677,7 @@ impl Reporter {
                 book.flow.waiting_bytes += part.len();
                 let piece = wire::Piece {
                     key: Some(wire_key(id)),
-                    retry: sending.number,
+                    retry: sending.retry,
                     position,
                     count,
                     data: part.into(),
@@ -758,7 +758,7 @@ impl Reporter {
         }
         let reached = wire::Reached {
             key: Some(wire_key(id)),
-            retry: sending.number,
+            retry: sending.retry,
             position,
         };
         book.sure.queue(W::Reached(reached)).map(drop)
@@ -1273,7 +1273,7 @@ impl Connection {
                 self.waiting.push_back(Event::Stop {
                     sending: Sending {
                         key: key(*id)?,
-                        number: held.retry,
+                        retry: held.retry,
                     },
                     why: Why::SenderGone,
                 });
@@ -1370,7 +1370,7 @@ impl Connection {
                     self.waiting.push_back(Event::Piece(Piece {
                         sending: Sending {
                             key: key(id)?,
-                            number: piece.retry,
+                            retry: piece.retry,
                         },
                         position: piece.position,
                         next_position: piece.position.saturating_add(count),
@@ -1489,7 +1489,7 @@ impl Connection {
                 self.waiting.push_back(Event::Act(Action {
                     sending: Sending {
                         key: key(id)?,
-                        number: act.retry,
+                        retry: act.retry,
                     },
                     device: act.device,
                     action,
@@ -1537,7 +1537,7 @@ impl Connection {
         self.waiting.push_back(Event::Ask {
             sending: Sending {
                 key: key(id)?,
-                number: ask.retry,
+                retry: ask.retry,
             },
             device: ask.device,
             action,
@@ -1595,7 +1595,7 @@ impl Connection {
                         self.waiting.push_back(Event::Stop {
                             sending: Sending {
                                 key: key(id)?,
-                                number: held.retry,
+                                retry: held.retry,
                             },
                             why: Why::Stopped,
                         });

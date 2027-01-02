@@ -528,6 +528,56 @@ async fn what_is_read_late_does_not_undo_what_was_heard() -> Result<(), Failed> 
 }
 
 #[tokio::test]
+async fn the_first_sending_is_number_one_and_answered_as_the_link_counts_it() -> Result<(), Failed>
+{
+    let (end, mut core) = link()?;
+    let part = tokio::spawn(async move {
+        let program = Program {
+            name: "shell".to_owned(),
+            version: "0".to_owned(),
+        };
+        let gives = vec![Kind::common(command::KIND)?];
+        let mut connection = Connection::open(end, program, gives).await?;
+        let shell = Offer {
+            number: 1,
+            name: "shell".to_owned(),
+            kind: command::KIND.to_owned(),
+            ..Offer::default()
+        };
+        let unit = Unit {
+            name: "desk".to_owned(),
+            devices: vec![shell],
+            ..Unit::default()
+        };
+        connection.register(unit).await?;
+        loop {
+            if let Event::Act(action) = connection.next().await? {
+                let number = action.sending.number();
+                let reporter = connection.reporter();
+                reporter
+                    .running(&action.sending, Default::default())
+                    .await?;
+                return Ok::<_, Box<dyn Error + Send + Sync>>(number);
+            }
+        }
+    });
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    let mut first = act(1, "");
+    if let W::Act(act) = &mut first {
+        act.retry = 0;
+    }
+    core.sure.say(first).await?;
+
+    let W::Report(report) = core.sure.hear().await? else {
+        return Err("no report".into());
+    };
+    assert_eq!(report.retry, 0);
+    assert_eq!(part.await?.map_err(|why| why.to_string())?, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_device_is_not_ready_while_it_runs_what_another_memory_held() -> Result<(), Failed> {
     let (end, mut core) = link()?;
     let (heard, mut lost) = mpsc::unbounded_channel();

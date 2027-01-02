@@ -64,7 +64,7 @@ pub(crate) async fn join(
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sending {
     key: Key,
-    number: u32,
+    retry: u32,
 }
 
 impl Sending {
@@ -75,7 +75,8 @@ impl Sending {
 
     /// Which sending of the action it is, from 1.
     pub fn number(&self) -> u32 {
-        self.number
+        // The Link counts the sendings before this one.
+        self.retry.saturating_add(1)
     }
 }
 
@@ -84,10 +85,10 @@ pub(crate) fn key(text: &str) -> Result<Key, SessionError> {
         .map_err(|_| SessionError::Broken("a repeat key that is none"))
 }
 
-fn sending(repeat_key: &str, number: u32) -> Result<Sending, SessionError> {
+fn sending(repeat_key: &str, retry: u32) -> Result<Sending, SessionError> {
     Ok(Sending {
         key: key(repeat_key)?,
-        number,
+        retry,
     })
 }
 
@@ -502,7 +503,7 @@ impl Present {
     async fn report(&self, sending: &Sending, report: Report) -> Result<(), SessionError> {
         let report = wire::ActionReport {
             repeat_key: sending.key.to_string(),
-            sending: sending.number,
+            sending: sending.retry,
             report: Some(report),
         };
         self.say(plugin_to_core::Message::ActionReport(report))
@@ -512,7 +513,7 @@ impl Present {
     async fn answer(&self, sending: &Sending, answer: Answer) -> Result<(), SessionError> {
         let answer = wire::OpenAnswer {
             repeat_key: sending.key.to_string(),
-            sending: sending.number,
+            sending: sending.retry,
             answer: Some(answer),
         };
         self.say(plugin_to_core::Message::OpenAnswer(answer)).await
