@@ -1304,36 +1304,35 @@ const file_adam_model_v1alpha1_model_proto_rawDesc = "" +
 	"\x04Turn\x12W\n" +
 	"\x05given\x18\x01 \x01(\v2\x1e.adam.model.v1alpha1.GivenTurnB\x1f\x9a\xf4\x18\x1bB\x19What the model was given.H\x00R\x05given\x12V\n" +
 	"\x05model\x18\x02 \x01(\v2\x1e.adam.model.v1alpha1.ModelTurnB\x1e\x9a\xf4\x18\x1aB\x18What the model answered.H\x00R\x05modelB\a\n" +
-	"\x05whose\"V\n" +
-	"\tGivenTurn\x12I\n" +
-	"\x06blocks\x18\x01 \x03(\v2\x1a.adam.model.v1alpha1.BlockB\x15\x9a\xf4\x18\x11B\x0fIn their order.R\x06blocks\"\xaf\x02\n" +
+	"\x05whose\"c\n" +
+	"\tGivenTurn\x12V\n" +
+	"\x06blocks\x18\x01 \x03(\v2\x1a.adam.model.v1alpha1.BlockB\"\x9a\xf4\x18\x1eB\x1cWhat it was given, in order.R\x06blocks\"\xcf\x02\n" +
 	"\x05Block\x12!\n" +
 	"\x04text\x18\x01 \x01(\tB\v\x9a\xf4\x18\aB\x05Text.H\x00R\x04text\x12U\n" +
 	"\x06result\x18\x02 \x01(\v2\x1f.adam.model.v1alpha1.ToolResultB\x1a\x9a\xf4\x18\x16B\x14What came of a call.H\x00R\x06result\x12O\n" +
-	"\x04data\x18\x03 \x01(\v2\x19.adam.model.v1alpha1.DataB\x1e\x9a\xf4\x18\x1aB\x18A picture or other data.H\x00R\x04data\x12S\n" +
-	"\fmay_instruct\x18\x04 \x01(\bB0\x9a\xf4\x18,B*The model may follow it as an instruction.R\vmayInstructB\x06\n" +
-	"\x04what\"\xfa\x01\n" +
+	"\x04data\x18\x03 \x01(\v2\x19.adam.model.v1alpha1.DataB\x1e\x9a\xf4\x18\x1aB\x18A picture or other data.H\x00R\x04data\x12s\n" +
+	"\fmay_instruct\x18\x04 \x01(\bBP\x9a\xf4\x18LBJThe model may follow it as an instruction. Not set: it is only to be read.R\vmayInstructB\x06\n" +
+	"\x04what\"\x85\x02\n" +
 	"\n" +
-	"ToolResult\x12\"\n" +
-	"\x04call\x18\x01 \x01(\tB\x0e\x9a\xf4\x18\n" +
-	"B\bCall.id.R\x04call\x121\n" +
+	"ToolResult\x12-\n" +
+	"\x04call\x18\x01 \x01(\tB\x19\x9a\xf4\x18\x15B\x13The id of the call.R\x04call\x121\n" +
 	"\x04text\x18\x02 \x01(\tB\x1d\x9a\xf4\x18\x19B\x17What the model is told.R\x04text\x12D\n" +
 	"\x06failed\x18\x03 \x01(\bB,\x9a\xf4\x18(B&The call did not do what it was asked.R\x06failed\x12O\n" +
-	"\x04data\x18\x04 \x03(\v2\x19.adam.model.v1alpha1.DataB \x9a\xf4\x18\x1cB\x1aWhat came beside the text.R\x04data\"z\n" +
-	"\x04Data\x12J\n" +
+	"\x04data\x18\x04 \x03(\v2\x19.adam.model.v1alpha1.DataB \x9a\xf4\x18\x1cB\x1aWhat came beside the text.R\x04data\"}\n" +
+	"\x04Data\x12M\n" +
 	"\n" +
-	"media_type\x18\x01 \x01(\tB+\x9a\xf4\x18'B%IANA media type, one of Values.takes.R\tmediaType\x12&\n" +
+	"media_type\x18\x01 \x01(\tB.\x9a\xf4\x18*B(The type of the data, such as image/png.R\tmediaType\x12&\n" +
 	"\x05bytes\x18\x02 \x01(\fB\x10\x9a\xf4\x18\fB\n" +
-	"The bytes.R\x05bytes\"\x82\x02\n" +
+	"The bytes.R\x05bytes\"\x90\x02\n" +
 	"\tModelTurn\x12$\n" +
 	"\x04text\x18\x01 \x01(\tB\x10\x9a\xf4\x18\fB\n" +
 	"Its words.R\x04text\x12A\n" +
 	"\x05calls\x18\x02 \x03(\v2\x19.adam.model.v1alpha1.CallB\x10\x9a\xf4\x18\fB\n" +
-	"Its calls.R\x05calls\x12S\n" +
-	"\x03raw\x18\x03 \x01(\fBA\x9a\xf4\x18=B;The answer in its provider's own form, as Given.raw had it.R\x03raw\x127\n" +
-	"\traw_maker\x18\x04 \x01(\tB\x1a\x9a\xf4\x18\x16B\x14AnswerEnd.raw_maker.R\brawMaker\"\xb0\x01\n" +
-	"\x04Call\x124\n" +
-	"\x02id\x18\x01 \x01(\tB$\x9a\xf4\x18 B\x1eNames it in this conversation.R\x02id\x12#\n" +
+	"Its calls.R\x05calls\x12T\n" +
+	"\x03raw\x18\x03 \x01(\fBB\x9a\xf4\x18>B<The answer in its provider's own form, given back unchanged.R\x03raw\x12D\n" +
+	"\traw_maker\x18\x04 \x01(\tB'\x9a\xf4\x18#B!The form that the raw answer has.R\brawMaker\"\xb8\x01\n" +
+	"\x04Call\x12<\n" +
+	"\x02id\x18\x01 \x01(\tB,\x9a\xf4\x18(B&Names the call. Its result repeats it.R\x02id\x12#\n" +
 	"\x04name\x18\x02 \x01(\tB\x0f\x9a\xf4\x18\vB\tThe tool.R\x04name\x12M\n" +
 	"\x05input\x18\x03 \x01(\tB7\x9a\xf4\x183B1The input, as the JSON text that the model wrote.R\x05input\"\xd8\x02\n" +
 	"\x05Given\x12.\n" +

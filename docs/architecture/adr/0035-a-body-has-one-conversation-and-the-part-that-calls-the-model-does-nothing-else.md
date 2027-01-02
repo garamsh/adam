@@ -7,14 +7,14 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-The text brain is one process that does two things. It calls the model with the key, and it keeps the conversation: what goes into a request, what is summed up, which tools there are, what is asked again. So the process that holds the key also takes apart every file, attachment and output of a tool, and another provider's model means a change in the program that keeps the conversation. Hosts also have many conversations, some at the same time.
+The text brain is one process that does two things. It calls the model with the key, and it keeps the conversation: what goes into a request, what is summed up, which tools there are, what is asked again. The two change for different reasons, one with each provider and one with how long work is carried on, and they need different things: the first a key and a way out of its box, the second the devices. Hosts also have many conversations, some at the same time.
 
 ### Options rejected
 
 | Option | Why not |
 |---|---|
 | Several conversations in one body, each with a name | every word of memory, the tools, the rights of an action, cancelling and forgetting would each need the name, and one process would still see them all. A body of its own keeps them apart with what is there already |
-| The key and the conversation in one process, as now | each provider is built into the program that keeps the conversation, and what reads foreign text holds the key |
+| The key and the conversation in one process, as now | each provider is built into the program that keeps the conversation, and a key belongs in the smallest process that can use it |
 | The model behind a contract of its own | an action with pieces carries it, with its stop, its loss and its limits |
 | The part that calls the model keeps the conversation, and gets only what is new | it would have to remember, and the two could disagree on what was said |
 
@@ -38,7 +38,7 @@ The text brain is one process that does two things. It calls the model with the 
 - A conversation outlives the death of the brain, and so does a command that runs. The question to the model is asked again and paid again, as today.
 - Another provider is another part with the same suite, and nothing of the conversation is touched.
 - The whole conversation goes over the core with each question.
-- What takes over the context part cannot read the key, but it can use the model through the brain. So the brain has limits of its own on the length of a request and on how many run at once.
+- The brain has limits of its own on the length of a request and on how many run at once, beside those of the context part.
 - A host that runs several conversations at once pays for a core and its parts for each.
 
 ## Signs the decision was wrong

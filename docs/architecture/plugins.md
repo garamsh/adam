@@ -167,6 +167,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - Exactly one brain holds each device at a time. The host above the body may give a device to another [by the spec](#seats). Reading a device that another brain holds, and asking that brain for something, come with [the Link contract](link.md#who-holds-a-device).
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
+- It is decided and not built that a brain for an LLM API only calls the model, and that [another part](brain.md#two-parts) keeps the conversation and uses the devices.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
 - A brain's working state is opaque. One record or snapshot of it has at most 256 MiB, and the core ends a brain that writes more. The core [stores it](core.md#inputs-and-the-brains-state) and gives it back.
 - How two brains work is in documents of their own: the one for [LLM APIs](brain.md) and the one for [APIs that hear and speak](voice.md).

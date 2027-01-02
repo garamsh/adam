@@ -16,6 +16,7 @@ Governs the outer contract of Adam, between a host (garam or any other) and one 
   - have a brain [forget its conversation](core.md#forgetting-a-conversation);
   - answer an [`ask`](core.md#asking-a-person);
   - read status and take a checkpoint.
+- **A body has one conversation**, which is what its folder holds. A host with several opens a body on the folder of each, and runs several bodies for what is to go on at the same time. So no call names a conversation ([ADR 0035](adr/0035-a-body-has-one-conversation-and-the-part-that-calls-the-model-does-nothing-else.md)).
 - Every caller is authenticated: by the peer identity of a socket that is in no box, or by a token or a client certificate over a network. No box can reach the contract.
 - The rights are separate: read events, `say`, answer an `ask`, configure, `resume`, forget. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure. **The right to configure is the right to use every key the launcher holds**: whoever has it can bind a secret to a host of their own, or start a program of their own as the brain. So it is given only to whom those keys could be given.
 - An answer to an `ask` records who gave it.
