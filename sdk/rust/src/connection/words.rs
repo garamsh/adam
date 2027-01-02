@@ -199,8 +199,22 @@ struct Held {
     begun: Begun,
     /// It is of a memory that the core does not know: it only has to end.
     dropped: bool,
+    /// Some of an output that has to arrive whole was left out for a lost session, so it is not
+    /// done.
+    cut: bool,
     /// Its end, or that it never started, as it was said.
     over: Option<wire::report::What>,
+}
+
+/// An end that says done of an output that did not arrive whole says that it was cut off instead.
+fn unmade(what: &mut wire::report::What) {
+    if let wire::report::What::Ended(ended) = what
+        && ended.outcome() == wire::Outcome::Done
+    {
+        ended.outcome = wire::Outcome::Stopped.into();
+        ended.why = wire::Why::SenderGone.into();
+        "some of its output was lost with the session".clone_into(&mut ended.text);
+    }
 }
 
 impl Held {
@@ -276,6 +290,20 @@ struct Book {
 }
 
 impl Book {
+    /// Leaves out output of an action.
+    fn cut(&mut self, id: Id) {
+        let Some(held) = self.actions.get_mut(&id) else {
+            return;
+        };
+        let device = self.devices.get(&held.device);
+        if device.is_some_and(|device| device.kind.every(&held.action)) {
+            held.cut = true;
+            if let Some(over) = &mut held.over {
+                unmade(over);
+            }
+        }
+    }
+
     fn now_us(&self) -> u64 {
         let since = u64::try_from(self.clock.1.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.clock.0.saturating_add(since)
@@ -470,6 +498,7 @@ fn decide(book: &mut Book, id: Id, act: &wire::Act) -> Decided {
             Begun::No
         },
         dropped: false,
+        cut: false,
         over: over.clone(),
     };
     book.actions.insert(id, held);
@@ -505,7 +534,11 @@ impl Reporter {
 
     /// Keeps what ends a sending, so that it can be said again, and says it. The first end of a
     /// sending is the one that holds.
-    async fn over(&self, sending: &Sending, what: wire::report::What) -> Result<(), SessionError> {
+    async fn over(
+        &self,
+        sending: &Sending,
+        mut what: wire::report::What,
+    ) -> Result<(), SessionError> {
         let id = id(&sending.key)?;
         {
             let mut book = self.book();
@@ -521,6 +554,9 @@ impl Reporter {
                 return Ok(());
             }
             if same {
+                if held.cut {
+                    unmade(&mut what);
+                }
                 held.over = Some(what.clone());
             }
             if held.dropped {
@@ -614,6 +650,9 @@ impl Reporter {
         }
         {
             let mut book = self.book();
+            if book.away {
+                book.cut(id);
+            }
             if book.flow.room == 0 || !book.said_of(id) {
                 return Ok(());
             }
@@ -906,6 +945,8 @@ pub(super) struct Connection {
     /// What begins a session.
     hello: wire::Hello,
     greeted: Instant,
+    /// How many `Hello`s the core has not answered: each one that was said again is answered too.
+    unanswered: u32,
     /// The last sign of life or `Hello`, to see whether it went.
     own: Option<Written>,
     /// What hearing a word made this side owe the core.
@@ -956,9 +997,11 @@ impl Connection {
             program: cut(format!("{} {}", program.name, program.version), 48),
             ..wire::Hello::default()
         };
+        let mut unanswered = 0_u32;
         let answer = timeout(WELCOME_WITHIN, async {
             loop {
                 writer.send(W::Hello(hello.clone())).await?;
+                unanswered += 1;
                 if let Ok(word) = timeout(HELLO_EVERY, sure.next()).await {
                     return word;
                 }
@@ -1002,6 +1045,7 @@ impl Connection {
             waiting: VecDeque::new(),
             hello,
             greeted: now,
+            unanswered: unanswered.saturating_sub(1),
             own: None,
             owed: VecDeque::new(),
             heard: now,
@@ -1139,7 +1183,9 @@ impl Connection {
             // Before the words that wait, so that many of them do not keep the sign of life back.
             if away && self.greeted.elapsed() >= HELLO_EVERY {
                 self.greeted = Instant::now();
-                self.say_own(W::Hello(self.hello.clone()))?;
+                if self.say_own(W::Hello(self.hello.clone()))? {
+                    self.unanswered = self.unanswered.saturating_add(1);
+                }
             } else if !away && self.said.elapsed() >= self.alive_every {
                 self.said = Instant::now();
                 self.say_own(W::Alive(wire::Alive::default()))?;
@@ -1162,10 +1208,22 @@ impl Connection {
             self.heard = Instant::now();
             let word = word.ok_or(SessionError::CoreLost)?;
             match word {
-                W::Hello(core) if away => self.rejoin(&core)?,
+                W::Hello(core) => {
+                    let same = core.run == self.reporter.book().run;
+                    let echo = same && self.unanswered > 0;
+                    self.unanswered = if same {
+                        self.unanswered.saturating_sub(1)
+                    } else {
+                        0
+                    };
+                    if away {
+                        self.rejoin(&core)?;
+                    } else if !echo {
+                        // The core began anew.
+                        self.let_go()?;
+                    }
+                }
                 W::Bye(bye) => return Err(SessionError::Refused(bye.text)),
-                // The core began anew.
-                W::Hello(_) => self.let_go()?,
                 // Of the session that is gone.
                 _ if away => {}
                 word => self.hear(word, lane)?,
@@ -1173,8 +1231,9 @@ impl Connection {
         }
     }
 
-    /// Says a sign of life or a `Hello`, unless the one before still waits to be written.
-    fn say_own(&mut self, word: W) -> Result<(), SessionError> {
+    /// Says a sign of life or a `Hello`, unless the one before still waits to be written. Whether
+    /// it was said.
+    fn say_own(&mut self, word: W) -> Result<bool, SessionError> {
         let waits = self
             .own
             .as_mut()
@@ -1182,7 +1241,7 @@ impl Connection {
         if !waits {
             self.own = Some(self.reporter.book().sure.queue(word)?);
         }
-        Ok(())
+        Ok(!waits)
     }
 
     /// The session is over. Whoever asked for what runs is gone, so it stops, and every device is
@@ -1191,6 +1250,19 @@ impl Connection {
         let mut book = self.reporter.book();
         book.away = true;
         book.early.clear();
+        let waiting = book
+            .flow
+            .waiting
+            .iter()
+            .filter_map(|(id, queued)| match queued {
+                Queued::Piece(_) => Some(*id),
+                Queued::Report(_) => None,
+            });
+        let unapplied = book.flow.unapplied.iter().map(|piece| piece.id);
+        let left: Vec<Id> = waiting.chain(unapplied).collect();
+        for id in left {
+            book.cut(id);
+        }
         book.flow.forget(|_| true);
         for (id, held) in &mut book.actions {
             if held.runs() && !held.stopping {
@@ -1445,6 +1517,7 @@ impl Connection {
                 stopping: false,
                 begun: Begun::No,
                 dropped: false,
+                cut: false,
                 over: None,
             });
             (
