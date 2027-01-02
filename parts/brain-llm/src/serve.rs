@@ -268,6 +268,8 @@ impl Work {
                 self.devices = devices;
                 self.devices
                     .retain(|device| !matches!(device.state, State::Away | State::Gone));
+                // Before the tools and the devices, so that no start is made without it.
+                self.tell(Event::Unlisted(self.unlisted())).await?;
                 self.tell(Event::Tools(self.offered())).await?;
                 let seen = self.devices.iter().map(|device| Dev {
                     name: device.name.clone(),
@@ -280,7 +282,9 @@ impl Work {
                     return Ok(());
                 };
                 self.lists.insert(seen.device, list);
-                Event::Tools(self.offered())
+                // The tools first: once none is missing, the start is made of them.
+                self.tell(Event::Tools(self.offered())).await?;
+                Event::Unlisted(self.unlisted())
             }
             Told::Input(input) => {
                 let said = match input.what {
@@ -368,6 +372,15 @@ impl Work {
             _ => return Ok(()),
         };
         self.tell(event).await
+    }
+
+    /// The tool servers whose list has not come.
+    fn unlisted(&self) -> Vec<String> {
+        let servers = self.devices.iter().filter(|d| d.kind == tools::KIND);
+        servers
+            .filter(|d| !self.lists.contains_key(&d.number))
+            .map(|d| d.name.clone())
+            .collect()
     }
 
     /// The tools of the tool servers that can be used, in an order that does not change.

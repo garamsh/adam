@@ -929,6 +929,129 @@ fn a_text_too_long_to_send_is_cut_and_says_so() {
     assert!(said.ends_with("[cut: the rest is too long to send]"));
 }
 
+/// A `write` whose arguments are over what may be sent.
+fn huge_write() -> (&'static str, String) {
+    let content = "x".repeat(1_100_000);
+    ("write", format!(r#"{{"path":"f","content":"{content}"}}"#))
+}
+
+/// Whether the call was written down as failed for its size. The request that follows is cut down,
+/// so the result is read in the log.
+fn told_too_large(d: &Driver) -> bool {
+    d.log.iter().any(|effect| match effect {
+        Effect::Write { data, .. } => {
+            let data = String::from_utf8_lossy(data);
+            data.contains("the action is too large to send") && data.contains(r#""failed":true"#)
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn an_action_too_large_to_send_is_not_sent_and_the_model_is_told() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    let (name, input) = huge_write();
+    d.answers("", &[(name, &input)]);
+    assert!(d.sent().is_empty(), "{}", d.sent().len());
+    assert!(told_too_large(&d));
+}
+
+#[test]
+fn an_action_too_large_to_send_that_is_in_the_log_is_not_asked_about_either() {
+    let mut first = Driver::new();
+    first.words(1, "go");
+    let (name, input) = huge_write();
+    first.answers("", &[(name, &input)]);
+    let written = first.log.iter().filter_map(|effect| match effect {
+        Effect::Write { number, data, .. } => Some((*number, data.clone())),
+        _ => None,
+    });
+    // Up to the intent to send it: the second record of that size.
+    let mut large = 0;
+    let mut records = Vec::new();
+    for (number, data) in written {
+        large += usize::from(data.len() > 1_000_000);
+        records.push((number, data));
+        if large == 2 {
+            break;
+        }
+    }
+    assert_eq!(large, 2);
+
+    let mut d = Driver {
+        m: Mind::new(config()),
+        now: 1000,
+        log: vec![],
+        hold: false,
+        pending: vec![],
+    };
+    d.ev(Event::Started { next_record: 10 });
+    for (number, data) in records {
+        d.ev(Event::Record { number, data });
+    }
+    d.ev(Event::CaughtUp);
+    d.ev(Event::Devices(vec![Dev {
+        name: files::KIND.into(),
+        kind: files::KIND.into(),
+    }]));
+    let asked_or_sent = |e: &Effect| matches!(e, Effect::Send(_) | Effect::Look(_));
+    assert!(!d.log.iter().any(asked_or_sent));
+    assert!(told_too_large(&d));
+}
+
+/// A driver with one tool server whose list has not come.
+fn unlisted() -> Driver {
+    let mut d = Driver::new();
+    d.ev(Event::Unlisted(vec!["s".into()]));
+    let devices = [("s", tools::KIND), ("chat", text::KIND)];
+    d.ev(Event::Devices(
+        devices
+            .map(|(name, kind)| Dev {
+                name: name.into(),
+                kind: kind.into(),
+            })
+            .to_vec(),
+    ));
+    d.words(1, "go");
+    d
+}
+
+#[test]
+fn a_task_waits_for_the_list_of_an_attached_tool_server() {
+    let mut d = unlisted();
+    assert!(d.asks().is_empty());
+    d.ev(Event::Tools(Offered::of("s", "", listed(&["t"]))));
+    d.ev(Event::Unlisted(vec![]));
+    assert_eq!(d.asks()[0].tools.last().unwrap().name, "s__t");
+}
+
+#[test]
+fn after_the_limit_a_task_starts_without_the_list_and_writes_that_down() {
+    let mut d = unlisted();
+    d.now += 4_999;
+    d.ev(Event::Timer);
+    assert!(d.asks().is_empty());
+    d.now += 1;
+    d.ev(Event::Timer);
+    assert_eq!(d.asks().len(), 1);
+    let noted = |e: &Effect| matches!(e, Effect::Write { data, .. } if String::from_utf8_lossy(data).contains(r#""unlisted":["s"]"#));
+    assert!(d.log.iter().any(noted));
+    // The next task does not wait for the same server again.
+    d.answers("done", &[]);
+    let key = d.sent().last().unwrap().0.clone();
+    d.ev(Event::Acted {
+        key,
+        news: News::Ended {
+            outcome: Outcome::Done,
+            text: String::new(),
+            detail: Vec::new(),
+        },
+    });
+    d.words(2, "again");
+    assert_eq!(d.asks().len(), 2);
+}
+
 fn listed(names: &[&str]) -> tools::ToolList {
     let tools = names.iter().map(|name| tools::Tool {
         name: (*name).to_owned(),

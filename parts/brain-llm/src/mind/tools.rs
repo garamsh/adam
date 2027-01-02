@@ -55,6 +55,9 @@ pub struct Prefix {
     /// own name of the tool.
     #[serde(default)]
     pub servers: Vec<(String, String, String)>,
+    /// The attached tool servers whose list had not come when this was made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<String>,
 }
 
 /// A tool of a tool server, as the server has it now.
@@ -318,6 +321,7 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev], offered: &[Offered]) -
         system,
         tools,
         servers: servers.collect(),
+        unlisted: Vec::new(),
     }
 }
 

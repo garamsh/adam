@@ -146,6 +146,24 @@ async fn start(core: &mut Socket) -> Result<(), Failed> {
 
 async fn talk(core: &mut Socket) -> Result<(), Failed> {
     start(core).await?;
+    let heard = Heard {
+        text: "hello".to_owned(),
+        attachments: vec![Attachment {
+            media_type: "text/plain".to_owned(),
+            name: "note".to_owned(),
+            data: "inside the note".into(),
+        }],
+    };
+    core.say(input(1, wire::input::What::Said(heard.encode_to_vec())))
+        .await?;
+    let kept = core
+        .keeps_until(|word| matches!(word, W::Keep(keep) if keep.inputs == [1]))
+        .await?;
+    assert!(
+        matches!(&kept, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("inside the note")),
+        "{kept:?}"
+    );
+    // The list of the server comes after what was said is written down, and the task waits for it.
     let tool = Tool {
         name: "find".to_owned(),
         description: "Finds.".to_owned(),
@@ -164,23 +182,6 @@ async fn talk(core: &mut Socket) -> Result<(), Failed> {
         ..wire::Event::default()
     }))
     .await?;
-    let heard = Heard {
-        text: "hello".to_owned(),
-        attachments: vec![Attachment {
-            media_type: "text/plain".to_owned(),
-            name: "note".to_owned(),
-            data: "inside the note".into(),
-        }],
-    };
-    core.say(input(1, wire::input::What::Said(heard.encode_to_vec())))
-        .await?;
-    let kept = core
-        .keeps_until(|word| matches!(word, W::Keep(keep) if keep.inputs == [1]))
-        .await?;
-    assert!(
-        matches!(&kept, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("inside the note")),
-        "{kept:?}"
-    );
     // The list of the server is in the start of the requests, which is written down first.
     core.keeps_until(|word| {
         matches!(word, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("desk__find"))

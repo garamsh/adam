@@ -172,6 +172,8 @@ pub enum Event {
     Devices(Vec<Dev>),
     /// The tools of the tool servers as they are now.
     Tools(Vec<Offered>),
+    /// The attached tool servers whose list has not come, by their devices' names.
+    Unlisted(Vec<String>),
     /// An input.
     Input {
         /// Its number.
@@ -291,6 +293,8 @@ const SNAPSHOT_RECORDS: usize = 512;
 const SNAPSHOT_BYTES: usize = 4 << 20;
 /// The largest arguments of an action: a word to the core, of 1 MiB, holds them and what is beside.
 pub(crate) const MOST_ARGUMENTS: usize = 1_000_000;
+/// How long the start of the requests waits for the list of an attached tool server.
+const LIST_WAIT: Duration = Duration::from_secs(5);
 /// How long after a text did not start it is sent again.
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
@@ -302,6 +306,11 @@ pub struct Mind {
     caught_up: bool,
     devices: Option<Vec<Dev>>,
     offered: Vec<Offered>,
+    unlisted: Vec<String>,
+    /// The tool servers that were waited for in vain, which are not waited for again.
+    waited: BTreeSet<String>,
+    /// Until when the start of the requests waits for the lists.
+    list_until: Option<Duration>,
     queue: VecDeque<Pending>,
     writing: bool,
     asking: bool,
@@ -359,6 +368,9 @@ impl Mind {
             caught_up: false,
             devices: None,
             offered: Vec::new(),
+            unlisted: Vec::new(),
+            waited: BTreeSet::new(),
+            list_until: None,
             queue: VecDeque::new(),
             writing: false,
             asking: false,
@@ -438,6 +450,7 @@ impl Mind {
             }
             Event::Devices(devices) => self.devices = Some(devices),
             Event::Tools(offered) => self.offered = offered,
+            Event::Unlisted(unlisted) => self.unlisted = unlisted,
             Event::Input { number, said } => self.input(number, said, &mut out),
             Event::Stored(number) => self.stored(number, &mut out),
             Event::SnapshotStored(up_to) => {
@@ -492,7 +505,8 @@ impl Mind {
     /// Cancels the commands that ran too long, and asks to be woken for the next thing that is
     /// due by the clock.
     fn time(&mut self, out: &mut Vec<Effect>) {
-        let mut next = [self.retry_at, self.deadline].into_iter().flatten().min();
+        let clocks = [self.retry_at, self.deadline, self.list_until];
+        let mut next = clocks.into_iter().flatten().min();
         if self.caught_up && !self.config.max_command.is_zero() {
             for (key, command) in &self.state.running {
                 let until = Duration::from_millis(command.since) + self.config.max_command;
@@ -1026,6 +1040,8 @@ impl Mind {
         if self.busy() {
             return;
         }
+        // A task that was stopped while it waited leaves no clock behind.
+        self.list_until = None;
         match self.state.stuck.clone() {
             Some(why) => {
                 let cause = self.state.stuck_cause.map(Into::into);
@@ -1180,7 +1196,17 @@ impl Mind {
                         stuck: None,
                     });
                 } else if self.state.prefix.is_none() || self.state.renew {
-                    let prefix = tools::prefix(&self.config.instructions, devices, &self.offered);
+                    if self.unlisted.iter().any(|name| !self.waited.contains(name)) {
+                        let until = *self.list_until.get_or_insert(self.now + LIST_WAIT);
+                        if self.now < until {
+                            return;
+                        }
+                        self.waited.extend(self.unlisted.iter().cloned());
+                    }
+                    self.list_until = None;
+                    let mut prefix =
+                        tools::prefix(&self.config.instructions, devices, &self.offered);
+                    prefix.unlisted = self.unlisted.clone();
                     self.write(Record::Prefix(prefix));
                 } else if !self.marked {
                     self.marked = true;
