@@ -344,3 +344,179 @@ fn many_devices_are_let_go_in_words_that_fit_each_with_its_own_epoch() {
         );
     }
 }
+
+#[test]
+fn a_halt_that_the_disk_took_behind_a_later_one_does_not_hide_the_next() {
+    let (mut bench, _) = begin();
+    bench.writes = false;
+    bench.core.halt();
+    bench.gather();
+    let (ticket, record) = bench.waiting.remove(0);
+    bench.core.not_written(ticket, record);
+    bench.core.halt();
+    bench.gather();
+    bench.write();
+    bench.wait(1_200);
+    bench.write();
+    assert!(bench.core.resume(2).is_some());
+    bench.gather();
+    bench.write();
+    let order = [Record::Halted(2), Record::Halted(1), Record::Resumed(2)];
+    assert!(bench.disk.ends_with(&order), "{:?}", bench.disk);
+    bench.restart();
+    assert_eq!(bench.core.halted(), None);
+    bench.core.halt();
+    assert_eq!(bench.core.halted(), Some(3));
+}
+
+#[test]
+fn a_stop_that_is_there_before_its_action_holds_until_it_is_said_again() {
+    let (mut bench, id) = begin();
+    let grow = |bench: &mut Bench, id| {
+        bench.say(MIND, W::Act(act(id, GROW, &[])));
+        let began = bench
+            .heard(ARM)
+            .iter()
+            .any(|(_, word)| matches!(word, W::Act(_)));
+        (began, bench.reports(MIND, id).pop().unwrap())
+    };
+    bench.say(MIND, one(id));
+    let (began, last) = grow(&mut bench, id);
+    assert!(!began);
+    assert_eq!(why(&last), (None, Why::StoppedBefore));
+    assert!(
+        grow(&mut bench, ActionId { number: 2, ..id }).0,
+        "another one is not stopped"
+    );
+    // The second stop comes behind the action, and the sender may begin it anew.
+    bench.say(MIND, one(id));
+    assert!(grow(&mut bench, id).0);
+}
+
+#[test]
+fn of_more_early_stops_than_the_core_remembers_none_is_forgotten() {
+    let (mut bench, id) = begin();
+    for number in 1..=70 {
+        bench.say(MIND, one(ActionId { number, ..id }));
+    }
+    for (number, begins) in [(1, false), (6, false), (70, false), (71, true)] {
+        let id = ActionId { number, ..id };
+        bench.say(MIND, W::Act(act(id, FEEL, &[])));
+        let began = bench
+            .heard(ARM)
+            .iter()
+            .any(|(_, word)| matches!(word, W::Act(_)));
+        assert_eq!(began, begins, "{number}");
+    }
+}
+
+#[test]
+fn who_may_not_halt_stops_also_what_it_sent_before_and_comes_later() {
+    let (mut bench, id) = begin();
+    let told = |bench: &mut Bench| {
+        let heard = bench.heard(MIND).into_iter().rev();
+        let mut epochs = heard.filter_map(|(_, word)| match word {
+            W::Register(register) => Some(register.devices[0].epoch),
+            _ => None,
+        });
+        epochs.next().unwrap()
+    };
+    bench.core.closed(MIND);
+    bench.user(MIND, "mind");
+    let id = ActionId {
+        origin: bench.origin(MIND),
+        ..id
+    };
+    let before = told(&mut bench);
+    let release = stops(&mut bench)[0].1.epoch;
+    bench.say(ARM, stopped(release));
+    bench.say(MIND, W::Stop(Stop::default()));
+    let after = told(&mut bench);
+    for (number, epoch, begins) in [(1, before, false), (2, after, true)] {
+        let act = Act {
+            epoch,
+            ..act(ActionId { number, ..id }, GROW, &[])
+        };
+        bench.say(MIND, W::Act(act));
+        let began = bench
+            .heard(ARM)
+            .iter()
+            .any(|(_, word)| matches!(word, W::Act(_)));
+        assert_eq!(began, begins, "{number}");
+    }
+}
+
+#[test]
+fn a_halt_needs_no_session() {
+    for what in [None, Some(stop::What::Halt(StopAll::default()))] {
+        for may_halt in [true, false] {
+            let (mut bench, _) = begin();
+            bench.core.opened(
+                OTHER,
+                Part {
+                    may_halt,
+                    ..part("other")
+                },
+            );
+            bench.say(
+                OTHER,
+                W::Stop(Stop {
+                    what: what.clone(),
+                    epoch: 0,
+                }),
+            );
+            assert_eq!(bench.core.halted().is_some(), may_halt);
+        }
+    }
+}
+
+#[test]
+fn a_device_is_let_go_once_until_it_has_answered() {
+    let (mut bench, _) = begin();
+    let release = |devices: Vec<u32>| {
+        let release = StopRelease {
+            devices,
+            ..StopRelease::default()
+        };
+        W::Stop(Stop {
+            what: Some(stop::What::Release(release)),
+            epoch: 0,
+        })
+    };
+    bench.say(MIND, release(vec![1; 64]));
+    let first = stops(&mut bench);
+    assert_eq!(first.len(), 1);
+    assert!(matches!(&first[0].1.what, Some(stop::What::Release(r)) if r.devices == [7]));
+    bench.say(MIND, release(vec![1]));
+    assert_eq!(stops(&mut bench), []);
+    bench.say(ARM, stopped(first[0].1.epoch));
+    bench.say(MIND, release(vec![1]));
+    assert_eq!(stops(&mut bench).len(), 1);
+    assert_ne!(bench.core.session(MIND), 0);
+    bench.say(MIND, release(vec![1; 65]));
+    assert_eq!(bench.core.session(MIND), 0);
+}
+
+#[test]
+fn stops_go_out_before_anything_is_written() {
+    let (mut bench, id) = begin();
+    for number in 1..=4 {
+        bench.say(MIND, W::Act(act(ActionId { number, ..id }, GROW, &[])));
+    }
+    bench.out.clear();
+    bench.core.closed(MIND);
+    let out = bench.core.take();
+    let urgent = |one: &Out| {
+        matches!(
+            one,
+            Out::Send {
+                lane: Lane::Urgent,
+                ..
+            }
+        )
+    };
+    let writes = |one: &Out| matches!(one, Out::Write { .. });
+    assert_eq!(out.iter().filter(|one| urgent(one)).count(), 5);
+    assert_eq!(out.iter().filter(|one| writes(one)).count(), 4);
+    assert!(out.iter().rposition(urgent) < out.iter().position(writes));
+}

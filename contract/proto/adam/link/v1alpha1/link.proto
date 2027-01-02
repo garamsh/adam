@@ -194,7 +194,8 @@ enum ByeWhy {
 // Device side: this is so now, of a unit and of devices of it. It states and does not change: the last word
 // on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
 // in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
-// without its screen.
+// without its screen. A part has at most 64 units and 256 devices, with those that are away: the unit that is away
+// the longest is forgotten when a new one needs its place and no action of it is open.
 message Register {
   // In the first word of a batch.
   Unit unit = 1;
@@ -252,7 +253,9 @@ message Device {
   // decided from something older (Act.seen_us) is then not started (WHY_STALE).
   uint32 generation = 6;
   // Of this device alone, and never that something which its part uses is not there: that is the end of an
-  // action or the lack of an event. So two parts that use each other do not wait for each other.
+  // action or the lack of an event. So two parts that use each other do not wait for each other. A device that
+  // does not fit the Hello.max_word of a part is away for it and has no values, or is not told when that does not
+  // fit either.
   DeviceState state = 7;
   // Core: an Act for it with a lower one is not started.
   uint32 epoch = 8;
@@ -432,7 +435,7 @@ message Act {
 message Report {
   // The action.
   Key key = 1;
-  // Of the Act.
+  // Of the Act, and in an answer to an Ask that of the Ask. Who knows only an earlier sending answers NotStarted.
   uint32 retry = 2;
   // One of these. A form that is not known is no end: the core asks
   // once more, and without another answer nobody can tell.
@@ -454,7 +457,7 @@ message Sent {}
 
 // An action has begun.
 message Running {
-  // The kind's message, serialized. At most 1 KiB.
+  // The kind's message, serialized. At most 1 KiB. Empty towards a part whose Hello.max_word it does not fit.
   bytes detail = 1;
   // It began when.
   uint64 at_us = 2;
@@ -468,7 +471,7 @@ message Ended {
   Why why = 2;
   // One plain sentence. No key, no secret. At most 200 bytes.
   string text = 3;
-  // The kind's message, serialized.
+  // The kind's message, serialized. Empty towards a part whose Hello.max_word it does not fit.
   bytes detail = 4;
   // 0: not known. So it is in every end that the core read from its disk.
   uint64 at_us = 5;
@@ -592,7 +595,8 @@ message Stop {
     // One action. Its end is the answer. It is sent on the urgent lane and once more on the sure lane. An action
     // that is not known by then is remembered, and not started when it comes, until the second one is there.
     StopOne one = 1;
-    // Everything. Every device goes to its safe state.
+    // Everything. Every device goes to its safe state. From a part that may not halt the body: everything that
+    // it has asked for.
     StopAll halt = 2;
     // These devices lost who used them. They go to their neutral state.
     StopRelease release = 3;
@@ -617,7 +621,8 @@ message StopAll {
 
 // Names the devices that are let go.
 message StopRelease {
-  // At most 64. Where it takes several words, each has an epoch of its own, since a Stopped names only that.
+  // At most 64 in one word, and more breaks the contract. Where it takes several words, each has an epoch of
+  // its own, since a Stopped names only that.
   repeated uint32 devices = 1;
   // Another one has them now: what flows to them stops, also what has come whole.
   bool handed_over = 2;

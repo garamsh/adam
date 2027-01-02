@@ -375,7 +375,7 @@ impl<'a> Body<'a> {
             }
             Record::Halted(_) => self.halted_on_disk = true,
             Record::Resumed(_) => self.halted_on_disk = false,
-            Record::Unit { .. } | Record::Stopped(_) => {}
+            Record::Unit { .. } | Record::Forgotten(_) | Record::Stopped(_) => {}
         }
     }
 

@@ -156,6 +156,23 @@ struct Shape {
     map_entry: bool,
 }
 
+impl Shape {
+    /// A key and a value, each once.
+    fn is_entry(&self) -> bool {
+        let key = self.fields.get(&1).map(|key| &key.of);
+        let is_key = key.is_some_and(|of| {
+            !matches!(
+                of,
+                Of::Message(_) | Of::Enum(_) | Of::Bytes | Of::Float | Of::Double
+            )
+        });
+        is_key
+            && self.fields.len() == 2
+            && self.fields.contains_key(&2)
+            && self.fields.values().all(|field| !field.repeated)
+    }
+}
+
 /// What one message or file says of itself as a part of a kind, as bytes.
 pub struct Said {
     /// Full name of the message, or name of the file.
@@ -257,6 +274,21 @@ impl Shapes {
                 }
             }
         }
+        for (shape, (name, _)) in shapes.shapes.iter().zip(&all) {
+            let names_an_entry = |field: &&Field| !field.repeated && shapes.is_map(field);
+            if let Some(field) = shape.fields.values().find(names_an_entry) {
+                return Err(format!("{name}.{} is one entry of a map", field.name));
+            }
+            if shape.map_entry && !shape.is_entry() {
+                return Err(format!("{name} is no entry of a map and says so"));
+            }
+        }
+        if let Some(said) = said
+            .iter()
+            .find(|said| said.shape.is_some_and(|of| shapes.shapes[of].map_entry))
+        {
+            return Err(format!("{} is the entry of a map", said.by));
+        }
         Ok((shapes, said))
     }
 
@@ -305,9 +337,10 @@ impl Shapes {
         })
     }
 
-    /// The message with this full name, which begins with a dot.
+    /// The message with this full name, which begins with a dot. The entry of a map is none.
     pub fn find(&self, name: &str) -> Option<ShapeId> {
-        self.names.get(name).copied()
+        let found = self.names.get(name).copied();
+        found.filter(|shape| !self.shapes[*shape].map_entry)
     }
 
     /// Reads a message when nothing in it is unknown.
@@ -399,6 +432,7 @@ impl Shapes {
                 && shape.map_entry
                 && let Of::Message(of) = field.of
             {
+                *left = left.checked_sub(1).ok_or(TOO_MANY)?;
                 self.look(of, &[], depth + 1, left)?;
             }
             let Some(rule) = &field.rule else { continue };

@@ -285,3 +285,60 @@ fn arguments_that_go_too_deep_or_hold_too_much_are_refused() {
     assert!(said("repeated int32 a = 1;", &many(65_536)).is_ok());
     assert!(said("repeated int32 a = 1;", &many(65_537)).is_err());
 }
+
+/// Like `read`, where a message that says `option deprecated = true` says instead that it is the entry of a map.
+/// No compiler writes that into a package, so the bytes are changed.
+fn with_entry(fields: &str, messages: &str) -> Result<Kind, String> {
+    let source = format!(
+        r#"syntax = "proto3"; package one; import "adam/kind/v1beta2/kind.proto";
+           option (adam.kind.v1beta2.kind) = {{name: "never.seen/one/v1"}};
+           message Go {{ option (adam.kind.v1beta2.action) = {{number: 1 name: "go"}}; {fields} }}
+           message Pair {{ option deprecated = true; {messages} }}"#
+    );
+    let mut bytes = package(&source).unwrap();
+    // The options are behind the fields, and the message is the last one.
+    let at = bytes.windows(2).rposition(|two| two == [0x18, 1]);
+    bytes[at.unwrap()] = 0x38;
+    Kind::parse(&bytes).map_err(|error| error.to_string())
+}
+
+#[test]
+fn the_entry_of_a_map_is_a_key_and_a_value_and_only_in_a_map() {
+    let pair = "string key = 1; Go value = 2;";
+    assert!(with_entry("repeated Pair pairs = 1;", pair).is_ok());
+    for (fields, pair) in [
+        ("Pair pair = 1;", pair),
+        ("repeated Pair pairs = 1;", "string key = 1;"),
+        ("repeated Pair pairs = 1;", "string key = 1; Go value = 3;"),
+        (
+            "repeated Pair pairs = 1;",
+            "string key = 1; repeated Go value = 2;",
+        ),
+        ("repeated Pair pairs = 1;", "Go key = 1; Go value = 2;"),
+        (
+            "repeated Pair pairs = 1;",
+            "string key = 1; Go value = 2; Go more = 3;",
+        ),
+        (
+            "repeated Pair pairs = 1;",
+            r#"option (adam.kind.v1beta2.action) = {number: 2 name: "pair"};
+               string key = 1; Go value = 2;"#,
+        ),
+    ] {
+        assert!(with_entry(fields, pair).is_err(), "{fields} {pair}");
+    }
+}
+
+#[test]
+fn what_an_entry_leaves_out_counts_like_what_it_says() {
+    let rule = r#"[(adam.kind.v1beta2.field) = {max_items: 4096}]"#;
+    let fields = format!("map<int32, Inner> a = 1 {rule}; map<int32, int32> b = 2 {rule};");
+    // A value that is not said is checked as an empty one.
+    assert!(said(&fields, &[10, 2, 8, 1]).is_err());
+    assert!(said(&fields, &[18, 2, 8, 1]).is_ok());
+
+    // In all at most 65,536 fields, whether they are said or not.
+    let fields = "map<int32, Again> a = 1;";
+    assert!(said(fields, &[10, 0].repeat(32_768)).is_ok());
+    assert!(said(fields, &[10, 0].repeat(32_769)).is_err());
+}
