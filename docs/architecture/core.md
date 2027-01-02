@@ -27,7 +27,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 |---|---|---|
 | stop | never queued, own channel | halt, release, the cut-off of an output |
 | control | first; only the latest for each device or lease is kept, so it is bounded | lease lost, plugin gone |
-| action, result | in order per device, never dropped, sender is told to wait | click, command, its end, a piece of an [output that flows](#an-output-that-flows), `ask`, `say`, `propose`, `hand over` |
+| action, result | in order per device, never dropped, sender is told to wait | click, command, its end, a piece of an [output that flows](#an-output-that-flows), `ask`, `say` |
 | state | latest value only | pointer position, joint angle, screen frame reference, progress of an action, how far an output got |
 | stream | in order, bounded, a gap is marked | what flows in: sound from a microphone, command output |
 | log | dropped first, counted | trace |

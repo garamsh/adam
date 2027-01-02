@@ -1,0 +1,130 @@
+# The Link contract
+
+Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
+
+Nothing described here is built. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+
+## Current decisions
+
+### What a part says of itself
+
+- A **part** is whatever speaks to the core. It says what it **gives**, its devices (`Register`), and what it **uses**, kinds of device that it reads or holds (`Hello.uses`). There is no role.
+
+| Usually called | Gives | Uses |
+|---|---|---|
+| motor, speaker, screen, commands | yes | |
+| a brain | | yes |
+| a model that finds things in pictures | places | a camera |
+| a model that moves | a hand that can be asked | places, an arm |
+| a control part that holds sensors and motors together | an arm | |
+| a checker | | judges actions, by an addition |
+
+- A part that does both has one link. Who sends a word says for which side it is meant. When the link ends, what it gave is away and what it held is released.
+- **The spec joins uses to parts.** Where one part alone uses something, it gets all there is and the spec says nothing. Where several do, each names under `uses` the part behind its own word for a thing, and the core calls the unit by that word towards it. Nothing in the spec changes, joins or filters a value: that is a part's work.
+- What does not fit ends with a `Bye` at the start that names both kinds. So does a circle of parts that act on each other. A circle in which they only read each other is allowed.
+
+### Words
+
+Twelve words are the base, and every part speaks them.
+
+| Word | From | Says |
+|---|---|---|
+| `Hello`, `Bye` | both | who I am and what I can take; the session is over, and why |
+| `Register`, `Registered` | device side, using side | this is so now; taken, or why not |
+| `Event` | device side | what a device saw |
+| `Act` | using side | do this |
+| `Report` | device side | it runs, it ended so, or it never started |
+| `Settle` | using side | the end is safe, forget it |
+| `Ask` | using side | what became of this |
+| `Stop`, `Stopped` | using side, device side | stop one, all, or let go; it is done, except these |
+| `Alive` | both | I work, and the core's time |
+
+The rest are additions. A side sends one only when the other named it.
+
+| Addition | For |
+|---|---|
+| flow | pieces that an action takes or gives: sound, joints, files, the output of a command |
+| memory | a brain whose state and inputs the core keeps |
+| erase | a thing that keeps something of an action on a disk |
+| pools | large pictures in shared memory on one machine |
+| checks | a part that judges actions |
+| packages | a device whose kind the core does not know |
+
+### An action
+
+- **`NotStarted` is a promise** that nothing happened and nothing will under this sending. The same may be sent again. An end is the end of something that had begun: done, failed, stopped, or nobody can tell.
+- The name of an action is a random number that the core made with the empty state of its sender, and a number that the sender counts up.
+- An action that is not safe to repeat is on the core's disk before it is sent, as [today](core.md#what-stays-in-the-core-on-every-route).
+- **`under` names the action that this one serves.** When that one ends or is stopped, the core stops this one. An approval of that one counts for this one. It gives no right.
+- **`seen_us` says when that was so from which the action was decided.** An event made from others carries the time of the oldest. A device refuses an action decided before its last change, and leaves out a piece that is older than its kind allows.
+
+### Who holds a device
+
+- Every user sees the events. One holds the device and acts on it. Two that want to hold one are refused at the start.
+- A holder has no lease of its own. It loses the device when its link is silent for the time it gave, when it lets go, or when the spec names another.
+- Then the epoch of the device goes up and it is told to let go. It is away for everyone until it answers, and a device side that does not answer within 3 s is cut off. What the holder before sent comes too late and is dropped.
+
+### Loss and return
+
+- Either side is lost when nothing was heard of it for the time it named. Every word counts. `Alive` comes from the loop that does the work, and never from a timer beside it.
+- On a loss the device side makes its devices safe by itself.
+- A thing names its memory of past actions by a **mark** that the core made, and keeps the mark exactly as long as the memory.
+
+| The thing says | The core | The thing |
+|---|---|---|
+| a mark the core knows | asks for each open action and sends nothing new until all are answered | answers |
+| none | gives a new one and asks nothing | takes it |
+| a mark the core does not know | the same | makes itself safe, ends what runs, drops that memory, and then takes the new mark |
+
+- `READY` without a memory is a promise that nothing from before goes on. Then actions that the kind ends with their device are "stopped", and under an `AWAY` nobody can tell.
+
+### Ways
+
+The contract asks a way for bytes in order, for knowing who is at the other end, and for three lanes: urgent (`Stop` and `Stopped`, before everything), sure, and loose (what is better lost than late; one place for each action and stream).
+
+| Way | Urgent lane | Who is there | Large data |
+|---|---|---|---|
+| one program | a queue that is read first | the program itself | passed on |
+| Unix socket | a second socket | the kernel says | shared memory |
+| serial, USB | frames | who holds the cable | none |
+| network | a second connection | certificates on both sides | in pieces |
+
+- The contract makes no encryption of its own. A chip that cannot hold a certificate stands behind a machine that can.
+- A stop waits at most for the word that is being sent. So a slow way takes small words: 256 bytes are about 23 ms at 115,200 bits a second.
+
+### Frames
+
+- On a way that loses nothing: four bytes of length, the large end first, and one word.
+- On one that does: COBS over a head, the session, what was received, one word and a CRC-32, and a zero byte. The head has the version of the frame in its upper two bits in every version, the lane, and a number of four bits. Up to 7 frames of a lane are on their way.
+- A frame of a version that is not known is dropped without an answer and counted, and the count is in the body's status.
+- Several chips that speak this contract on one line are not carried. Several motors that speak their maker's are: the part that holds the line registers each.
+
+### Time
+
+- `_us` is microseconds since the core's run began. The part learns it from `Hello` and `Alive`, anew in each session.
+- It is never written to a disk. What is kept has `_unix_ns`, and its order is its number.
+
+### Versions
+
+- The first `Hello` names the versions that a side speaks, and the core picks one. A new field, word or value needs no new version.
+- What is not known is ignored, and an enum value that is not known counts as zero, the careful one. Two things are never ignored: a field in the arguments or pieces of an action, which is then not started or ended, and the form of a `Stop`, which is then a halt.
+- **A field that delays or forbids the start of an action is added as an addition**, and the core sends such an action only to who named it, since an older receiver would pass over the field and start.
+
+### Kinds
+
+- A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs a guard, or leaves something that its sender may come for.
+- A part registers a kind by name and a short digest. Only when the core does not know it does the part send the package.
+- **A package that came over a link gives no right.** Each of its actions counts as lasting and as not safe to repeat until the spec names the SHA-256 of the whole package. The short digest finds a mistake and not an attack.
+
+## Rationale
+
+- [ADR 0031](adr/0031-the-core-knows-no-kind-and-a-part-says-only-what-it-gives-and-what-it-uses.md): gives and uses, holding, `under`.
+- [ADR 0032](adr/0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md): one contract, lanes, marks, time.
+- [ADR 0033](adr/0033-an-action-that-never-started-is-told-apart-and-what-moves-needs-a-guard.md): what a start and a `READY` promise.
+- [The prototype](evidence/link-prototype.md): what was tried and measured.
+
+## Open questions
+
+- Devices of several parts that have to begin at the same moment, such as two arms. An addition "make ready" and "now" would carry it.
+- Several chips on one line: the frame needs an address and rules for who speaks when.
+- Bluetooth and networks were only thought through.
