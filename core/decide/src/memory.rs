@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::actions::{Open, Unstarted};
 use crate::ends::Kept;
+use crate::joins::Joined;
 use crate::links::Breach;
 use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 
@@ -631,6 +632,7 @@ impl Core {
         let ready = Ready {
             next_record: known.last_record + 1,
             next_action: highest.saturating_add(1),
+            unregistered: self.unregistered(link),
         };
         for input in inputs {
             self.send(link, Lane::Sure, input);
@@ -638,6 +640,27 @@ impl Core {
         self.send(link, Lane::Sure, W::Ready(ready));
         if let Some(told) = self.up(link).and_then(|session| session.memory.as_mut()) {
             told.is_ready = true;
+        }
+    }
+
+    /// What the part uses and has no unit here: see `Ready.unregistered`.
+    fn unregistered(&self, link: LinkId) -> Vec<String> {
+        let Some(to) = self.links.get(&link) else {
+            return Vec::new();
+        };
+        let here = |part: &str| {
+            let mut units = self.units.values();
+            units.any(|unit| unit.at.is_some() && unit.part() == part)
+        };
+        match &to.part.joined {
+            Joined::All => (self.parts.iter())
+                .filter(|part| **part != to.part.name && !here(part))
+                .cloned()
+                .collect(),
+            Joined::To(joined) => (joined.iter())
+                .filter(|(_, part)| !here(part))
+                .map(|(word, _)| word.clone())
+                .collect(),
         }
     }
 

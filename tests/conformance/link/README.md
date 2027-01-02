@@ -56,8 +56,8 @@ whose value holds `{server}`.
 ## What a core under test has to have
 
 It is started with two ways, the streams of the first on the descriptors 3 and 4 and of the second on 5 and 6. It
-names the part of the first `room` and of the second `mind`, joins the mind to all that the room gives, and lets
-the mind halt the body. It knows nothing of `never.seen/lamp/v1`: the room brings the package.
+names the part of the first `room` and of the second `mind`, joins the mind to all that the room gives, keeps a
+memory for the mind, and lets the mind halt the body. It knows nothing of `never.seen/lamp/v1`: the room brings the package.
 
 `suite core` checks it, and `fake core` is `adam-core-decide` over these ways with a disk that is only memory.
 Nothing kills a core yet, since the fake keeps nothing over a kill.
