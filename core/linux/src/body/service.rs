@@ -27,7 +27,7 @@ use super::listen::{self, Busy};
 use super::spec;
 use super::unknown::Unknown;
 use crate::store::{Found, Keep};
-use crate::way::{Refused, Remote};
+use crate::way::{NotForgotten, Refused, Remote};
 
 /// Most calls that wait for the core at once. A halt is none of them.
 const CALLS: usize = 64;
@@ -37,6 +37,9 @@ const STREAMS: usize = 8;
 const WAITING_EVENTS: usize = 16;
 /// The largest request: a spec of 8 MiB, and what is around it.
 const MOST_REQUEST: usize = (8 << 20) + 64;
+/// Longest key of a call that forgets, in bytes.
+const MOST_KEY: usize = 128;
+
 /// Most bytes of what is said to be wrong with a spec.
 const MOST_WRONG: usize = 4096;
 
@@ -414,8 +417,32 @@ impl BodyService for Service {
         Ok(Response::new(CancelResponse { input }))
     }
 
-    async fn forget(&self, _: Request<ForgetRequest>) -> Result<Response<ForgetResponse>, Status> {
-        Err(not_yet())
+    async fn forget(
+        &self,
+        request: Request<ForgetRequest>,
+    ) -> Result<Response<ForgetResponse>, Status> {
+        let _busy = Busy::of(&request);
+        let _place = self.place()?;
+        let ForgetRequest { key, brain } = request.into_inner();
+        if key.is_empty() || key.len() > MOST_KEY {
+            return Err(Status::invalid_argument(
+                "its key is empty or longer than 128 bytes",
+            ));
+        }
+        // The same call goes on after a spec that leaves the brain out, so this need not find one.
+        let named = self.brain(brain.clone(), "");
+        let named = named.map(|(name, _)| name);
+        let forgotten = self.remote.forget(key, brain, named.as_ref().ok().cloned());
+        match forgotten.await.map_err(|_| ended())? {
+            Ok(units_left) => Ok(Response::new(ForgetResponse { units_left })),
+            Err(NotForgotten::OtherBrain) => Err(Status::invalid_argument(
+                "its key was used for another brain",
+            )),
+            Err(NotForgotten::NoBrain) => Err(named
+                .err()
+                .unwrap_or_else(|| Status::not_found("the body has no such brain"))),
+            Err(NotForgotten::Full) => Err(Status::resource_exhausted("the disk is full")),
+        }
     }
 
     type ReadEventsStream =

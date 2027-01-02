@@ -102,6 +102,20 @@ impl Core {
         Some(ticket)
     }
 
+    /// The origin of the actions of a part and the number of its last input, where the core keeps anything of it.
+    /// What [`Core::forget`] takes out of use is named so.
+    #[must_use]
+    pub fn kept_of(&self, part: &str) -> Option<(u64, u64)> {
+        let known = self.memories.get(part)?;
+        Some((known.origin(), known.last_input()))
+    }
+
+    /// A way leads to the unit.
+    #[must_use]
+    pub fn is_reached(&self, unit: &str) -> bool {
+        self.units.get(unit).is_some_and(|unit| unit.at.is_some())
+    }
+
     /// Units that may still keep something of actions of this part that are forgotten.
     pub fn left_to_erase(&self, part: &str) -> BTreeSet<&str> {
         let of_part = self.erasing.iter().filter(|erasing| erasing.part == part);

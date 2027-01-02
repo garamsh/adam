@@ -18,19 +18,20 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, GetStatusRequest, Host, Plugin, ReadEventsRequest, Said, SayRequest, Spec,
-    event::Data, read_events_response::Message as Read,
+    ConfigureRequest, ForgetRequest, GetStatusRequest, Host, Plugin, ReadEventsRequest, Said,
+    SayRequest, Spec, event::Data, read_events_response::Message as Read,
 };
 use adam_contract::text::v1beta1::{Heard, Say};
-use adam_core_decide::{ActionId, Joined, Part};
+use adam_core_decide::{ActionId, Erasure, Joined, Memory, Part, Record};
 use adam_core_linux::body::{self, serve};
-use adam_core_linux::store::{Keep, Room, Store};
+use adam_core_linux::store::{Forgetting, Keep, Room, Store};
 use adam_core_linux::way::{Remote, Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{
-    Act, Addition, Device, DeviceState, Ended, Guard, Hello, Limits, Message as _, Outcome,
+    Act, Addition, Device, DeviceState, Ended, Erased, Guard, Hello, Limits, Message as _, Outcome,
     Package, Register, Report, Unit, Use, Why, Word, report,
 };
+use tonic::Code;
 use tonic::transport::Channel;
 
 /// A kind that the core has never heard of, with an action that says a text.
@@ -131,9 +132,11 @@ fn hello(can: Vec<i32>, uses: Vec<Use>) -> W {
 }
 
 /// The part of the host: one device that takes what is said to the owner.
-fn host_registers(host: &mut UnixStream) {
+/// `mark`: the one that the core made for this thing, 0 at first. Returns the one that it has now.
+fn registers(host: &mut UnixStream, can: &[Addition], mark: u64) -> u64 {
     // The kind is the part's own: the spec brings none.
-    say(host, hello(vec![Addition::Kinds.into()], Vec::new()));
+    let can = can.iter().map(|&one| one.into()).collect();
+    say(host, hello(can, Vec::new()));
     hear(host, |word| matches!(word, W::Hello(_)).then_some(()));
     let data = package::package(VOICE).unwrap();
     let voice = adam_core_decide::Kind::parse(&data).unwrap();
@@ -159,7 +162,10 @@ fn host_registers(host: &mut UnixStream) {
         ..Device::default()
     };
     let register = Register {
-        unit: Some(Unit::default()),
+        unit: Some(Unit {
+            mark,
+            ..Unit::default()
+        }),
         devices: vec![device],
         more: false,
     };
@@ -167,10 +173,10 @@ fn host_registers(host: &mut UnixStream) {
     hear(host, |word| match word {
         W::Registered(registered) => {
             assert!(registered.taken, "{}", registered.text);
-            Some(())
+            Some(registered.mark)
         }
         _ => None,
-    });
+    })
 }
 
 /// The brain, once it has what the core has for it: where its actions begin, and the device to say with.
@@ -217,11 +223,17 @@ struct Saying {
     host: UnixStream,
     brain: UnixStream,
     act: Act,
+    /// Of the part of the host.
+    mark: u64,
     // Held open, so that no way is closed.
     _urgent: [UnixStream; 2],
 }
 
 async fn saying(folder: &Path) -> Saying {
+    saying_with(folder, &[Addition::Kinds], "hi", "hello").await
+}
+
+async fn saying_with(folder: &Path, can: &[Addition], heard: &str, answered: &str) -> Saying {
     let (core, mut client) = Core::start(folder).await;
     let plugin = |name: &str, remembers| Plugin {
         name: name.to_owned(),
@@ -244,12 +256,12 @@ async fn saying(folder: &Path) -> Saying {
     client.configure(configure).await.unwrap();
 
     let (mut host, host_urgent) = core.part("desk", false);
-    host_registers(&mut host);
+    let mark = registers(&mut host, can, 0);
     let (mut brain, brain_urgent) = core.part("mind", true);
     let (origin, device) = brain_is_ready(&mut brain);
 
     let heard = Heard {
-        text: "hi".to_owned(),
+        text: heard.to_owned(),
         ..Heard::default()
     };
     let request = SayRequest {
@@ -262,7 +274,7 @@ async fn saying(folder: &Path) -> Saying {
     hear(&mut brain, |word| matches!(word, W::Input(_)).then_some(()));
 
     let answer = Say {
-        text: "hello".to_owned(),
+        text: answered.to_owned(),
         ..Say::default()
     };
     let act = Act {
@@ -284,6 +296,7 @@ async fn saying(folder: &Path) -> Saying {
         host,
         brain,
         act,
+        mark,
         _urgent: [host_urgent, brain_urgent],
     }
 }
@@ -310,6 +323,7 @@ async fn what_the_host_says_is_answered_to_it() {
         mut host,
         brain: _brain,
         act,
+        mark: _,
         _urgent,
     } = saying(folder.path()).await;
     is_done(&mut host, &act);
@@ -333,6 +347,7 @@ async fn a_say_that_nobody_can_tell_of_is_told_when_it_turns_out_done() {
         mut host,
         mut brain,
         act,
+        mark: _,
         _urgent,
     } = saying(folder.path()).await;
 
@@ -387,6 +402,7 @@ async fn says_again_and_again_on_a_full_disk() {
         mut host,
         mut brain,
         act,
+        mark: _,
         _urgent,
     } = saying(&folder.join("body")).await;
     is_done(&mut host, &act);
@@ -477,6 +493,7 @@ async fn a_part_that_the_spec_drops_is_told_as_gone() {
         mut host,
         brain: _brain,
         act: _,
+        mark: _,
         _urgent,
     } = saying(folder.path()).await;
     let mind = Plugin {
@@ -530,6 +547,7 @@ async fn a_brain_that_the_spec_drops_is_not_waited_for() {
         mut host,
         brain: _brain,
         act,
+        mark: _,
         _urgent,
     } = saying(folder.path()).await;
     let desk = Plugin {
@@ -637,6 +655,7 @@ async fn the_status_lists_each_plugin_and_each_unit() {
         host,
         brain: _brain,
         act: _,
+        mark: _,
         _urgent,
     } = saying(folder.path()).await;
     let status = client.get_status(GetStatusRequest::default()).await;
@@ -679,5 +698,255 @@ async fn the_status_lists_each_plugin_and_each_unit() {
     let status = tokio::time::timeout(Duration::from_secs(5), gone).await;
     let status = status.expect("it is said to run");
     assert!(!status.units[0].devices[0].reachable);
+    core.end().await;
+}
+
+const HEARD: &str = "the-words-of-a-person-to-forget";
+const ANSWERED: &str = "the-words-of-a-brain-to-forget";
+
+fn forget(key: &str, brain: &str) -> ForgetRequest {
+    ForgetRequest {
+        key: key.to_owned(),
+        brain: brain.to_owned(),
+    }
+}
+
+/// The types of all events that are kept, in their order.
+async fn types(client: &mut BodyServiceClient<Channel>, count: usize) -> Vec<String> {
+    let request = ReadEventsRequest {
+        after: 0,
+        types: Vec::new(),
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let mut types = Vec::new();
+    while types.len() < count {
+        let next = tokio::time::timeout(Duration::from_secs(20), events.message());
+        match next.await.unwrap().unwrap().unwrap().message.unwrap() {
+            Read::Event(event) => types.push(event.r#type),
+            Read::Expired(expired) => panic!("expired, goes on after {}", expired.after),
+        }
+    }
+    types
+}
+
+/// The files in `folder` that hold `text`.
+fn holding(folder: &Path, text: &str) -> Vec<String> {
+    let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap());
+    let files = files.filter(|file| file.file_type().unwrap().is_file());
+    let holds = files.filter(|file| {
+        let bytes = std::fs::read(file.path()).unwrap();
+        bytes.windows(text.len()).any(|at| at == text.as_bytes())
+    });
+    holds
+        .map(|file| file.file_name().into_string().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_forgotten_conversation_is_gone_from_the_disk_and_stays_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent,
+    } = saying_with(folder.path(), &[Addition::Kinds], HEARD, ANSWERED).await;
+    is_done(&mut host, &act);
+    said(&mut client).await;
+    assert_ne!(holding(folder.path(), HEARD), Vec::<String>::new());
+    assert_ne!(holding(folder.path(), ANSWERED), Vec::<String>::new());
+
+    let left = client
+        .forget(forget("once", ""))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(left.units_left, Vec::<String>::new());
+    assert_eq!(holding(folder.path(), HEARD), Vec::<String>::new());
+    assert_eq!(holding(folder.path(), ANSWERED), Vec::<String>::new());
+    // The spec and the unit stay as they were told; what was said and done is emptied in its place.
+    let kept = [
+        "spec",
+        "unit",
+        "erased",
+        "erased",
+        "erased",
+        "erased",
+        "forgotten",
+    ];
+    assert_eq!(types(&mut client, kept.len()).await, kept);
+    core.end().await;
+
+    let (core, mut client) = Core::start(folder.path()).await;
+    assert_eq!(types(&mut client, kept.len()).await, kept);
+    // The brain begins anew, and hears nothing of before.
+    let (mut brain, _brain_urgent) = core.part("mind", true);
+    let (origin, _) = brain_is_ready(&mut brain);
+    assert_ne!(origin, ActionId::from(act.key.unwrap()).origin);
+    // The key of what was said still stands for it, with whatever content, and nothing is said.
+    let again = SayRequest {
+        key: "one".to_owned(),
+        brain: String::new(),
+        source: "person".to_owned(),
+        heard: Some(Heard {
+            text: "other words".to_owned(),
+            ..Heard::default()
+        }),
+    };
+    assert_eq!(client.say(again).await.unwrap().into_inner().input, 1);
+    let later = SayRequest {
+        key: "two".to_owned(),
+        brain: String::new(),
+        source: "person".to_owned(),
+        heard: Some(Heard {
+            text: "after".to_owned(),
+            ..Heard::default()
+        }),
+    };
+    assert_eq!(client.say(later).await.unwrap().into_inner().input, 2);
+    // The same call deletes nothing that came after it, and its key names no other brain.
+    client.forget(forget("once", "")).await.unwrap();
+    assert_ne!(holding(folder.path(), "after"), Vec::<String>::new());
+    let other = client.forget(forget("once", "mind")).await.unwrap_err();
+    assert_eq!(other.code(), Code::InvalidArgument);
+    let unknown = client.forget(forget("twice", "nobody")).await.unwrap_err();
+    assert_eq!(unknown.code(), Code::NotFound);
+    core.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_unit_that_has_not_deleted_what_it_kept_is_named_until_it_has() {
+    let folder = tempfile::tempdir().unwrap();
+    let erasing = [Addition::Kinds, Addition::Erase];
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        mark,
+        _urgent,
+    } = saying_with(folder.path(), &erasing, HEARD, ANSWERED).await;
+    is_done(&mut host, &act);
+    said(&mut client).await;
+
+    // The unit is reached and is silent, then it goes: it is told to nobody that can answer.
+    let mut asking = client.clone();
+    let call = tokio::spawn(async move { asking.forget(forget("once", "mind")).await });
+    let origin = ActionId::from(act.key.unwrap()).origin;
+    let told = hear(&mut host, |word| match word {
+        W::Erase(erase) => Some(erase),
+        _ => None,
+    });
+    assert_eq!(told.origin, origin);
+    assert!(!call.is_finished());
+    host.shutdown(std::net::Shutdown::Both).unwrap();
+    let left = call.await.unwrap().unwrap().into_inner();
+    assert_eq!(left.units_left, ["desk"]);
+    core.end().await;
+
+    // It is told after another start too, and the same call says when it has.
+    let (core, mut client) = Core::start(folder.path()).await;
+    let (mut host, _host_urgent) = core.part("desk", false);
+    // It is the thing that it was, and so it still keeps what it kept.
+    registers(&mut host, &erasing, mark);
+    let told = hear(&mut host, |word| match word {
+        W::Erase(erase) => Some(erase),
+        _ => None,
+    });
+    assert_eq!(told.origin, origin);
+    let erased = Erased {
+        unit: told.unit,
+        origin,
+    };
+    say(&mut host, W::Erased(erased));
+    let left = client.forget(forget("once", "mind")).await.unwrap();
+    assert_eq!(left.into_inner().units_left, Vec::<String>::new());
+    core.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_action_of_a_forgotten_conversation_comes_to_is_not_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent,
+    } = saying_with(folder.path(), &[Addition::Kinds], HEARD, ANSWERED).await;
+    let mut asking = client.clone();
+    let call = tokio::spawn(async move { asking.forget(forget("once", "")).await });
+    // The action that runs is stopped, and ends done all the same.
+    hear(&mut host, |word| matches!(word, W::Stop(_)).then_some(()));
+    is_done(&mut host, &act);
+    call.await.unwrap().unwrap();
+    let kept = ["spec", "unit", "erased", "erased", "forgotten"];
+    assert_eq!(types(&mut client, kept.len()).await, kept);
+    let status = client.get_status(GetStatusRequest::default()).await;
+    let status = status.unwrap().into_inner().status.unwrap();
+    assert_eq!(status.last_event, 5);
+    assert_eq!(holding(folder.path(), ANSWERED), Vec::<String>::new());
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_core_that_ended_before_the_disk_was_rid_of_it_does_the_rest_at_its_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        client: _,
+        mut host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent,
+    } = saying_with(folder.path(), &[Addition::Kinds], HEARD, ANSWERED).await;
+    is_done(&mut host, &act);
+    core.end().await;
+
+    // As far as a core gets that ends right after the write that takes the conversation out of use.
+    let (mut store, records) = Store::open(folder.path(), Room::default()).unwrap();
+    let memory = records.into_iter().find_map(|record| match record {
+        Record::Memory(memory) => Some(memory),
+        _ => None,
+    });
+    let memory = memory.expect("the memory of the brain");
+    let erasure = Erasure {
+        part: "mind".to_owned(),
+        origin: memory.origin,
+        units: Vec::new(),
+    };
+    store.expect_forget(Forgetting {
+        key: "once".to_owned(),
+        asked: String::new(),
+        brain: "mind".to_owned(),
+        origin: memory.origin,
+        last_input: memory.last_input,
+    });
+    let anew = Memory {
+        origin: memory.origin + 1,
+        keys: Vec::new(),
+        units: Vec::new(),
+        ..memory
+    };
+    let forgot = Record::Forget {
+        memory: anew,
+        erasure,
+    };
+    store.write(&forgot).unwrap();
+    drop(store);
+    assert_ne!(holding(folder.path(), ANSWERED), Vec::<String>::new());
+
+    let (core, mut client) = Core::start(folder.path()).await;
+    assert_eq!(holding(folder.path(), HEARD), Vec::<String>::new());
+    assert_eq!(holding(folder.path(), ANSWERED), Vec::<String>::new());
+    let left = client.forget(forget("once", "")).await.unwrap();
+    assert_eq!(left.into_inner().units_left, Vec::<String>::new());
     core.end().await;
 }
