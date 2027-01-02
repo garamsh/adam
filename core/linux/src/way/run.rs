@@ -480,7 +480,16 @@ impl Run {
                 if self.out.contains_key(&link)
                     && let Some(word) = said.read()
                 {
+                    let before = self.core.session(link);
                     self.core.heard(link, word, now(self.started));
+                    // Said here: a spec that drops the part can be heard before the ways are told of.
+                    let session = self.core.session(link);
+                    if session != 0
+                        && session != before
+                        && let Some(name) = self.names.get(&link)
+                    {
+                        log(&format!("{name} is attached"));
+                    }
                 }
             }
             Input::Closed { link } => self.close(link),
@@ -626,9 +635,6 @@ impl Run {
                 let up = session != 0;
                 if let Some(name) = self.names.get(&link) {
                     self.remote.part_ran(name, |ran| ran.is_running = up);
-                    if up {
-                        log(&format!("{name} is attached"));
-                    }
                 }
                 seen(Seen::Session { link, up });
             }
