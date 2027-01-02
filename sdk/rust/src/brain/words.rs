@@ -225,6 +225,7 @@ impl Brain {
                     .fetch_max(ready.next_action.max(1), Ordering::Relaxed);
                 self.waiting.push_back(Told::Ready {
                     next_record: ready.next_record,
+                    unregistered: ready.unregistered,
                 });
                 self.waiting.push_back(Told::CaughtUp);
             }

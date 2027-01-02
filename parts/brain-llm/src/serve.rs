@@ -34,6 +34,8 @@ use crate::provider::{Provider, Request, Usage};
 
 /// How long a command may run, unless the spec says otherwise.
 const MAX_COMMAND: Duration = Duration::from_secs(2 * 60 * 60);
+/// How long requests wait for the parts after a start where the settings do not say.
+const PARTS_WAIT: Duration = Duration::from_secs(10);
 
 /// The most characters of all attachments of one input that the model is given.
 const ATTACHED: usize = 30_000;
@@ -134,8 +136,13 @@ pub async fn serve(
         .find(|model| model.provider == "anthropic");
     let model = model.ok_or(ServeError::NoModel)?;
     let mut address = Address::anthropic();
+    let mut parts_wait = PARTS_WAIT;
     for (name, value) in &given.settings {
         match value {
+            Value::Number(ms) if name == "parts_wait_ms" => {
+                parts_wait = Duration::try_from_secs_f64(ms / 1000.0)
+                    .map_err(|_| ServeError::Setting(name.clone()))?;
+            }
             Value::Text(text) if name == "base_url" => address = Address::parse(text)?,
             _ if name == "base_url" => return Err(AddressError::NotAnAddress.into()),
             _ => return Err(ServeError::Setting(name.clone())),
@@ -164,6 +171,7 @@ pub async fn serve(
         },
         price,
         results_folder: spec.results_folder.clone(),
+        parts_wait,
     };
     if !config.priced() {
         return Err(ServeError::NoPrice);
@@ -276,7 +284,13 @@ impl Work {
         let event = match told {
             Told::Snapshot { data, .. } => Event::Snapshot { data },
             Told::Record { number, data } => Event::Record { number, data },
-            Told::Ready { next_record } => Event::Started { next_record },
+            Told::Ready {
+                next_record,
+                unregistered,
+            } => Event::Started {
+                next_record,
+                unregistered,
+            },
             Told::CaughtUp => Event::CaughtUp,
             Told::Devices(devices) => {
                 let gone = |device: &Device| matches!(device.state, State::Away | State::Gone);

@@ -267,6 +267,9 @@ pub enum Told {
     Ready {
         /// The number of the next record.
         next_record: u64,
+        /// What the brain uses and no part had registered yet, as the spec names it. Empty from a core that
+        /// does not say.
+        unregistered: Vec<String>,
     },
     /// All that was kept has been sent; now the brain takes up its open calls.
     CaughtUp,
