@@ -664,10 +664,11 @@ fn random_bits() -> u64 {
     }
 }
 
-/// The bytes of an event that can be many: what its action was given.
+/// The bytes of an event that can be many: what its action was given, or what it says at its end.
 fn size(event: &Event) -> usize {
     match event {
         Event::Sent { act, .. } => act.arguments.len(),
+        Event::Ended { ended, .. } => ended.detail.len(),
         _ => 0,
     }
 }
