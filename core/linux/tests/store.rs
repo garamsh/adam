@@ -234,7 +234,7 @@ fn a_store_of_layout_1_is_opened_with_all_that_it_holds_and_nothing_that_it_dele
             .unwrap();
         db.execute_batch(DEV_1).unwrap();
         db.execute_batch(added).unwrap();
-        // More than SQLite holds in memory, so that writing the file anew takes a file of its own.
+        // Enough that free pages are left of it.
         for number in 0..2000 {
             let text = DELETED.repeat(300);
             db.execute(
@@ -267,6 +267,11 @@ fn a_store_of_layout_1_is_opened_with_all_that_it_holds_and_nothing_that_it_dele
                 })
         };
         assert!(holds(), "the old store has nothing left to be rid of");
+        // What a core left that ended while it wrote the file anew.
+        let half = ["core.db.new", "core.db.new-journal"].map(|name| folder.path().join(name));
+        for path in &half {
+            std::fs::write(path, b"half of a file").unwrap();
+        }
 
         let (store, records) = Store::open(folder.path(), room()).unwrap();
         let Found::Kept(events) = store.events(0, 100).unwrap() else {
@@ -276,6 +281,7 @@ fn a_store_of_layout_1_is_opened_with_all_that_it_holds_and_nothing_that_it_dele
         assert_eq!(types, ["unit", "input", "halt"]);
         drop(store);
         assert!(!holds());
+        assert!(!half.iter().any(|path| path.exists()));
         let db = database(folder.path());
         for (table, columns, before) in &held {
             assert_eq!(&rows(&db, table, columns), before, "{table}");

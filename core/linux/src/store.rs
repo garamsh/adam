@@ -26,6 +26,9 @@ use reserve::Reserve;
 const VERSION: i64 = 2;
 
 const FILE: &str = "core.db";
+
+/// A store of an earlier layout while it is written anew.
+const ANEW: &str = "core.db.new";
 /// Where v0.1 kept its body, in the same folder.
 const OLD_BODY: &str = "core/journal.db";
 
@@ -180,16 +183,67 @@ CREATE TABLE IF NOT EXISTS forgotten (
 );
 ";
 
-/// v0.2.0-dev.1 did not write over what it deleted, so it is still in the file, where no forgetting would reach
-/// it. Writes the file anew without it, and empties the log. The copy that this takes stays in `folder`.
-fn rid_of_the_deleted(db: &Connection, folder: &Path) -> Result<(), StoreError> {
-    // Of the whole program, which has one store and has not started its loop.
-    if let Some(folder) = folder.to_str() {
-        db.pragma_update(None, "temp_directory", folder)?;
+/// Opens the store's file, which one core holds for as long as it has it open.
+fn connect(path: &Path) -> Result<Connection, StoreError> {
+    let db = Connection::open(path)?;
+    // Held for as long as the store is open, so that a second core cannot write it.
+    db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    // What is deleted is written over, so that a conversation that is forgotten is not left in a free page.
+    db.pragma_update(None, "secure_delete", true)?;
+    // Every commit waits until it is on the disk, past the drive's own cache on macOS.
+    db.pragma_update(None, "synchronous", "FULL")?;
+    db.pragma_update(None, "fullfsync", true)?;
+    Ok(db)
+}
+
+/// Writes a store of layout 1 anew as one of this layout, and puts it in the place of the old one.
+///
+/// v0.2.0-dev.1 did not write over what it deleted, so that is still in its file, where no forgetting would reach
+/// it. The new file holds only what is kept. It is written once, in the body's folder: whoever started the body
+/// ends a core that is silent for long, and one that ends here starts over.
+fn write_anew(old: Connection, folder: &Path) -> Result<(), StoreError> {
+    let anew = folder.join(ANEW);
+    // The old file has to hold all, and no log of it may be taken for one of the new file.
+    old.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    // What a core left that ended here. A journal of it would be played into the new file.
+    for end in ["", "-journal", "-wal", "-shm"] {
+        match std::fs::remove_file(folder.join(format!("{ANEW}{end}"))) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
-    let done = db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
-    db.pragma_update(None, "temp_directory", "")?;
-    Ok(done?)
+    let written = copy_in_this_layout(&old, &anew);
+    if written.is_err() {
+        // It would keep the room that it took.
+        let _ = std::fs::remove_file(&anew);
+    }
+    written?;
+    old.close().map_err(|(_, error)| error)?;
+    std::fs::rename(&anew, folder.join(FILE))?;
+    std::fs::File::open(folder)?.sync_all()?;
+    Ok(())
+}
+
+fn copy_in_this_layout(old: &Connection, anew: &Path) -> Result<(), StoreError> {
+    let name = anew.to_str().ok_or_else(|| {
+        StoreError::Broken(format!(
+            "{} is not a name that SQLite takes",
+            anew.display()
+        ))
+    })?;
+    old.execute("VACUUM INTO ?1", [name])?;
+    let new = Connection::open(anew)?;
+    new.pragma_update(None, "journal_mode", "DELETE")?;
+    new.pragma_update(None, "synchronous", "FULL")?;
+    new.pragma_update(None, "fullfsync", true)?;
+    new.execute_batch(&format!(
+        "BEGIN; {FROM_1} PRAGMA user_version = {VERSION}; COMMIT;"
+    ))?;
+    new.close().map_err(|(_, error)| error)?;
+    // SQLite does not wait for what VACUUM INTO wrote.
+    std::fs::File::open(anew)?.sync_all()?;
+    Ok(())
 }
 
 /// Why the store did not do what it was asked.
@@ -315,19 +369,11 @@ impl Store {
                 "{FILE} is empty and its log is not"
             )));
         }
-        let mut db = Connection::open(path)?;
-        // Held for as long as the store is open, so that a second core cannot write it.
-        db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
-        db.pragma_update(None, "journal_mode", "WAL")?;
-        // What is deleted is written over, so that a conversation that is forgotten is not left in a free page.
-        db.pragma_update(None, "secure_delete", true)?;
-        // Every commit waits until it is on the disk, past the drive's own cache on macOS.
-        db.pragma_update(None, "synchronous", "FULL")?;
-        db.pragma_update(None, "fullfsync", true)?;
+        let mut db = connect(&path)?;
         let layout = |db: &Connection| db.query_row("PRAGMA user_version", [], |row| row.get(0));
-        // Outside a transaction, and before the layout is changed, so that a core that ends meanwhile does it again.
         if layout(&db)? == 1_i64 {
-            rid_of_the_deleted(&db, folder)?;
+            write_anew(db, folder)?;
+            db = connect(&path)?;
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         match layout(&tx)? {
@@ -336,10 +382,6 @@ impl Store {
                 tx.pragma_update(None, "user_version", VERSION)?;
             }
             VERSION => {}
-            1 => {
-                tx.execute_batch(FROM_1)?;
-                tx.pragma_update(None, "user_version", VERSION)?;
-            }
             other => {
                 return Err(StoreError::Broken(format!(
                     "it has the layout {other}, this core reads {VERSION}"
