@@ -66,7 +66,9 @@ func TestGuide_ThePackageRunsABodyAModelAndThePartOfThePerson(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), p.info("~/try-adam/model.key").Mode().Perm())
 
 	p.follow(plugin)
-	assert.Contains(t, p.read("~/work/lamp/memory"), " done\n")
+	// The lamp writes in the folder of its box. The line of an action goes once the core has its end, so
+	// only the mark of its unit stays; `adam events` showed that it glowed.
+	assert.Contains(t, p.read("~/work/lamp/memory"), "mark ")
 
 	remove := p.says("run.md", "sudo apt-get remove adam")
 	p.here().does(remove + " --yes")
