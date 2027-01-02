@@ -587,6 +587,12 @@ impl Body {
         }
     }
 
+    /// Sends `signal` to the core.
+    pub fn signal_core(&self, signal: rustix::process::Signal) {
+        let pid = rustix::process::Pid::from_child(&self.core.0);
+        rustix::process::kill_process(pid, signal).unwrap();
+    }
+
     /// Cuts the connection between the core and the part that runs as `part`, and gives the words
     /// that were on their way to the part, which are lost with it.
     pub fn cut_link(&self, part: i32) -> Vec<adam_link::Word> {

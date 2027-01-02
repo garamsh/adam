@@ -382,6 +382,16 @@ fn times<T>(short: T, full: T) -> T {
     }
 }
 
+/// How soon a hung plugin has to be ended.
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+
+/// Whether the process is there and has not ended.
+fn lives(id: i32) -> bool {
+    let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+    stat.rsplit_once(") ")
+        .is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
+}
+
 /// Waits until `done`, which has to be within `limit`, and gives how long it took.
 async fn within(limit: Duration, what: &str, mut done: impl FnMut() -> bool) -> Duration {
     let since = tokio::time::Instant::now();
@@ -393,6 +403,97 @@ async fn within(limit: Duration, what: &str, mut done: impl FnMut() -> bool) -> 
 }
 
 /// What is done with the body between a halt and its `resume`.
+/// `SIGSTOP` to the plugin that runs `program`, again and again. It is ended, it is started again
+/// and the work goes on.
+async fn hangs(program: &str) {
+    let mut body = Body::start().await;
+    for round in 1..=times(2, 20) {
+        within(Duration::from_secs(30), "a start of the plugin", || {
+            body.part(program).is_some()
+        })
+        .await;
+        // It has the time to attach and to register.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let held = body.part(program).unwrap();
+        let id = rustix::process::Pid::from_raw(held).unwrap();
+        rustix::process::kill_process(id, rustix::process::Signal::STOP).unwrap();
+        let took = within(HANG_LIMIT, "the end of the hung plugin", || !lives(held)).await;
+        println!("round {round}: ended after {took:?}");
+        within(Duration::from_secs(30), "a new start of the plugin", || {
+            body.part(program).is_some()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let file = format!("round{round}.txt");
+        let say = format!(r#"call write {{"path":"/work/{file}","content":"on"}}"#);
+        body.say(&format!("key{round}"), &say).await;
+        let number = round as u64;
+        body.read_until(|data| {
+            matches!(data, Data::Said(said)
+                if said.say.iter().any(|say| say.answers.contains(&number)))
+        })
+        .await;
+        let written = fs::read_to_string(body.work().join(&file)).unwrap_or_default();
+        assert_eq!(written, "on", "round {round}");
+    }
+    body.end().await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_sandbox_is_ended_and_started_again() {
+    hangs("adam-sandbox").await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_brain_is_ended_and_started_again() {
+    hangs("adam-brain-llm").await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_host_is_ended_and_started_again() {
+    hangs("adam-host").await;
+}
+
+/// `SIGSTOP` to the core for longer than a part may be silent, and then `SIGCONT`. No part is ended
+/// for what the core did not hear meanwhile, and the work goes on.
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn the_parts_of_a_core_that_hung_stay_and_the_work_goes_on() {
+    const PARTS: [&str; 4] = ["adam-sandbox", "adam-brain-llm", "adam-host", "adam-tools"];
+    let mut body = Body::start_with_tools().await;
+    body.say("first", "note").await;
+    body.read_until(|data| {
+        matches!(data, Data::Said(said)
+            if said.say.iter().any(|say| say.answers.contains(&1)))
+    })
+    .await;
+    for round in 1..=times(1, 5) {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let held = PARTS.map(|program| body.part(program).unwrap());
+        body.signal_core(rustix::process::Signal::STOP);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        body.signal_core(rustix::process::Signal::CONT);
+        // A part that was found silent would be ended within this.
+        tokio::time::sleep(HANG_LIMIT).await;
+        let now = PARTS.map(|program| body.part(program).unwrap_or_default());
+        assert_eq!(now, held, "round {round}: a part was ended");
+        let number = round as u64 + 1;
+        let say = format!(r#"call write {{"path":"/work/{round}.txt","content":"on"}}"#);
+        body.say(&format!("key{round}"), &say).await;
+        body.read_until(|data| {
+            matches!(data, Data::Said(said)
+                if said.say.iter().any(|say| say.answers.contains(&number)))
+        })
+        .await;
+        let written = fs::read_to_string(body.work().join(format!("{round}.txt")));
+        assert_eq!(written.unwrap_or_default(), "on", "round {round}");
+    }
+    body.end().await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Between {
     Nothing,
@@ -695,6 +796,36 @@ async fn a_tool_server_connection_dies_and_the_server_hangs() {
     assert_ne!(hung, Outcome::Done);
     let last = calls_a_tool(&mut body, 5, r#"echo {"a":3}"#, |_| {}).await;
     assert_eq!(last, Outcome::Done);
+    body.end().await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_tool_server_connection_is_ended_and_started_again() {
+    let mut body = Body::start_with_tools().await;
+    within(Duration::from_secs(30), "a start of the connection", || {
+        body.part("adam-tools").is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let held = body.part("adam-tools").unwrap();
+    let id = rustix::process::Pid::from_raw(held).unwrap();
+    rustix::process::kill_process(id, rustix::process::Signal::STOP).unwrap();
+    let took = within(HANG_LIMIT, "the end of the hung connection", || {
+        !lives(held)
+    })
+    .await;
+    println!("ended after {took:?}");
+    within(
+        Duration::from_secs(60),
+        "a new start of the connection",
+        || body.part("adam-tools").is_some_and(|new| new != held),
+    )
+    .await;
+    // Until the new connection has listed the tools of the server.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let next = calls_a_tool(&mut body, 1, r#"echo {"a":1}"#, |_| {}).await;
+    assert_eq!(next, Outcome::Done);
     body.end().await;
 }
 
