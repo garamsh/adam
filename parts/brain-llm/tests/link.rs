@@ -134,7 +134,6 @@ async fn talk(core: &mut Socket) -> Result<(), Failed> {
             name: "note".to_owned(),
             data: "inside the note".into(),
         }],
-        ..Heard::default()
     };
     core.say(input(1, wire::input::What::Said(heard.encode_to_vec())))
         .await?;
