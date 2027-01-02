@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_sdk::connection::{Action, Connection, Event, Reporter, Sending, Unsure};
-use adam_sdk::device::{Observation, Offer, Reach, State, Unit};
+use adam_sdk::device::{Limits, Observation, Offer, Reach, State, Unit};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::{Key, Origin};
 use adam_sdk::kinds::tools::{self, Call, CallEnd, CallFailure, Reason, ToolList, Values};
@@ -15,13 +15,19 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::Error;
-use crate::server::{Caller, Failed, REACH, Server, Session};
+use crate::server::{Caller, Failed, MAX_CALLS, REACH, Server, Session};
 use crate::settings::Settings;
 
 /// The part's number of its one device.
 const DEVICE: u32 = 1;
 /// How often the list is asked for, whether or not the server said that it changed.
-const POLL: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+/// How long a request for the list may take.
+const LIST_WITHIN: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    REACH
+};
 /// The least time between two requests for the list that the server's word of a change brings.
 const LIST_GAP: Duration = Duration::from_secs(1);
 const RETRY_FIRST: Duration = Duration::from_secs(1);
@@ -56,7 +62,16 @@ async fn follow(server: Server, only_reads: Vec<String>, told: watch::Sender<Rea
 async fn hold(mut session: Session, only_reads: &[String], told: &watch::Sender<Reached>) -> bool {
     let mut listed = false;
     loop {
-        let Ok(Some(list)) = timeout(REACH, session.list(only_reads)).await else {
+        let Ok(Some(list)) = timeout(LIST_WITHIN, session.list(only_reads)).await else {
+            // Closing the session would break off its calls. A server of one thread answers no
+            // list while it runs one. No other session is opened until they have ended.
+            if session.calls.try_write().is_err() {
+                told.send_if_modified(|reached| reached.caller.take().is_some());
+                tokio::select! {
+                    _ = &mut session.lost => {}
+                    _ = session.calls.write() => {}
+                }
+            }
             return listed;
         };
         let asked = Instant::now();
@@ -241,6 +256,10 @@ impl Part {
             name: "tools".to_owned(),
             kind: tools::KIND.to_owned(),
             values: values.encode(),
+            limits: Limits {
+                max_open_actions: MAX_CALLS,
+                ..Limits::default()
+            },
             ..Offer::default()
         };
         let unit = Unit {
@@ -463,5 +482,125 @@ impl Part {
             locked(&calls).retain(|name, _| !origin.made(name.key()));
             let _ = reporter.erased(&unit, &origin).await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, BufRead, BufReader, Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    use adam_sdk::given::{Given, Value};
+    use serde_json::json;
+
+    use super::*;
+
+    /// Answers one request. A call takes 3 seconds, and a server that is `busy` answers no list
+    /// while one runs.
+    fn answer(stream: TcpStream, busy: bool, running: &AtomicUsize) -> io::Result<()> {
+        let mut reader = BufReader::new(stream);
+        let mut head = String::new();
+        while reader.read_line(&mut head)? > 2 {}
+        let length = head
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: ")?.parse().ok())
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let result = match request["method"].as_str().unwrap_or_default() {
+            "initialize" => Some(json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fake", "version": "1"},
+            })),
+            "tools/list" => {
+                while busy && running.load(Ordering::SeqCst) > 0 {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Some(json!({"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}))
+            }
+            "tools/call" => {
+                running.fetch_add(1, Ordering::SeqCst);
+                thread::sleep(Duration::from_secs(3));
+                running.fetch_sub(1, Ordering::SeqCst);
+                Some(json!({"content": [{"type": "text", "text": "x"}]}))
+            }
+            _ => None,
+        };
+        let (status, said) = match result {
+            Some(result) => {
+                let said = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                ("200 OK", said.to_string())
+            }
+            None if request["method"] == "server/discover" => ("404 Not Found", String::new()),
+            None if request["id"].is_null() => ("202 Accepted", String::new()),
+            None => ("405 Method Not Allowed", String::new()),
+        };
+        write!(
+            reader.into_inner(),
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+             connection: close\r\n\r\n{said}",
+            said.len()
+        )
+    }
+
+    fn served(busy: bool) -> io::Result<SocketAddr> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let running = Arc::new(AtomicUsize::new(0));
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let running = running.clone();
+                thread::spawn(move || answer(stream, busy, &running));
+            }
+        });
+        Ok(address)
+    }
+
+    /// Makes so many calls at once and returns how many were done.
+    async fn done(busy: bool, calls: usize) -> Option<usize> {
+        let url = Value::Text(format!("http://{}", served(busy).ok()?));
+        let given = Given {
+            settings: [("url".to_owned(), url)].into(),
+            ..Given::default()
+        };
+        let server = Server::new(&Settings::read(&given).ok()?).ok()?;
+        let (told, mut reached) = watch::channel(Reached::default());
+        let mut work = JoinSet::new();
+        work.spawn(follow(server, Vec::new(), told));
+        let now = reached
+            .wait_for(|now| now.caller.is_some())
+            .await
+            .ok()?
+            .clone();
+        let mut all = JoinSet::new();
+        for _ in 0..calls {
+            let now = now.clone();
+            all.spawn(async move {
+                let (_stop, stopping) = watch::channel(None);
+                let request = Call {
+                    tool: "echo".to_owned(),
+                    arguments: "{}".to_owned(),
+                };
+                let within = Duration::from_secs(20);
+                call(now, request, within, stopping).await.outcome == Outcome::Done
+            });
+        }
+        let ends = all.join_all().await;
+        Some(ends.into_iter().filter(|done| *done).count())
+    }
+
+    #[tokio::test]
+    async fn a_list_that_is_not_answered_does_not_break_off_a_call() {
+        assert_eq!(done(true, 1).await, Some(1));
+    }
+
+    #[tokio::test]
+    async fn calls_do_not_keep_the_list_from_being_asked_for() {
+        assert_eq!(done(false, 20).await, Some(20));
     }
 }

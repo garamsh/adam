@@ -22,7 +22,7 @@ use rmcp::transport::streamable_http_client::{
 use rmcp::transport::{UnixSocketHttpClient, common::unix_socket::UnixSocketError};
 use rmcp::{ClientHandler, Peer};
 use serde_json::Value;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, RwLock, oneshot};
 use tokio::task::JoinSet;
 
 use crate::Error;
@@ -36,6 +36,11 @@ const MAX_ANSWER: usize = 8 << 20;
 /// The most bytes of one response or one event that are read.
 const MAX_RESPONSE: usize = 64 << 20;
 const MAX_PAGES: usize = 1000;
+/// The most calls that the core has open on the device at once.
+pub(crate) const MAX_CALLS: u32 = 64;
+/// The most requests to the server at once: room for every call, the word that cancels it, and the
+/// list. A list that waited behind the calls would end their session.
+const MAX_REQUESTS: usize = 4 * MAX_CALLS as usize;
 const MAX_NAME: usize = 1 << 10;
 const MAX_SAID: usize = 1 << 10;
 /// How long opening a session or asking for the list may take.
@@ -104,6 +109,8 @@ pub(crate) struct Session {
     pub(crate) changed: Arc<Notify>,
     /// Ends when the session can no longer be used.
     pub(crate) lost: oneshot::Receiver<()>,
+    /// Held for reading by each call that runs, so that a writer gets it when none does.
+    pub(crate) calls: Arc<RwLock<()>>,
     _tasks: JoinSet<()>,
 }
 
@@ -158,6 +165,7 @@ impl Server {
         // A call is never sent a second time.
         config.reinit_on_expired_session = false;
         config.allow_stateless = true;
+        config.max_concurrent_requests = MAX_REQUESTS;
         config.max_json_response_size = MAX_RESPONSE;
         config.max_sse_event_size = MAX_RESPONSE;
         let handler = Handler(changed);
@@ -240,6 +248,7 @@ impl Server {
             name,
             changed,
             lost,
+            calls: Arc::default(),
             _tasks: tasks,
         })
     }
@@ -281,7 +290,10 @@ impl Fit<'_> {
 
 impl Session {
     pub(crate) fn caller(&self) -> Caller {
-        Caller(self.peer.clone())
+        Caller {
+            peer: self.peer.clone(),
+            calls: self.calls.clone(),
+        }
     }
 
     /// The server's tools as the kind holds them, or `None` when the session does not tell them.
@@ -325,7 +337,10 @@ impl Session {
 
 /// What calls a tool over an open session.
 #[derive(Clone)]
-pub(crate) struct Caller(Peer<RoleClient>);
+pub(crate) struct Caller {
+    peer: Peer<RoleClient>,
+    calls: Arc<RwLock<()>>,
+}
 
 impl Caller {
     /// Runs a tool once. When `stop` ends, the server is told to cancel and `None` is returned.
@@ -338,8 +353,9 @@ impl Caller {
         let params = CallToolRequestParams::new(tool).with_arguments(arguments);
         let request = CallToolRequest::new(params);
         let request = ClientRequest::CallToolRequest(request);
+        let _running = self.calls.read().await;
         let options = PeerRequestOptions::no_options();
-        let handle = match self.0.send_cancellable_request(request, options).await {
+        let handle = match self.peer.send_cancellable_request(request, options).await {
             Ok(handle) => handle,
             // The session was over before the request was taken.
             Err(_) => return Some(Err(Failed::NotSent)),
@@ -354,7 +370,7 @@ impl Caller {
                 let mut cancelled = CancelledNotificationParam::new(Some(id), None);
                 cancelled.reason = Some("cancelled".to_owned());
                 // The end of the call does not wait for the server to take the word.
-                let peer = self.0.clone();
+                let peer = self.peer.clone();
                 tokio::spawn(async move {
                     let _ = peer.notify_cancelled(cancelled).await;
                 });
