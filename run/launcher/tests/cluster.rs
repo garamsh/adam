@@ -484,3 +484,45 @@ fn a_plugin_whose_wrapper_stays_away_is_lost() {
         .await;
     });
 }
+
+#[test]
+fn the_token_of_an_earlier_start_is_answered_by_nobody() {
+    run(async {
+        let pod = Pod::new(&["hands"]);
+        let read = || fs::read_to_string(pod.file("hands", TOKEN_NAME)).expect("the token");
+        let first = pod
+            .serve(async {
+                pod.wrapper("hands", None).await.welcomed().await;
+                read()
+            })
+            .await;
+        pod.serve(async {
+            let mut stranger = pod.connect("hands", "hands", &first, None).await;
+            assert!(stranger.closed().await);
+            assert_ne!(read(), first);
+            pod.wrapper("hands", None).await.welcomed().await;
+        })
+        .await;
+    });
+}
+
+#[test]
+fn a_connection_that_did_not_say_the_token_may_send_little() {
+    run(async {
+        let pod = Pod::new(&["hands"]);
+        pod.serve(async {
+            let stranger = UnixStream::connect(pod.file("hands", SOCKET_NAME))
+                .await
+                .expect("connect");
+            // The length alone, of a message that is longer than a greeting may be.
+            let length = (4_u32 << 10) + 1;
+            frames::write(&stranger, &length.to_be_bytes(), &[])
+                .await
+                .expect("sent");
+            // Long before the time to say the token is over.
+            let closed = tokio::time::timeout(Duration::from_secs(5), next(&stranger)).await;
+            assert!(closed.expect("closed at once").is_none());
+        })
+        .await;
+    });
+}

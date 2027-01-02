@@ -97,6 +97,8 @@ pub struct Pod {
     launcher: Option<UnixStream>,
     _sockets: Vec<UnixListener>,
     starts: u32,
+    /// What the container gets as its standard input, which a filter of `--seccomp 0` comes by.
+    input: Option<fs::File>,
 }
 
 impl Drop for Pod {
@@ -157,6 +159,7 @@ impl Pod {
             launcher: None,
             _sockets: sockets,
             starts: 0,
+            input: None,
         }
     }
 
@@ -212,7 +215,8 @@ impl Pod {
         let flags: Vec<&str> = self.flags.iter().map(String::as_str).collect();
         let mut arguments = vec!["wrapper"];
         arguments.extend(flags);
-        let container = self.command(&arguments).stdin(Stdio::null()).spawn();
+        let input = self.input.take().map_or_else(Stdio::null, Stdio::from);
+        let container = self.command(&arguments).stdin(input).spawn();
         self.container = Some(container.expect("bubblewrap"));
     }
 
@@ -730,4 +734,70 @@ pub fn empties_nothing_mounted_in_tmp() {
     let refused = pod.run(order).err().expect("refused");
     assert!(refused.contains("a mount in it at /tmp/held"), "{refused}");
     assert!(pod.path("other/kept").exists());
+}
+
+/// A node that cannot keep plugins apart, as the calls of Landlock are not there.
+pub fn starts_nothing_without_landlock() {
+    let mut pod = Pod::new();
+    let closed = [libc::SYS_landlock_create_ruleset].map(|n| u32::try_from(n).expect("a call"));
+    let filter = adam_box::filter(
+        &[libc::AF_UNIX, libc::AF_INET].map(libc::c_int::cast_unsigned),
+        &closed,
+    )
+    .expect("a filter for this architecture");
+    write(&pod.path("filter"), "", 0o600);
+    fs::write(pod.path("filter"), filter).expect("written");
+    pod.input = Some(fs::File::open(pod.path("filter")).expect("the filter"));
+    pod.options = ["--seccomp", "0"].map(str::to_owned).into();
+    pod.start();
+    let order = pod.order(&["environment"]);
+    let said = pod.run(order).err().expect("refused");
+    assert!(said.contains("Linux 6.12 or later"), "{said}");
+}
+
+/// A launcher's socket that has no room for a connection more, as others came first.
+pub fn waits_in_line() {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+    let mut pod = Pod::new();
+    pod.flags
+        .extend(["--shut-out".to_owned(), "500".to_owned()]);
+    let path = pod.path("w/hands").join(adam_pod::SOCKET_NAME);
+    let full = pod.path("w/hands/full");
+    let unix = |flags| {
+        rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)
+            .expect("a socket")
+    };
+    let address = SocketAddrUnix::new(&full).expect("an address");
+    let listener = unix(SocketFlags::CLOEXEC);
+    rustix::net::bind(&listener, &address).expect("bound");
+    rustix::net::listen(&listener, 1).expect("listens");
+    let mut others = Vec::new();
+    loop {
+        let other = unix(SocketFlags::CLOEXEC | SocketFlags::NONBLOCK);
+        if rustix::net::connect(&other, &address).is_err() {
+            break;
+        }
+        others.push(other);
+    }
+    fs::rename(&full, &path).expect("in its place");
+    pod.listener = UnixListener::from(listener);
+
+    pod.start_container();
+    // Who failed and tried again would have given up by now.
+    sleep(Duration::from_secs(2));
+    assert!(
+        pod.container
+            .as_mut()
+            .expect("a container")
+            .try_wait()
+            .expect("look")
+            .is_none(),
+        "the wrapper gave up"
+    );
+    // Those before it are taken, and then it is heard.
+    for _ in &others {
+        pod.listener.accept().expect("one of the others");
+    }
+    pod.listener.set_nonblocking(true).expect("a socket");
+    pod.meet();
 }

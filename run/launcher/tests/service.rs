@@ -4,7 +4,7 @@
 #![expect(clippy::panic, reason = "a test fails by panicking")]
 
 use std::fs;
-use std::io::{IoSlice, IoSliceMut, Read as _, Write as _};
+use std::io::{IoSlice, IoSliceMut, Read as _, Seek as _, Write as _};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
@@ -31,6 +31,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == VERB) {
         std::process::exit(adam_box::supervise());
+    }
+    // A core in a process of its own, which connects and stays.
+    if let [verb, socket] = args.as_slice()
+        && verb == "core"
+    {
+        let _core = UnixStream::connect(socket).expect("connected");
+        std::thread::sleep(PATIENCE);
+        return;
     }
     let tests: &[(&str, fn())] = &[
         (
@@ -65,6 +73,79 @@ fn main() {
         (
             "the_program_serves_until_its_parent_is_gone",
             the_program_serves_until_its_parent_is_gone,
+        ),
+        (
+            "refuses_a_second_launcher_and_a_body_that_others_open",
+            refuses_a_second_launcher_and_a_body_that_others_open,
+        ),
+        (
+            "waits_for_the_lock_of_the_one_before",
+            waits_for_the_lock_of_the_one_before,
+        ),
+        (
+            "looks_at_a_folder_anew_at_each_command",
+            looks_at_a_folder_anew_at_each_command,
+        ),
+        (
+            "starts_no_command_while_too_much_output_is_kept",
+            starts_no_command_while_too_much_output_is_kept,
+        ),
+        (
+            "takes_up_what_a_crash_or_a_disk_spoiled",
+            takes_up_what_a_crash_or_a_disk_spoiled,
+        ),
+        (
+            "ends_a_box_whose_supervisor_hangs",
+            ends_a_box_whose_supervisor_hangs,
+        ),
+        (
+            "keeps_the_log_of_a_plugin_within_its_limit",
+            keeps_the_log_of_a_plugin_within_its_limit,
+        ),
+        (
+            "ends_a_plugin_whose_socket_was_made_anew",
+            ends_a_plugin_whose_socket_was_made_anew,
+        ),
+        (
+            "keeps_no_unit_out_for_a_brain_that_did_not_start",
+            keeps_no_unit_out_for_a_brain_that_did_not_start,
+        ),
+        (
+            "gives_no_box_what_another_one_writes_in",
+            gives_no_box_what_another_one_writes_in,
+        ),
+        (
+            "a_box_reaches_only_what_is_its_own",
+            a_box_reaches_only_what_is_its_own,
+        ),
+        (
+            "gives_each_box_the_limits_of_its_rules",
+            gives_each_box_the_limits_of_its_rules,
+        ),
+        (
+            "the_program_keeps_itself_to_itself",
+            the_program_keeps_itself_to_itself,
+        ),
+        (
+            "what_runs_outlives_the_program_s_end",
+            what_runs_outlives_the_program_s_end,
+        ),
+        (
+            "the_program_gives_the_core_its_weight",
+            the_program_gives_the_core_its_weight,
+        ),
+        (
+            "no_command_replaces_the_program_of_the_launcher",
+            no_command_replaces_the_program_of_the_launcher,
+        ),
+        (
+            "answers_a_start_before_it_tells_what_followed",
+            answers_a_start_before_it_tells_what_followed,
+        ),
+        ("keeps_no_lock_of_a_unit", keeps_no_lock_of_a_unit),
+        (
+            "lists_no_plugin_that_never_ran",
+            lists_no_plugin_that_never_ran,
         ),
     ];
     let words: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
@@ -321,6 +402,15 @@ fn connection(body: &Body, run: &mut Run) -> Vec<UnixStream> {
     let sockets = body.start(run, start);
     body.started(run);
     sockets
+}
+
+fn runs(body: &Body, run: &mut Run, key: &str) {
+    body.until(run, "running box", |t| match t {
+        Tell::Box(b) if b.name.as_ref().is_some_and(|n| n.repeat_key == key) => {
+            matches!(b.state, Some(wire::box_state::State::Running(_))).then_some(())
+        }
+        _ => None,
+    });
 }
 
 fn state_of(body: &Body, run: &mut Run, key: &str) -> wire::box_state::State {
@@ -1153,4 +1243,712 @@ fn the_program_serves_until_its_parent_is_gone() {
         assert!(!refused.success(), "{wrong:?}");
     }
     assert!(!Path::new("/nowhere").exists());
+}
+
+fn config_of(body: &Body) -> Config {
+    Config {
+        folder: body.path("bodies/b"),
+        maker: Maker::new(Tools {
+            bubblewrap: std::env::var_os("ADAM_BWRAP").map(PathBuf::from),
+            session: std::env::vars_os().collect(),
+            ..Tools::default()
+        })
+        .expect("a maker"),
+        gateway: None,
+        secrets: Secrets::new(),
+        outside: Vec::new(),
+        unknown: None,
+        max_boxes: 2,
+        max_output: 1 << 20,
+        kept_for: Duration::from_secs(60),
+        core_back_within: Duration::from_secs(2),
+    }
+}
+
+fn not_opened(body: &Body) -> String {
+    let (sender, _happened) = unbounded_channel();
+    body.runtime
+        .block_on(Service::open(config_of(body), sender))
+        .map(drop)
+        .expect_err("refused")
+        .to_string()
+}
+
+fn refuses_a_second_launcher_and_a_body_that_others_open() {
+    let body = Body::new();
+    let first = body.launcher();
+    assert!(not_opened(&body).contains("another launcher runs"));
+    drop(first);
+    let folder = body.path("bodies/b");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o750)).expect("opened");
+    assert!(not_opened(&body).contains("its owner alone opens"));
+}
+
+fn waits_for_the_lock_of_the_one_before() {
+    let body = Body::new();
+    drop(body.launcher());
+    // As a process holds it that was to become a program when its launcher ended.
+    let lock = Layout::of(body.path("bodies/b")).launcher().join("lock");
+    let held = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .expect("the lock");
+    held.lock().expect("held");
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        held.unlock().expect("let go");
+    });
+    drop(body.launcher());
+    let_go.join().expect("let go");
+}
+
+/// Opens a command and returns its last state.
+fn ran(body: &Body, run: &mut Run, key: &str, script: &str) -> wire::box_state::State {
+    run.service.open_box(&command(key, script)).expect("opened");
+    state_of(body, run, key)
+}
+
+fn looks_at_a_folder_anew_at_each_command() {
+    let body = Body::new();
+    let (work, link) = (body.path("work"), body.path("link"));
+    fs::create_dir(&work).expect("made");
+    std::os::unix::fs::symlink(&work, &link).expect("linked");
+    let mut run = body.launcher();
+    let program = body.program("connection", "exec sleep 300");
+    let mut start = plugin("connection", "one", program);
+    start.command_box = Some(folder(&link, "/work", true));
+    let _sockets = body.start(&mut run, start);
+    body.started(&mut run);
+
+    let targets = [work.clone(), body.path("bodies"), body.path("bodies/b")];
+    for (number, to) in targets.iter().enumerate() {
+        fs::remove_file(&link).expect("unlinked");
+        std::os::unix::fs::symlink(to, &link).expect("linked");
+        let state = ran(&body, &mut run, &format!("looks{number}"), "true");
+        let ended = matches!(state, wire::box_state::State::Ended(_));
+        assert_eq!(ended, number == 0, "{}: {state:?}", to.display());
+    }
+}
+
+fn starts_no_command_while_too_much_output_is_kept() {
+    let body = Body::new();
+    let mut run = body.launcher_changed(|config| config.max_output = 10);
+    let _sockets = connection(&body, &mut run);
+    ran(&body, &mut run, "much", "echo twelve bytes");
+    let refused = run
+        .service
+        .open_box(&command("more", "true"))
+        .expect_err("too much is kept")
+        .to_string();
+    assert!(
+        refused.contains("no command starts from 10 on"),
+        "{refused}"
+    );
+
+    run.service.forget_box("much").expect("forgotten");
+    ran(&body, &mut run, "more", "true");
+
+    // The usual entry is short enough to take no block of its own.
+    run.service.forget_box("more").expect("forgotten");
+    let entry = Layout::of(body.path("bodies/b")).forgotten().join("more");
+    let text = fs::read_link(entry).expect("the entry");
+    assert!(text.as_os_str().len() < 60, "{}", text.display());
+}
+
+fn takes_up_what_a_crash_or_a_disk_spoiled() {
+    let body = Body::new();
+    let mut run = body.launcher();
+    let _sockets = connection(&body, &mut run);
+    ran(&body, &mut run, "whole", "true");
+    ran(&body, &mut run, "broken", "true");
+    drop(run);
+
+    let at = Layout::of(body.path("bodies/b"));
+    fs::write(at.boxes().join("broken/1/end"), "{").expect("spoiled");
+    fs::create_dir_all(at.boxes().join("cut/1")).expect("made");
+    fs::create_dir_all(at.boxes().join(".dropped-half/1")).expect("made");
+    // A plugin whose record a death cut short.
+    let plugins = at.plugins();
+    let order = fs::read(plugins.join("connection/one.start")).expect("the start");
+    fs::create_dir_all(plugins.join("cut/first")).expect("made");
+    fs::write(plugins.join("cut/first.start"), order).expect("written");
+
+    let mut run = body.launcher();
+    assert_eq!(run.service.plugins().len(), 1);
+    let keys: Vec<String> = run
+        .service
+        .boxes()
+        .map(|all| {
+            all.into_iter()
+                .filter_map(|b| b.name.map(|n| n.repeat_key))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(!keys.iter().any(|k| k.contains("dropped")), "{keys:?}");
+    assert!(!at.boxes().join(".dropped-half").exists());
+    ran(&body, &mut run, "next", "true");
+}
+
+fn ends_a_box_whose_supervisor_hangs() {
+    use rustix::process::{Signal, kill_process};
+    let body = Body::new();
+    let mut run = body.launcher();
+    let _sockets = connection(&body, &mut run);
+    let other = body.program("other", "exec sleep 300");
+    let _other = body.start(&mut run, plugin("other", "one", other));
+    body.started(&mut run);
+    run.service
+        .open_box(&command("hangs", "exec sleep 300"))
+        .expect("opened");
+    runs(&body, &mut run, "hangs");
+
+    let at = Layout::of(body.path("bodies/b"));
+    for record in [at.boxes().join("hangs/1"), at.plugins().join("other/one")] {
+        let supervisor = adam_box::Record::at(record)
+            .supervisor()
+            .expect("looked")
+            .expect("a supervisor");
+        kill_process(supervisor, Signal::STOP).expect("stopped");
+    }
+    run.service
+        .signal_box(&wire::SignalBox {
+            name: name("hangs"),
+            signal: 15,
+            kill_after_ms: 1,
+            why: "cancel".to_owned(),
+        })
+        .expect("asked");
+    run.service.end_plugin(&end("other", "one", 1));
+
+    let lost = core::process_end::How::Lost(core::Lost {});
+    let state = state_of(&body, &mut run, "hangs");
+    assert!(
+        matches!(&state, wire::box_state::State::Ended(e) if e.how == Some(lost)),
+        "{state:?}"
+    );
+    assert_eq!(body.ended(&mut run), lost);
+    assert_eq!(run.service.plugins().len(), 1);
+}
+
+fn keeps_the_log_of_a_plugin_within_its_limit() {
+    let body = Body::new();
+    let mut run = body.launcher();
+    let logs = Layout::of(body.path("bodies/b")).logs();
+    let most: u64 = 16 << 20;
+    for name in ["long.log", "core.log"] {
+        let log = fs::File::create(logs.join(name)).expect("made");
+        log.set_len(most).expect("made long");
+        (&log)
+            .seek(std::io::SeekFrom::End(0))
+            .and_then(|_| (&log).write_all(b"the end"))
+            .expect("written");
+    }
+    run.service.look();
+    assert_eq!(fs::metadata(logs.join("long.log")).expect("there").len(), 0);
+    let kept = fs::read(logs.join("long.log.1")).expect("kept");
+    assert_eq!(kept.len() as u64, most);
+    assert!(kept.ends_with(b"the end"));
+    // The core's is kept by whoever opened it.
+    assert!(fs::metadata(logs.join("core.log")).expect("there").len() > most);
+}
+
+fn ends_a_plugin_whose_socket_was_made_anew() {
+    use std::os::unix::net::UnixListener;
+    let body = Body::new();
+    let socket = body.path("desk.sock");
+    let first = UnixListener::bind(&socket).expect("bound");
+    let mut run = body.launcher();
+    let program = body.program("desk", "exec sleep 300");
+    let mut start = plugin("desk", "one", program);
+    start.r#box = Some(core::Box {
+        sockets: vec![core::LocalSocket {
+            name: "desk".to_owned(),
+            source: socket.to_str().expect("a path").to_owned(),
+        }],
+        ..core::Box::default()
+    });
+    let _sockets = body.start(&mut run, start);
+    body.started(&mut run);
+
+    // One that is only gone ends nothing.
+    fs::remove_file(&socket).expect("removed");
+    run.service.look();
+    assert!(run.service.tells().is_empty());
+
+    // The first still holds its file, so the new one is another.
+    let _second = UnixListener::bind(&socket).expect("bound");
+    run.service.look();
+    assert_eq!(body.ended(&mut run), core::process_end::How::Signal(15));
+    drop(first);
+}
+
+fn keeps_no_unit_out_for_a_brain_that_did_not_start() {
+    let body = Body::new();
+    let mut run = body.launcher_changed(|config| {
+        config.secrets = [("model".to_owned(), zeroize::Zeroizing::new(b"key".to_vec()))].into();
+    });
+    let here = wire::Reach::ThisMachine;
+
+    let program = body.program("brain", "exec sleep 300");
+    let mut start = plugin("brain", "one", program.clone());
+    start.key = "model".to_owned();
+    let _sockets = body.start(&mut run, start);
+    // Its lock is held from the moment it is on its way.
+    assert!(run.service.check_unit(here).is_err());
+    body.started(&mut run);
+    run.service.end_plugin(&end("brain", "one", 0));
+    body.ended(&mut run);
+    assert!(run.service.check_unit(here).is_ok());
+
+    let mut start = plugin("brain", "two", program);
+    start.key = "model".to_owned();
+    if let Some(program) = &mut start.program {
+        program.digest = vec![0; 32].into();
+    }
+    let sockets = vec![null(), null()];
+    let refused = body
+        .runtime
+        .block_on(run.service.start_plugin(start, sockets));
+    if refused.is_ok() {
+        body.until(&mut run, "refusal", |t| {
+            matches!(t, Tell::NotStarted(_)).then_some(())
+        });
+    }
+    assert!(run.service.check_unit(here).is_ok());
+}
+
+fn gives_no_box_what_another_one_writes_in() {
+    let body = Body::new();
+    let (work, other) = (body.path("work"), body.path("other"));
+    let (inner, link) = (work.join("data"), work.join("link"));
+    for made in [&work, &other, &inner] {
+        fs::create_dir(made).expect("made");
+    }
+    std::os::unix::fs::symlink(&other, &link).expect("linked");
+    let program = body.program("p", "exec sleep 300");
+    let of = |name: &str, source: &Path| {
+        let mut start = plugin(name, "one", program.clone());
+        start.r#box = Some(folder(source, "/data", false));
+        start
+    };
+
+    let mut run = body.launcher();
+    let mut writer = plugin("writer", "one", program.clone());
+    writer.r#box = Some(folder(&work, "/data", true));
+    let _writer = body.start(&mut run, writer);
+    body.started(&mut run);
+    // The next launcher knows what those have that run.
+    drop(run);
+    let mut run = body.launcher();
+    for (name, source) in [("one", &inner), ("two", &link)] {
+        let sockets = vec![null(), null()];
+        let refused = body
+            .runtime
+            .block_on(run.service.start_plugin(of(name, source), sockets))
+            .expect_err("another box could change it")
+            .to_string();
+        assert!(refused.contains("where a box of"), "{refused}");
+    }
+    run.service.end_plugin(&end("writer", "one", 0));
+    body.ended(&mut run);
+    let _one = body.start(&mut run, of("one", &inner));
+    body.started(&mut run);
+}
+
+fn a_box_reaches_only_what_is_its_own() {
+    const KEY: &str = "the-key-of-the-brain";
+    let body = Body::new();
+    let (mine, others) = (body.path("mine"), body.path("others"));
+    for made in [&mine, &others] {
+        fs::create_dir(made).expect("made");
+        fs::write(made.join("f"), "content").expect("written");
+    }
+    fs::write(body.path("bodies/b/store"), "of the body").expect("written");
+    let mut run = body.launcher_changed(|config| {
+        config.secrets = [("model".to_owned(), zeroize::Zeroizing::new(KEY.into()))].into();
+    });
+    let _connection = connection(&body, &mut run);
+
+    // The brain keeps its key open, and another process of the machine runs beside it.
+    let brain = body.program("brain", "exec sleep 300");
+    let mut start = plugin("brain", "one", brain);
+    start.key = "model".to_owned();
+    start.r#box = Some(folder(&others, "/data", true));
+    let _brain = body.start(&mut run, start);
+    body.started(&mut run);
+
+    let hidden = [
+        others.join("f"),
+        others.clone(),
+        body.path("bodies/b/store"),
+        body.path("bodies/b/launcher"),
+        PathBuf::from("/run/adam/boxes"),
+    ]
+    .map(|p| p.display().to_string())
+    .join(" ");
+    let script = format!(
+        "cat /data/f; echo
+         for p in {hidden}; do test -e $p && echo SEEN $p; done
+         test -e /proc/{here} && echo SEEN the test
+         grep -l '{KEY}' /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null
+         env | grep '{KEY}'
+         echo done",
+        here = std::process::id()
+    );
+    // A pattern that does not find itself in the command line of its grep.
+    let script = script.replace(KEY, "the-key-of-the-b[r]ain");
+    let probe = body.program("probe", &format!("{script}\nexec sleep 300"));
+    let mut start = plugin("probe", "one", probe);
+    start.r#box = Some(folder(&mine, "/data", false));
+    let _probe = body.start(&mut run, start);
+    body.started(&mut run);
+    let log = Layout::of(body.path("bodies/b")).logs().join("probe.log");
+    let until = Instant::now() + PATIENCE;
+    let said = loop {
+        let said = fs::read_to_string(&log).unwrap_or_default();
+        if said.contains("done") {
+            break said;
+        }
+        assert!(Instant::now() < until, "nothing is said: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(said, "content\ndone\n");
+
+    // A command has its folder, a home and an empty /tmp, and no way out.
+    let script = "ls -A /tmp | wc -l; test -e /run/adam/gateway && echo SEEN a door
+                  for p in /data /home/*/f; do test -e $p && echo SEEN $p; done; pwd";
+    run.service
+        .open_box(&command("looks", script))
+        .expect("opened");
+    state_of(&body, &mut run, "looks");
+    assert_eq!(output(&body, "looks.1.log"), "0\n/work\n");
+}
+
+fn gives_each_box_the_limits_of_its_rules() {
+    let body = Body::new();
+    let mut run = body.launcher();
+    let program = body.program("connection", "exec sleep 300");
+    let limited = |memory: u64, weight: u32| core::Box {
+        max_memory_bytes: memory,
+        cpu_weight: weight,
+        ..core::Box::default()
+    };
+    let mut start = plugin("connection", "one", program);
+    start.r#box = Some(limited(256 << 20, 300));
+    start.command_box = Some(core::Box {
+        folders: vec![core::Folder {
+            source: String::new(),
+            target: "/work".to_owned(),
+            writable: true,
+        }],
+        ..limited(128 << 20, 70)
+    });
+    let _sockets = body.start(&mut run, start);
+    body.started(&mut run);
+    run.service
+        .open_box(&command("long", "exec sleep 300"))
+        .expect("opened");
+    runs(&body, &mut run, "long");
+
+    let at = Layout::of(body.path("bodies/b"));
+    for (record, weight, memory) in [
+        (at.plugins().join("connection/one"), "300\n", "268435456\n"),
+        (at.boxes().join("long/1"), "70\n", "134217728\n"),
+    ] {
+        let supervisor = adam_box::Record::at(record)
+            .supervisor()
+            .expect("looked")
+            .expect("a supervisor");
+        let group = fs::read_to_string(format!("/proc/{}/cgroup", supervisor.as_raw_nonzero()))
+            .expect("the group");
+        let group = Path::new("/sys/fs/cgroup").join(group.trim().trim_start_matches("0::/"));
+        assert_eq!(
+            fs::read_to_string(group.join("cpu.weight")).expect("read"),
+            weight
+        );
+        assert_eq!(
+            fs::read_to_string(group.join("memory.max")).expect("read"),
+            memory
+        );
+    }
+    run.service
+        .signal_box(&wire::SignalBox {
+            name: name("long"),
+            signal: 9,
+            ..wire::SignalBox::default()
+        })
+        .expect("asked");
+}
+
+/// The built launcher, serving a body.
+struct Program(std::process::Child);
+
+impl Program {
+    fn start(program: &Path, body: &Body) -> Self {
+        let folder = body.path("bodies/b");
+        let mut command = std::process::Command::new(program);
+        command
+            .arg("--dir")
+            .arg(&folder)
+            .stdin(std::process::Stdio::null());
+        let child = command.spawn().expect("started");
+        let socket = folder.join("launcher.sock");
+        let until = Instant::now() + PATIENCE;
+        while UnixStream::connect(&socket).is_err() {
+            assert!(Instant::now() < until, "it does not listen");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Self(child)
+    }
+
+    fn built(body: &Body) -> Self {
+        Self::start(Path::new(env!("CARGO_BIN_EXE_adam-launcher")), body)
+    }
+
+    fn signal(&mut self, signal: rustix::process::Signal) -> std::process::ExitStatus {
+        let pid = rustix::process::Pid::from_child(&self.0);
+        rustix::process::kill_process(pid, signal).expect("signalled");
+        self.0.wait().expect("ended")
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn the_program_keeps_itself_to_itself() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    let body = Body::new();
+    // A limit that is 0 here already would prove nothing, so it is raised as far as it goes.
+    let mut limit = getrlimit(Resource::Core);
+    limit.current = limit.maximum;
+    if limit.current == Some(0) {
+        println!("this machine allows no core file, so that of the launcher proves nothing");
+    }
+    setrlimit(Resource::Core, limit).expect("raised");
+    let launcher = Program::built(&body);
+    let root = PathBuf::from(format!("/proc/{}", launcher.0.id()));
+    if !rustix::process::geteuid().is_root() {
+        for file in ["environ", "mem"] {
+            let refused = fs::File::open(root.join(file)).expect_err("kept to itself");
+            assert_eq!(
+                refused.kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "{file}"
+            );
+        }
+    }
+    let limits = fs::read_to_string(root.join("limits")).expect("read");
+    let core = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max core file size"))
+        .expect("the limit");
+    assert_eq!(
+        core.split_whitespace().take(2).collect::<Vec<_>>(),
+        ["0", "0"]
+    );
+    let folder = body.path("bodies/b");
+    for socket in [
+        folder.join("launcher.sock"),
+        Layout::of(&folder).door().join("boxes.sock"),
+    ] {
+        let mode = fs::metadata(&socket).expect("there").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{}", socket.display());
+    }
+}
+
+fn what_runs_outlives_the_program_s_end() {
+    use rustix::process::Signal;
+    let body = Body::new();
+    let program = body.program("connection", "exec sleep 300");
+    let folder = body.path("bodies/b");
+
+    let mut launcher = Program::built(&body);
+    let (core, _sockets) = start_connection(&folder, &program, "one");
+    let boxes = connect(&Layout::of(&folder).door().join("boxes.sock"));
+    let long = command("long", "exec sleep 300");
+    sandbox(&boxes, 1, wire::sandbox_to_launcher::Request::OpenBox(long));
+    assert!(matches!(
+        told(&boxes),
+        (1, wire::launcher_to_sandbox::Message::BoxOpened(_))
+    ));
+    let status = launcher.signal(Signal::TERM);
+    assert!(status.success(), "{status}");
+    drop(core);
+
+    // One that is asked to end and one that dies leave the same behind.
+    let mut launcher = Program::built(&body);
+    assert_eq!(listed(&connect(&folder.join("launcher.sock"))), 1);
+    launcher.signal(Signal::KILL);
+    let _launcher = Program::built(&body);
+    let core = connect(&folder.join("launcher.sock"));
+    assert_eq!(listed(&core), 1);
+
+    let boxes = connect(&Layout::of(&folder).door().join("boxes.sock"));
+    let kill = wire::SignalBox {
+        name: name("long"),
+        signal: 9,
+        ..wire::SignalBox::default()
+    };
+    sandbox(
+        &boxes,
+        2,
+        wire::sandbox_to_launcher::Request::SignalBox(kill),
+    );
+    ask(
+        &core,
+        3,
+        wire::core_to_launcher::Request::EndPlugin(end("connection", "one", 0)),
+    );
+    loop {
+        if let (3, wire::launcher_to_core::Message::PluginEnded(_), _) = answer(&core) {
+            break;
+        }
+    }
+}
+
+fn the_program_gives_the_core_its_weight() {
+    let body = Body::new();
+    let _launcher = Program::built(&body);
+    let socket = body.path("bodies/b/launcher.sock");
+    // In a scope of its own, since a core within a service keeps the weight of that.
+    let mut core = std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(std::env::current_exe().expect("this program"))
+        .arg("core")
+        .arg(&socket)
+        .spawn()
+        .expect("a core");
+    let until = Instant::now() + PATIENCE;
+    let weight = loop {
+        let group = fs::read_to_string(format!("/proc/{}/cgroup", core.id())).expect("its group");
+        let group = Path::new("/sys/fs/cgroup").join(group.trim().trim_start_matches("0::/"));
+        let weight = fs::read_to_string(group.join("cpu.weight")).unwrap_or_default();
+        if weight == "1000\n" || Instant::now() >= until {
+            break weight;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let _ = core.kill();
+    let _ = core.wait();
+    assert_eq!(weight, "1000\n");
+}
+
+fn no_command_replaces_the_program_of_the_launcher() {
+    let built = env!("CARGO_BIN_EXE_adam-launcher");
+    // The launcher's file in the folder, and a link to it there.
+    for link in [false, true] {
+        let body = Body::new();
+        let work = body.path("work");
+        fs::create_dir_all(work.join("bin")).expect("made");
+        let own = work.join("bin/adam-launcher");
+        if link {
+            std::os::unix::fs::symlink(built, &own).expect("linked");
+        } else {
+            fs::copy(built, &own).expect("copied");
+        }
+        // A file that was just copied may still be held by a process another test is starting.
+        let _launcher = Program::start(&own, &body);
+        let core = connect(&body.path("bodies/b/launcher.sock"));
+        let program = body.program("connection", "exec sleep 300");
+        let mut start = plugin("connection", "one", program);
+        start.command_box = Some(folder(&work, "/work", true));
+        let _sockets = start_over(&core, 1, start);
+        let (_, said, _) = answer(&core);
+        let wire::launcher_to_core::Message::PluginNotStarted(not) = said else {
+            panic!("link {link}: {said:?}");
+        };
+        assert!(
+            not.reason.contains("program of the launcher"),
+            "{}",
+            not.reason
+        );
+    }
+}
+
+fn answers_a_start_before_it_tells_what_followed() {
+    use wire::launcher_to_core::Message;
+    let body = Body::new();
+    let program = body.program("short", "exit 0");
+    served(&body, move |folder| {
+        let core = connect(&folder.join("launcher.sock"));
+        for number in 1..=10_u64 {
+            let start = plugin("short", &format!("n{number}"), program.clone());
+            let _sockets = start_over(&core, number, start);
+            let (of, first, _) = answer(&core);
+            assert_eq!(of, number);
+            assert!(matches!(first, Message::PluginStarted(_)), "{first:?}");
+            let (of, then, _) = answer(&core);
+            assert_eq!(of, 0);
+            assert!(matches!(then, Message::PluginEnded(_)), "{then:?}");
+        }
+    });
+}
+
+fn keeps_no_lock_of_a_unit() {
+    let body = Body::new();
+    let mut run = body.launcher_changed(|config| {
+        config.secrets = [("model".to_owned(), zeroize::Zeroizing::new(b"key".to_vec()))].into();
+    });
+    let program = body.program("p", "exec sleep 300");
+    let held = run
+        .service
+        .check_unit(wire::Reach::ThisMachine)
+        .expect("no brain runs");
+    // A plugin that starts while a unit holds its lock gets no part of it.
+    let _other = body.start(&mut run, plugin("other", "one", program.clone()));
+    body.started(&mut run);
+    let mut brain = plugin("brain", "one", program);
+    brain.key = "model".to_owned();
+    let sockets = vec![null(), null()];
+    let refused = body
+        .runtime
+        .block_on(run.service.start_plugin(brain.clone(), sockets));
+    assert!(refused.is_err(), "a unit acts outside");
+    drop(held);
+    let _brain = body.start(&mut run, brain);
+    body.started(&mut run);
+    for name in ["brain", "other"] {
+        run.service.end_plugin(&end(name, "one", 0));
+        body.ended(&mut run);
+    }
+}
+
+fn lists_no_plugin_that_never_ran() {
+    let body = Body::new();
+    let mut run = body.launcher();
+    let program = body.program("p", "exec sleep 300");
+    let _sockets = body.start(&mut run, plugin("p", "one", program));
+    body.started(&mut run);
+    drop(run);
+    // As a death leaves it after the name was taken and before a process was made.
+    let folder = Layout::of(body.path("bodies/b")).plugins().join("never");
+    fs::create_dir(&folder).expect("made");
+    let order = wire::StartPlugin {
+        plugin: "never".to_owned(),
+        instance: "one".to_owned(),
+        ..wire::StartPlugin::default()
+    };
+    fs::write(
+        folder.join("one.start"),
+        prost::Message::encode_to_vec(&order),
+    )
+    .expect("written");
+    adam_box::Record::make(folder.join("one")).expect("a record");
+
+    let mut run = body.launcher();
+    let names: Vec<String> = run
+        .service
+        .plugins()
+        .into_iter()
+        .map(|p| p.plugin)
+        .collect();
+    assert_eq!(names, ["p"]);
+    assert!(run.service.tells().is_empty());
+    run.service.end_plugin(&end("p", "one", 0));
+    body.ended(&mut run);
 }
