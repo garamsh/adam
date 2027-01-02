@@ -10,11 +10,12 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
+use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{Host, Spec};
 use adam_contract::text::v1beta1::Say;
 use adam_core_decide::{ActionId, Event, Opened, Record};
-use adam_core_linux::store::{Keep, Room, Store, StoreError};
-use adam_link::{Act, Message as _};
+use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
+use adam_link::{Act, Ended, Message as _, Outcome};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_FULL_DISK";
 const MOST_ACTIONS: u64 = 4_000;
@@ -231,6 +232,35 @@ fn no_room_for_what_is_said() {
     let (mut store, read) = Store::open(&body, room()).unwrap();
     assert!(!read.contains(&says), "the action went without its text");
     assert!(store.write_with(&says, &[sent]).unwrap());
+
+    // It is done, and there is no room for what was said as a whole.
+    let done = Event::Ended {
+        by: "mind".into(),
+        id: id(1),
+        ended: Ended {
+            outcome: Outcome::Done.into(),
+            ..Ended::default()
+        },
+    };
+    std::fs::write(folder.join("slack"), vec![1; 300_000]).unwrap();
+    fill(&folder.join("filler"));
+    std::fs::remove_file(folder.join("slack")).unwrap();
+    let let_go = Record::Settled(id(1));
+    assert!(is_full(
+        store
+            .write_with(&let_go, std::slice::from_ref(&done))
+            .map(|_| ())
+    ));
+    drop(store);
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    let (mut store, read) = Store::open(&body, room()).unwrap();
+    assert!(read.contains(&says), "let go before it was said");
+    assert!(store.write_with(&let_go, &[done]).unwrap());
+    let Found::Kept(events) = store.events(0, 100).unwrap() else {
+        panic!("the events are gone");
+    };
+    let is_said = |data: &Option<Data>| matches!(data, Some(Data::Said(_)));
+    assert!(events.iter().any(|event| is_said(&event.data)));
 }
 
 #[test]
