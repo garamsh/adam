@@ -34,6 +34,10 @@ pub struct Flow {
     sent: usize,
     /// Where the next piece begins. Of pieces of which only the newest counts, where the last one began.
     next: u64,
+    /// What all that is held takes of the core's room, as its sender counts.
+    taken: usize,
+    /// What the `sent` ones take of the room of who reads them.
+    ahead_of_reader: usize,
     /// Everything before this is applied.
     reached: u64,
     /// The last piece was there.
@@ -46,6 +50,16 @@ struct Held {
     piece: Piece,
     /// It is the rest of a piece that was cut, so its sender does not count it as one.
     rest: bool,
+}
+
+impl Held {
+    fn for_sender(&self) -> usize {
+        self.piece.data.len() + if self.rest { 0 } else { BESIDE }
+    }
+
+    fn for_reader(&self) -> usize {
+        self.piece.data.len() + BESIDE
+    }
 }
 
 /// What is wrong with a piece.
@@ -73,6 +87,8 @@ impl Flow {
             held: VecDeque::new(),
             sent: 0,
             next: 0,
+            taken: 0,
+            ahead_of_reader: 0,
             reached: 0,
             whole: false,
             waits_since_us: 0,
@@ -93,16 +109,11 @@ impl Flow {
         self.sent == self.held.len()
     }
 
-    /// What it takes of the core's room, as its sender counts.
-    fn taken(&self) -> usize {
-        let size = |held: &Held| held.piece.data.len() + if held.rest { 0 } else { BESIDE };
-        self.held.iter().map(size).sum()
-    }
-
-    /// What it takes of the room of who reads it.
-    fn ahead_of_reader(&self) -> usize {
-        let sent = self.held.iter().take(self.sent);
-        sent.map(|held| held.piece.data.len() + BESIDE).sum()
+    /// Drops what is not on its way.
+    fn drop_waiting(&mut self) {
+        for held in self.held.drain(self.sent..) {
+            self.taken -= held.for_sender();
+        }
     }
 
     fn take(&mut self, piece: Piece) -> Result<(), Wrong> {
@@ -128,12 +139,14 @@ impl Flow {
         }
         self.whole = piece.last;
         if self.is_newest() {
-            self.held.truncate(self.sent);
+            self.drop_waiting();
             self.next = piece.position;
         } else {
             self.next = end;
         }
-        self.held.push_back(Held { piece, rest: false });
+        let held = Held { piece, rest: false };
+        self.taken += held.for_sender();
+        self.held.push_back(held);
         Ok(())
     }
 
@@ -153,6 +166,8 @@ impl Flow {
             if self.reached < end_of(&first.piece).min(over) {
                 break;
             }
+            self.taken -= first.for_sender();
+            self.ahead_of_reader -= first.for_reader();
             self.held.pop_front();
             self.sent -= 1;
         }
@@ -161,15 +176,16 @@ impl Flow {
 
     /// The session of who reads is a new one: what was not applied goes again.
     fn again(&mut self) {
-        self.sent = 0;
+        (self.sent, self.ahead_of_reader) = (0, 0);
         if self.is_newest() && self.held.len() > 1 {
             self.held.drain(..self.held.len() - 1);
+            self.taken = self.held.iter().map(Held::for_sender).sum();
         }
     }
 
     /// The session of who sends is over. It goes on behind what its reader was sent.
     fn cut_off(&mut self) {
-        self.held.truncate(self.sent);
+        self.drop_waiting();
         self.whole = false;
         if !self.is_newest() {
             let last = self.held.back().map(|held| end_of(&held.piece));
@@ -179,7 +195,7 @@ impl Flow {
 
     /// Nothing more goes to who reads it.
     pub fn stop(&mut self) {
-        self.held.truncate(self.sent);
+        self.drop_waiting();
     }
 
     /// Cuts the next piece so that it takes at most this much room and fits a word of this size. False: it
@@ -235,8 +251,18 @@ impl Core {
                 return Ok(());
             }
         }
-        let owner = open.owner;
+        let (owner, is_restored) = (open.owner, open.is_restored);
         let Some(flow) = open.flow(towards) else {
+            if is_restored {
+                // Nobody reads it, and its sender does not wait for that.
+                let reached = Reached {
+                    key: piece.key,
+                    retry: piece.retry,
+                    position: end_of(&piece),
+                };
+                self.send(link, Lane::Newest, W::Reached(reached));
+                return Ok(());
+            }
             return Err("a piece is of an action that has none".into());
         };
         if flow.is_sent() {
@@ -283,7 +309,11 @@ impl Core {
         let Some(open) = self.open.get_mut(&id) else {
             return Ok(());
         };
+        let is_restored = open.is_restored;
         let Some(flow) = open.flow(towards) else {
+            if is_restored {
+                return Ok(());
+            }
             return Err("what was reached is of an action without pieces".into());
         };
         if flow.apply(said.position) {
@@ -337,7 +367,7 @@ impl Core {
             let of = |flow: &Option<Flow>, is_sender: bool| {
                 flow.as_ref()
                     .filter(|_| is_sender)
-                    .map_or(0, |flow| flow.taken())
+                    .map_or(0, |flow| flow.taken)
             };
             let gives = open.gives.is_some() && self.link_of(&open.unit) == Some(link);
             of(&open.takes, open.owner == Some(link)) + of(&open.gives, gives)
@@ -364,7 +394,7 @@ impl Core {
                     let Some(flow) = flow.as_ref().filter(|_| reads) else {
                         continue;
                     };
-                    let on_its_way = flow.ahead_of_reader();
+                    let on_its_way = flow.ahead_of_reader;
                     ahead += on_its_way;
                     let may_go = towards == Towards::Owner || open.takes_pieces();
                     let place = (on_its_way, open.place, *id, towards);
@@ -384,13 +414,15 @@ impl Core {
                 self.end_for_piece(id, "a piece is larger than its reader takes");
                 continue;
             }
-            let Some(piece) = flow.held.get(flow.sent).map(|held| held.piece.clone()) else {
+            let Some(held) = flow.held.get(flow.sent) else {
                 return;
             };
-            if ahead + piece.data.len() + BESIDE > room {
+            if ahead + held.for_reader() > room {
                 return;
             }
+            flow.ahead_of_reader += held.for_reader();
             flow.sent += 1;
+            let piece = held.piece.clone();
             // The room holds back what has no place yet, so the way drops nothing of what has to come.
             let lane = match flow.is_newest() && !piece.last {
                 true => Lane::Newest,
@@ -403,7 +435,7 @@ impl Core {
 
     /// Who reads what the action gives has taken nothing of it for too long.
     pub(crate) fn leave_out(&mut self, id: ActionId) {
-        let end = self.open.get_mut(&id).and_then(|open| open.has_end());
+        let end = self.open.get_mut(&id).and_then(|open| open.end.as_mut());
         if let Some(report::What::Ended(end)) = end {
             const NOT_ALL: &str = " (its reader did not take all that it gave)";
             end.text = shorten(&end.text, 200 - NOT_ALL.len()) + NOT_ALL;
@@ -421,7 +453,7 @@ impl Core {
         }
         open.bad_piece = Some(how.to_string());
         if let Some(flow) = &mut open.gives {
-            flow.held.truncate(flow.sent);
+            flow.drop_waiting();
             flow.whole = true;
         }
         if self.mark_to_stop(id) {
@@ -437,7 +469,7 @@ impl Core {
         };
         let last = flow.held.back().map(|held| end_of(&held.piece));
         flow.held.clear();
-        flow.sent = 0;
+        (flow.sent, flow.taken, flow.ahead_of_reader) = (0, 0, 0);
         flow.reached = flow.reached.max(last.unwrap_or(0));
         self.tell_reached(id, Towards::Owner);
         self.end_when_read(id);
@@ -445,7 +477,9 @@ impl Core {
 
     /// The device side of these actions is gone.
     pub(crate) fn cut_off_pieces(&mut self, unit: &str) {
-        let of_unit = self.open.values_mut().filter(|open| open.unit == unit);
+        // What has its end was given whole, and goes on to who reads it.
+        let of_unit = self.open.values_mut();
+        let of_unit = of_unit.filter(|open| open.unit == unit && open.end.is_none());
         for flow in of_unit.filter_map(|open| open.gives.as_mut()) {
             flow.cut_off();
         }

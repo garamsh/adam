@@ -12,7 +12,7 @@ mod kinds;
 #[expect(dead_code, reason = "the kind of one limb is for other tests")]
 mod package;
 
-use adam_core_decide::{ActionId, Lane, Lost, Out};
+use adam_core_decide::{ActionId, Lane, Lost, Out, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
 use bench::{ARM, Bench, MIND, act, ended, hello, limits, part, register, said, why};
@@ -633,4 +633,60 @@ fn what_nobody_takes_is_left_out_at_last_and_holds_up_no_other() {
         }
         assert!(bench.core.is_idle());
     }
+}
+
+fn mark(bench: &Bench) -> u64 {
+    let mut marks = bench.disk.iter().filter_map(|record| match record {
+        Record::Unit { mark, .. } => Some(*mark),
+        _ => None,
+    });
+    marks.next_back().unwrap()
+}
+
+#[test]
+fn an_end_and_what_was_given_before_it_are_told_without_the_device() {
+    for comes_back in [false, true] {
+        let (mut bench, id) = running((0, 100), LOOK);
+        for at in 0..3 {
+            bench.say(ARM, W::Piece(bytes(id, at * 80, &[at as u8; 80])));
+        }
+        bench.say(ARM, said(id, ended(Outcome::Done, Why::Unspecified)));
+        let mark = mark(&bench);
+        bench.core.closed(ARM);
+        bench.gather();
+        if comes_back {
+            arm_comes(&mut bench, 0, mark);
+        }
+        for at in 0..2 {
+            assert_eq!(positions(&mut bench, MIND), [at * 80], "{comes_back}");
+            bench.say(MIND, reached(id, (at + 1) * 80));
+        }
+        let heard: Vec<W> = bench
+            .heard(MIND)
+            .into_iter()
+            .map(|(_, word)| word)
+            .collect();
+        let [.., W::Piece(last), W::Report(report)] = &heard[..] else {
+            panic!("{heard:?}")
+        };
+        assert_eq!(last.position, 160);
+        let end = report.what.as_ref().unwrap();
+        assert_eq!(why(end), (Some(Outcome::Done), Why::Unspecified));
+    }
+}
+
+#[test]
+fn a_word_of_pieces_from_before_a_start_of_the_core_is_no_mistake() {
+    let (bench, id) = running((1_000, 1_000), FILL);
+    let mark = mark(&bench);
+    let mut next = Bench::empty(kinds());
+    next.disk = bench.disk.clone();
+    next.restart_with(kinds());
+    arm_comes(&mut next, 1_000, mark);
+    next.heard(ARM);
+    next.say(ARM, reached(id, 0));
+    next.say(ARM, W::Piece(bytes(id, 0, b"more")));
+    assert_ne!(next.core.session(ARM), 0);
+    let heard = next.heard(ARM);
+    assert!(heard.iter().any(|(_, word)| *word == reached(id, 4)));
 }
