@@ -223,6 +223,15 @@ The rule: what every event passes, and a connection that itself handles a stream
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
+**A part in Rust is written with the SDK's own types, and names no message of the contracts**, so that a change of them is made in the SDK and not in each part. [`sdk/rust`](../../sdk/rust) gives it:
+
+- **One link to the core.** Two Unix sockets are one thing behind it and a channel inside one program another. A part's library takes the link and its settings as values; only its thin program reads what the process inherited.
+- **A connection's and a brain's words as types of their own**: units and devices, actions and their ends, observations, inputs, writes of state and halts. A repeat key is a type, not a text. A state of any size is written and read in one call.
+- **Whether an action started**, asked first of an end: never, yes, or not known. Only after "never" may the same be sent again without a risk of doing it twice; a cancelled and an uncertain end alone say "not known".
+- **The messages of the kind `command`.** Those of `files`, `tools` and `text` are not yet types of the SDK, and neither are a checker's.
+
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session below it, which hands the contract's messages through.
+
 ## Rationale
 
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): languages.
