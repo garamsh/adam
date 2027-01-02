@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+// The kind `text`: a conversation with whoever is at the host.
+//
+// Halt and release: nothing. A text that is on the disk stays.
+package adam.text.v1beta2;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "adam.garam.sh/text/v1beta2"
+  minor: 0
+};
+
+// The action `say`: the brain says a whole text. It ends done when the text is on a disk. The same key
+// again is the same one text, for as long as the key is not settled. While the body is halted it does
+// not start.
+message Say {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "say"
+    lasting: LASTING_ALWAYS
+    needs_no_guard: true
+  };
+  // What is said.
+  string text = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 983040
+  }];
+  // What the text is for.
+  Purpose purpose = 2;
+  // Numbers of the inputs it answers, where the brain knows them.
+  repeated uint64 answers = 3 [(adam.kind.v1beta2.field) = {max_items: 1024}];
+  // With PURPOSE_REPORT: why those inputs get no answer. The text says it in words.
+  Cause cause = 4;
+}
+
+// What a said text is for.
+enum Purpose {
+  // Counts as an answer.
+  PURPOSE_UNSPECIFIED = 0;
+  // The end of a task.
+  PURPOSE_ANSWER = 1;
+  // Why the work stopped or waits: a limit, a refusal, a model that does not answer.
+  PURPOSE_REPORT = 2;
+}
+
+// Why a brain has no answer. A reader that does not know a value goes by the words beside it.
+enum Cause {
+  // Not told.
+  CAUSE_UNSPECIFIED = 0;
+  // The model's API refused the key.
+  CAUSE_KEY_REFUSED = 1;
+  // The model's API wants to be paid first: the balance is empty, or the payment failed.
+  CAUSE_BALANCE_EMPTY = 2;
+  // A limit of use at the model's API was met: of requests, of tokens or of money.
+  CAUSE_USAGE_LIMIT = 3;
+  // Another, or one that the model's API does not tell apart.
+  CAUSE_OTHER = 4;
+}
+
+// What the host said. It reaches the brain as an input, not as a stream, so that none is lost. The
+// core refuses one over the limits below, since it has to fit into a frame again at each start.
+message Heard {
+  // The text, at most 1 MiB. May be empty when there is data.
+  string text = 1;
+  // Data beside the text, at most 64.
+  repeated Attachment attachments = 2;
+}
+
+// A piece of data beside a text.
+message Attachment {
+  // IANA media type, at most 256 bytes.
+  string media_type = 1;
+  // A name to show, at most 256 bytes.
+  string name = 2;
+  // The data. All attachments of an input together are at most 8 MiB.
+  bytes data = 3;
+}
