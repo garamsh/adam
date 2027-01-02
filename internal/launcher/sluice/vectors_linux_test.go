@@ -93,7 +93,9 @@ func shapes() []vector {
 		with(func(f *vectorFields) { f.Hosts = []string{"z.test:80", "*.a.test:443", "a.test:80", "B.test:80"} }),
 		with(func(f *vectorFields) { f.PathPrefix = "/v1/x" }),
 		with(func(f *vectorFields) { f.Body, f.Query = true, true }),
-		with(func(f *vectorFields) { f.Caller, f.Name = "\"\\\b\f\n\r\t\x00\x1f\x7f", "<>&\u2028\u2029é한\U0001F600/" }),
+		with(func(f *vectorFields) {
+			f.Caller, f.Name = "\"\\\b\f\n\r\t\x00\x1f\x7f", "<>&\u2028\u2029é한\U0001F600/"
+		}),
 		with(func(f *vectorFields) { f.Provider, f.GitHubApp = "githubApp", app }),
 		with(func(f *vectorFields) {
 			f.Provider, f.GitHubApp = "githubApp", &vectorApp{AppID: 2, InstallationID: 3, API: "https://github.example/api"}
