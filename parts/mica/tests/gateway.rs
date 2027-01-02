@@ -126,8 +126,7 @@ async fn a_url_that_is_not_https_is_refused_behind_a_gateway()
     Ok(())
 }
 
-/// The gateway only carries the bytes where it does not put the token in, so what leaves the
-/// connection has to be TLS: with no secret, and with a token from a file.
+/// With no secret, and with a token from a file.
 #[tokio::test]
 async fn an_https_url_without_a_secret_for_it_is_reached_over_tls()
 -> Result<(), Box<dyn std::error::Error>> {
