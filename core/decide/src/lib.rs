@@ -282,8 +282,13 @@ impl Core {
     }
 
     /// What there is to do, in this order. Empty when everything was given out.
+    ///
+    /// What is to be written comes last, so that no stop waits for a disk. What may go out only after a write comes
+    /// when that is [`Core::written`].
     pub fn take(&mut self) -> Vec<Out> {
-        core::mem::take(&mut self.out)
+        let mut out = core::mem::take(&mut self.out);
+        out.sort_by_key(|one| matches!(one, Out::Write { .. }));
+        out
     }
 
     /// Whether the body is halted, and the number of the last halt.

@@ -496,3 +496,27 @@ fn a_device_is_let_go_once_until_it_has_answered() {
     bench.say(MIND, release(vec![1; 65]));
     assert_eq!(bench.core.session(MIND), 0);
 }
+
+#[test]
+fn stops_go_out_before_anything_is_written() {
+    let (mut bench, id) = begin();
+    for number in 1..=4 {
+        bench.say(MIND, W::Act(act(ActionId { number, ..id }, GROW, &[])));
+    }
+    bench.out.clear();
+    bench.core.closed(MIND);
+    let out = bench.core.take();
+    let urgent = |one: &Out| {
+        matches!(
+            one,
+            Out::Send {
+                lane: Lane::Urgent,
+                ..
+            }
+        )
+    };
+    let writes = |one: &Out| matches!(one, Out::Write { .. });
+    assert_eq!(out.iter().filter(|one| urgent(one)).count(), 5);
+    assert_eq!(out.iter().filter(|one| writes(one)).count(), 4);
+    assert!(out.iter().rposition(urgent) < out.iter().position(writes));
+}
