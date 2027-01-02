@@ -111,6 +111,19 @@ fn what_does_not_join_is_refused_with_both_names() {
 }
 
 #[test]
+fn the_boxes_for_commands_are_one_plugin_s() {
+    let opens = |name: &str| Plugin {
+        command_box: Some(Default::default()),
+        ..plugin(name, "", &[])
+    };
+    let why = refused(&spec(vec![opens("shell"), opens("other")]));
+    assert!(
+        why.contains("plugins[1].command_box `shell` has one already"),
+        "{why}"
+    );
+}
+
+#[test]
 fn a_field_that_is_not_known_is_refused() {
     let mut bytes = spec(Vec::new()).encode_to_vec();
     // Field 99, a varint.
