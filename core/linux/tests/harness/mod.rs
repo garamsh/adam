@@ -311,7 +311,7 @@ async fn read_until(
     client: &mut BodyServiceClient<Channel>,
     fake: &FakeModel,
     body: &Path,
-    is_last: impl Fn(&Data) -> bool,
+    mut is_last: impl FnMut(&Data) -> bool,
 ) -> Vec<Data> {
     let request = ReadEventsRequest {
         after: 0,
@@ -438,7 +438,7 @@ impl Body {
     }
 
     /// The events from the first one on, up to the one that `is_last` says.
-    pub async fn read_until(&mut self, is_last: impl Fn(&Data) -> bool) -> Vec<Data> {
+    pub async fn read_until(&mut self, is_last: impl FnMut(&Data) -> bool) -> Vec<Data> {
         let folder = self.folder.path().join("body");
         read_until(&mut self.client, &self.fake, &folder, is_last).await
     }
@@ -450,6 +450,34 @@ impl Body {
         self.core.0.wait().unwrap();
         self.core = start_core(&body);
         self.client = client_of(&body).await;
+    }
+
+    /// `kill -9` of the launcher. The core ends with it, and both are then started again.
+    pub async fn kill_launcher(&mut self) {
+        self.launcher.0.kill().unwrap();
+        self.launcher.0.wait().unwrap();
+        let ended = async {
+            while self.core.0.try_wait().unwrap().is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(20), ended).await;
+        waited.expect("the core did not end with its launcher");
+        self.launcher = start_launcher(self.folder.path()).await;
+        let body = self.folder.path().join("body");
+        self.core = start_core(&body);
+        self.client = client_of(&body).await;
+    }
+
+    /// `kill -9` of the part that runs the program `name`, which whoever runs the body starts again.
+    pub fn kill_part(&self, name: &str) {
+        let running = below(self.launcher.0.id());
+        let (id, _) = running
+            .iter()
+            .find(|(_, it)| it == name)
+            .unwrap_or_else(|| panic!("no {name} in {running:?}"));
+        let id = rustix::process::Pid::from_raw(*id).unwrap();
+        rustix::process::kill_process(id, rustix::process::Signal::KILL).unwrap();
     }
 
     /// Takes every part out of the spec and waits until they are gone. The parts are ended before the launcher is:
