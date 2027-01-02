@@ -6,6 +6,7 @@ members = [
     "contract/rust",
     "core",
     "parts/*",
+    "run/*",
     "sdk/rust",
     "tests/arm",
     "tests/conformance",
