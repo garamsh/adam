@@ -132,3 +132,102 @@ fn only_the_beginning_of_a_conversation_s_keys_erases() {
     }
     assert!(commands.mark_erased(PREFIX).is_ok());
 }
+
+/// Gives an output a length without taking room on the disk.
+fn as_long_as(at: &Layout, name: &BoxName, bytes: u64) {
+    std::fs::File::options()
+        .write(true)
+        .open(at.outputs().join(name.output()))
+        .and_then(|file| file.set_len(bytes))
+        .expect("made long");
+}
+
+#[test]
+fn the_oldest_output_goes_when_too_much_is_kept_of_forgotten_commands() {
+    let (_folder, at, commands) = body();
+    let old = settled(&commands, &at, "old", b"");
+    let new = settled(&commands, &at, "new", b"");
+    // Together more than the 1 GiB that is kept.
+    for name in [&old, &new] {
+        as_long_as(&at, name, 600 << 20);
+    }
+    let now = SystemTime::now();
+    commands.forget("old", now).expect("forgotten");
+    commands.forget("new", now + DAY).expect("forgotten");
+
+    commands.drop_forgotten(now + DAY, 7 * DAY).expect("looked");
+    assert!(!at.outputs().join(old.output()).exists());
+    assert!(at.outputs().join(new.output()).exists());
+    // The name and the answer stay.
+    assert!(commands.forgotten_state(&old).expect("read").is_some());
+}
+
+#[test]
+fn an_erase_that_was_cut_short_is_done_by_the_next() {
+    let (_folder, at, commands) = body();
+    let key = format!("{PREFIX}a");
+    // As a death leaves it after the folder was renamed, or after it was gone.
+    let dropped = at.boxes().join(format!(".dropped-{key}"));
+    std::fs::create_dir_all(dropped.join("1")).expect("a folder");
+    let output = at
+        .outputs()
+        .join(BoxName::new(&key, 1).expect("a name").output());
+    std::fs::write(&output, b"left").expect("an output");
+
+    commands.mark_erased(PREFIX).expect("marked");
+    commands.erase(PREFIX).expect("erased");
+    assert!(!dropped.exists());
+    assert!(!output.exists());
+}
+
+#[test]
+fn a_forgetting_that_was_cut_short_is_finished_and_keeps_its_answer() {
+    let (folder, at, commands) = body();
+    let name = settled(&commands, &at, "one", b"said");
+    let (live, aside) = (at.boxes().join("one"), folder.path().join("aside"));
+    // The entry is written and the folder is still there.
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .args([&live, &aside])
+        .status()
+        .expect("ran");
+    assert!(copied.success());
+    commands
+        .forget("one", SystemTime::now())
+        .expect("forgotten");
+    std::fs::rename(&aside, &live).expect("as it was");
+
+    commands
+        .drop_forgotten(SystemTime::now(), DAY)
+        .expect("looked");
+    assert!(!live.exists());
+    assert!(commands.forgotten_state(&name).expect("read").is_some());
+    assert!(at.outputs().join(name.output()).exists());
+}
+
+#[test]
+fn an_entry_that_does_not_fit_loses_its_sentences() {
+    let (_folder, _at, commands) = body();
+    let long = "x".repeat(2000);
+    let names: Vec<BoxName> = (1..=20)
+        .map(|sending| {
+            let name = BoxName::new("one", sending).expect("a name");
+            let record = commands.take(&name).expect("taken");
+            record.settle(Cause::Expired, &long).expect("settled");
+            name
+        })
+        .collect();
+    commands
+        .forget("one", SystemTime::now())
+        .expect("forgotten");
+    for name in names {
+        let state = commands
+            .forgotten_state(&name)
+            .expect("read")
+            .expect("kept");
+        assert!(
+            matches!(&state.status, Status::NotStarted { cause: Cause::Expired, reason } if reason.is_empty()),
+            "{state:?}"
+        );
+    }
+}
