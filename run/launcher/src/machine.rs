@@ -8,7 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -108,7 +108,11 @@ impl Machine {
         Ok(Guard(file))
     }
 
-    fn open(&self, name: &str) -> Result<File, DiskError> {
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub(crate) fn open(&self, name: &str) -> Result<File, DiskError> {
         let path = self.folder.join(name);
         OpenOptions::new()
             .read(true)
@@ -120,12 +124,17 @@ impl Machine {
             .map_err(failed("open", &path))
     }
 
-    fn refused(&self, doing: &'static str, name: &str, error: impl Into<io::Error>) -> DiskError {
+    pub(crate) fn refused(
+        &self,
+        doing: &'static str,
+        name: &str,
+        error: impl Into<io::Error>,
+    ) -> DiskError {
         failed(doing, &self.folder.join(name))(error)
     }
 }
 
-fn lock(file: &File, how: FlockOperation) -> Result<(), Errno> {
+pub(crate) fn lock(file: &File, how: FlockOperation) -> Result<(), Errno> {
     loop {
         match flock(file, how) {
             Err(Errno::INTR) => {}

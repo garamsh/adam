@@ -21,6 +21,7 @@ use std::time::Duration;
 
 pub use filter::{FAMILIES, filter};
 pub use maker::{BoxError, Maker, Tools, memory};
+pub use place::{leads, link_in, open_behind_no_link};
 pub use record::{Cause, End, Record, RecordError, State, Status};
 
 /// The group of the user's processes in which boxes and the core share the processor by weight.

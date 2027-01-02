@@ -14,7 +14,7 @@ use rustix::io::Errno;
 const MOST_LINKS: u32 = 40;
 
 /// Opens a path only for its place, and only when no link is in it.
-pub(crate) fn open_behind_no_link(path: &Path) -> io::Result<OwnedFd> {
+pub fn open_behind_no_link(path: &Path) -> io::Result<OwnedFd> {
     let flags = OFlags::PATH | OFlags::CLOEXEC;
     Ok(openat2(
         CWD,
@@ -227,12 +227,12 @@ fn parts(path: &Path) -> Vec<OsString> {
 }
 
 /// Whether whoever writes in `file` says what a name leads to.
-pub(crate) fn leads(file: BorrowedFd<'_>, name: &Path) -> io::Result<bool> {
+pub fn leads(file: BorrowedFd<'_>, name: &Path) -> io::Result<bool> {
     Ok(step_in(file, name, |_| true)?.is_some())
 }
 
 /// The first link in `file` that a name passes.
-pub(crate) fn link_in(file: BorrowedFd<'_>, name: &Path) -> io::Result<Option<PathBuf>> {
+pub fn link_in(file: BorrowedFd<'_>, name: &Path) -> io::Result<Option<PathBuf>> {
     step_in(file, name, |step| step.link)
 }
 
