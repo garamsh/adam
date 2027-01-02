@@ -11,6 +11,7 @@ use adam_link::{self as wire};
 use adam_sdk::brain::{Brain, Inputted, News, Request, Told, Write};
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Kind, Use};
+use adam_sdk::end::{Outcome, Why};
 use adam_sdk::kinds::command;
 use link_core::{Core, Failed, link};
 use prost::Message;
@@ -235,5 +236,94 @@ async fn a_large_write_goes_in_words_that_the_core_takes() -> Result<(), Failed>
         }
     }
     assert_eq!(whole, data);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_state_in_many_words_is_read_and_written_whole() -> Result<(), Failed> {
+    let (mut brain, mut core, _) = open(256).await?;
+    let state = vec![3_u8; 1000];
+    let (first, rest) = state.split_at(200);
+    for (data, more) in [(first, true), (rest, false)] {
+        core.sure
+            .say(W::Recall(wire::Recall {
+                number: 1,
+                data: data.to_vec(),
+                more,
+                ..wire::Recall::default()
+            }))
+            .await?;
+    }
+    let told = next(&mut brain).await?;
+    assert!(matches!(&told, Told::Record { number: 1, data } if *data == state));
+
+    brain.write_record(2, &state, &[7], &[]).await?;
+    let mut written = Vec::new();
+    loop {
+        let W::Keep(keep) = core.sure.hear().await? else {
+            return Err("no write".into());
+        };
+        assert!(!keep.snapshot && keep.number == 2);
+        // With the last word alone.
+        assert_eq!(keep.inputs.is_empty(), keep.more);
+        written.extend(keep.data);
+        if !keep.more {
+            assert_eq!(keep.inputs, [7]);
+            break;
+        }
+    }
+    assert_eq!(written, state);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_became_of_an_action_is_told_as_the_core_says_it() -> Result<(), Failed> {
+    use wire::report::What;
+
+    let (mut brain, mut core, _) = open(1 << 20).await?;
+    let name = wire::Key {
+        origin: ORIGIN,
+        number: 1,
+    };
+    let not_started = What::NotStarted(wire::NotStarted {
+        why: wire::Why::Halted.into(),
+        text: "halted".to_owned(),
+    });
+    let ended = What::Ended(wire::Ended {
+        outcome: wire::Outcome::Stopped.into(),
+        why: wire::Why::Halt.into(),
+        text: "a sentence".to_owned(),
+        reached: Some(3),
+        ..wire::Ended::default()
+    });
+    for what in [not_started, ended] {
+        core.sure
+            .say(W::Report(wire::Report {
+                key: Some(name),
+                what: Some(what),
+                ..wire::Report::default()
+            }))
+            .await?;
+    }
+
+    let told = next(&mut brain).await?;
+    assert!(
+        matches!(
+            &told,
+            Told::Action { news: News::NotStarted { why: Why::Halted, text }, .. } if text == "halted"
+        ),
+        "{told:?}"
+    );
+    let Told::Action {
+        news: News::Ended(end),
+        ..
+    } = next(&mut brain).await?
+    else {
+        return Err("no end".into());
+    };
+    assert_eq!(
+        (end.outcome, end.why, end.text.as_str(), end.reached),
+        (Outcome::Stopped, Why::Halt, "a sentence", Some(3))
+    );
     Ok(())
 }

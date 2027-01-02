@@ -6,22 +6,18 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use adam_contract::core::v1beta1 as wire;
-use adam_contract::kind::{Package, PackageError};
 use bytes::Bytes;
 
 use crate::connection::words::kinds;
 use crate::moment::Moment;
-use crate::pool::Lent;
-use crate::session::SessionError;
 use crate::spoken::{self, Spoken};
 
 /// Why a kind cannot be used.
 #[derive(Debug, thiserror::Error)]
 pub enum KindError {
-    /// Its package cannot be read.
-    #[error(transparent)]
-    Package(#[from] PackageError),
+    /// The bytes are not the package of a kind.
+    #[error("not the package of a kind")]
+    NotAPackage,
     /// This release has no common kind of that name.
     #[error("no common kind `{0}`")]
     NotCommon(String),
@@ -31,11 +27,13 @@ pub enum KindError {
 #[derive(Clone, Debug)]
 pub struct Kind(pub(crate) Form);
 
-/// Which contract the package of a kind was written for.
+/// Where what is known of a kind comes from.
 #[derive(Clone, Debug)]
 pub(crate) enum Form {
-    Present(Arc<Package>),
-    Link(Arc<Spoken>),
+    /// A common kind of this release, by the name that the SDK's module of it says.
+    Common(&'static str),
+    /// A package that the part brought.
+    Package(Arc<Spoken>),
 }
 
 impl Kind {
@@ -45,15 +43,13 @@ impl Kind {
     ///
     /// When this release has none of that name.
     pub fn common(name: &str) -> Result<Self, KindError> {
-        let mut all = Package::common()?.into_iter();
-        let found = all.find(|package| package.version.name == name);
+        let found = kinds::common(name);
         let found = found.ok_or_else(|| KindError::NotCommon(name.to_owned()))?;
-        Ok(Self(Form::Present(Arc::new(found))))
+        Ok(Self(Form::Common(found)))
     }
 
     /// A kind from its package, the serialized `FileDescriptorSet` of its files, with the options
-    /// of `adam.kind.v1beta2` or of the contract of today. One of the first can be given over the
-    /// Link contract alone, and one of the second, unless it is common, over today's alone.
+    /// of `adam.kind.v1beta2`.
     ///
     /// The SDK refuses unknown fields in the arguments of the common kinds only. Arguments of
     /// another kind reach the part as they came, and a decoder that skips what it does not know
@@ -63,17 +59,15 @@ impl Kind {
     ///
     /// When the bytes are no package.
     pub fn parse(bytes: &[u8]) -> Result<Self, KindError> {
-        if let Some(spoken) = spoken::read(bytes) {
-            return Ok(Self(Form::Link(Arc::new(spoken))));
-        }
-        Ok(Self(Form::Present(Arc::new(Package::parse(bytes)?))))
+        let spoken = spoken::read(bytes).ok_or(KindError::NotAPackage)?;
+        Ok(Self(Form::Package(Arc::new(spoken))))
     }
 
     /// Its name.
     pub fn name(&self) -> &str {
         match &self.0 {
-            Form::Present(package) => &package.version.name,
-            Form::Link(spoken) => &spoken.name,
+            Form::Common(name) => name,
+            Form::Package(spoken) => &spoken.name,
         }
     }
 
@@ -99,20 +93,11 @@ impl Kind {
     /// What the Link contract says of it, for a common kind in the package of this release.
     fn spoken(&self) -> Option<Cow<'_, Spoken>> {
         match &self.0 {
-            Form::Link(spoken) => Some(Cow::Borrowed(spoken)),
-            Form::Present(_) => {
-                let package = kinds::package(self.name())?;
+            Form::Package(spoken) => Some(Cow::Borrowed(spoken)),
+            Form::Common(name) => {
+                let package = kinds::package(name)?;
                 spoken::read(package).map(Cow::Owned)
             }
-        }
-    }
-
-    pub(crate) fn present(&self) -> Result<&Package, SessionError> {
-        match &self.0 {
-            Form::Present(package) => Ok(package),
-            Form::Link(_) => Err(SessionError::Misuse(
-                "a kind that the contract of today cannot say",
-            )),
         }
     }
 }
@@ -142,8 +127,7 @@ pub struct Use {
 }
 
 impl Use {
-    /// A use that only reads, and that the part cannot work without. Of these words the present
-    /// contract sends the kind alone: which part holds a device is the spec's to say.
+    /// A use that only reads, and that the part cannot work without.
     pub fn new(name: impl Into<String>, kind: Kind) -> Self {
         Self {
             name: name.into(),
@@ -164,7 +148,7 @@ pub struct Limits {
     pub max_open_actions: u32,
     pub max_ahead: u64,
     /// From a stop or a lost session it is in its safe state within this time. 0: it has nothing
-    /// that moves. Said over the Link contract alone, as the two below are.
+    /// that moves.
     pub safe_within_ms: u64,
     /// When the program that gives it dies or hangs, it is in its safe state within this time, by
     /// something that needs neither. 0: nothing does that, or nobody knows; an action that needs a
@@ -203,26 +187,6 @@ impl Limits {
             },
         }
     }
-
-    pub(crate) fn into_wire(self) -> wire::DeviceLimits {
-        wire::DeviceLimits {
-            watchdog_ms: self.watchdog_ms,
-            neutral: String::new(),
-            must_rearm: self.must_rearm,
-            max_open_actions: self.max_open_actions,
-            max_ahead: self.max_ahead,
-        }
-    }
-
-    fn from_wire(limits: wire::DeviceLimits) -> Self {
-        Self {
-            watchdog_ms: limits.watchdog_ms,
-            must_rearm: limits.must_rearm,
-            max_open_actions: limits.max_open_actions,
-            max_ahead: limits.max_ahead,
-            ..Self::default()
-        }
-    }
 }
 
 /// A device that a part offers with its unit.
@@ -240,9 +204,6 @@ pub struct Offer {
     pub limits: Limits,
     /// Action types lasting on this device beyond what the kind says.
     pub more_lasting: Vec<String>,
-    /// The name, within the unit, of the device that it is seen on, or empty. A word of the present
-    /// contract alone.
-    pub seen_on: String,
     /// The generation its events begin with.
     pub generation: u64,
 }
@@ -285,16 +246,6 @@ impl Mark {
             .contains(&bytes.len())
             .then(|| Self(Bytes::copy_from_slice(bytes)))
             .ok_or(NotAMark)
-    }
-
-    pub(crate) fn new_random() -> Option<Self> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).ok()?;
-        Some(Self(Bytes::copy_from_slice(&bytes)))
-    }
-
-    pub(crate) fn into_bytes(self) -> Bytes {
-        self.0
     }
 }
 
@@ -348,37 +299,12 @@ pub struct Device {
     pub limits: Limits,
     /// Action types lasting on this device beyond what the kind says.
     pub more_lasting: Vec<String>,
-    /// Name of the device it is seen on, or empty. A word of the present contract alone.
-    pub seen_on: String,
     /// Whether it can be used now.
     pub state: State,
     /// What this one device is, in the words of who made or set up the part that gives it, or
-    /// empty. It is not to be trusted: no right, guard or approval is drawn from it. Said over the
-    /// Link contract alone.
+    /// empty. It is not to be trusted: no right, guard or approval is drawn from it.
     pub description: String,
     pub(crate) epoch: u64,
-}
-
-impl Device {
-    pub(crate) fn from_wire(device: wire::Device) -> Option<Self> {
-        Some(Self {
-            number: device.number.try_into().ok()?,
-            name: device.name,
-            unit: device.unit,
-            kind: device.kind.unwrap_or_default().name,
-            values: device.values,
-            limits: Limits::from_wire(device.limits.unwrap_or_default()),
-            more_lasting: device.more_lasting,
-            seen_on: device.seen_on,
-            state: if device.reachable {
-                State::Ready
-            } else {
-                State::Away
-            },
-            description: String::new(),
-            epoch: device.epoch,
-        })
-    }
 }
 
 /// What something was decided from. Only an observation gives one.
@@ -413,10 +339,8 @@ pub struct Observation {
     pub trusted: bool,
     /// The kind's message for the stream, serialized.
     pub data: Bytes,
-    /// What is too large to be copied, such as the pixels of a picture. Given back when dropped.
-    pub lent: Option<Lent>,
-    /// What an action that is decided from it names it by: its sequence, and over the Link
-    /// contract its time.
+    /// What an action that is decided from it names it by: its sequence, and of one that the core
+    /// said, its time.
     pub(crate) mark: u64,
 }
 
@@ -437,7 +361,6 @@ impl Observation {
             generation: 0,
             trusted: false,
             data: data.into(),
-            lent: None,
             mark: sequence,
         }
     }
@@ -445,32 +368,5 @@ impl Observation {
     /// What is decided from this one.
     pub fn seen(&self) -> Option<Seen> {
         Seen::of(self.mark)
-    }
-
-    pub(crate) fn from_wire(event: wire::StreamEvent, lent: Option<Lent>) -> Option<Self> {
-        let trusted = event.trust() == wire::Trust::Trusted;
-        Some(Self {
-            device: event.device_number.try_into().ok()?,
-            stream: event.stream,
-            sequence: event.sequence,
-            happened: Moment::of(event.happened_ns),
-            generation: event.generation,
-            trusted,
-            data: event.data,
-            lent,
-            mark: event.sequence,
-        })
-    }
-
-    pub(crate) fn into_wire(self, device_number: u64) -> wire::StreamEvent {
-        wire::StreamEvent {
-            device_number,
-            stream: self.stream,
-            sequence: self.sequence,
-            happened_ns: self.happened.ns(),
-            generation: self.generation,
-            data: self.data,
-            ..wire::StreamEvent::default()
-        }
     }
 }
