@@ -94,7 +94,7 @@ message Word {
 
 // Additions.
 enum Addition {
-  // Never sent. Ignored.
+  // Never sent. In Hello.can it is ignored, and in Hello.needs it is one that is not there.
   ADDITION_UNSPECIFIED = 0;
   // Actions that take or give pieces.
   ADDITION_FLOW = 1;
@@ -129,7 +129,8 @@ message Hello {
   uint32 room = 6;
   // Additions it understands.
   repeated Addition can = 7;
-  // Of these, the ones without which it cannot work. The other answers with a Bye when it lacks one.
+  // Of these, the ones without which it cannot work. The other answers with a Bye (BYE_WHY_NEEDS) when it lacks
+  // one, and it lacks each one that it does not know.
   repeated Addition needs = 8;
   // Name and version of the program, for logs. At most 48 bytes.
   string program = 9;
@@ -243,8 +244,8 @@ message Device {
   string name = 2;
   // What kind of device it is.
   Kind kind = 3;
-  // The kind's values message, serialized. At most 4 KiB.
-  bytes values = 4;
+  // The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+  optional bytes values = 4;
   // What it can be asked.
   Limits limits = 5;
   // Goes up when what was seen before no longer holds: another size, a wake, a person's touch. An Act that was
@@ -288,7 +289,8 @@ message Kind {
 // What a device can be asked, and what it does by itself.
 message Limits {
   // From the moment the session is lost, or a Stop is read, it is in its safe state within this time. The
-  // time until the loss is seen (Hello.lost_after_ms) is not in it. 0: it has nothing that moves.
+  // time until the loss is seen (Hello.lost_after_ms) is not in it. 0: it has nothing that moves, and a device
+  // whose kind has an action that needs a guard is refused with it (REGISTER_WHY_VALUES).
   uint32 safe_within_ms = 1;
   // Longest time without a fresh command or piece while it moves. 0: no such limit.
   uint32 watchdog_ms = 2;
@@ -304,7 +306,8 @@ message Limits {
   bool must_rearm = 7;
   // When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
   // within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
-  // the kind marks with `needs_guard` is then not started (WHY_NOT_GUARDED), unless the spec opens the device.
+  // the kind does not mark with `needs_no_guard` is then not started (WHY_NOT_GUARDED), unless the spec opens the
+  // device.
   uint32 dead_within_ms = 8;
   // What does it.
   Guard guard = 9;
@@ -336,15 +339,17 @@ message Registered {
   fixed64 mark = 2;
   // Core: the epoch of its devices.
   uint32 epoch = 3;
-  // Not set when the batch is taken.
-  RegisterWhy refused = 4;
+  // The batch holds. Not set: it was refused.
+  bool taken = 4;
+  // Why it was refused.
+  RegisterWhy why = 5;
   // One plain sentence. At most 120 bytes.
-  string text = 5;
+  string text = 6;
 }
 
 // Why a batch was not taken.
 enum RegisterWhy {
-  // Taken.
+  // None of the below; the text says it.
   REGISTER_WHY_UNSPECIFIED = 0;
   // A name that is not allowed, or is there twice.
   REGISTER_WHY_NAME = 1;
@@ -393,6 +398,9 @@ message Key {
 // Using side: do this. The same words from the brain to the core and from the core to the device; the core
 // puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
 // that is not safe to repeat, it has it on its disk.
+//
+// A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
+// who named it: an older receiver would pass over the field and start.
 message Act {
   // Number of the device.
   uint32 device = 1;
@@ -424,7 +432,8 @@ message Report {
   Key key = 1;
   // Of the Act.
   uint32 retry = 2;
-  // One of these.
+  // One of these. A form that is not known is no end: the core asks
+  // once more, and without another answer nobody can tell.
   oneof what {
     // Core: it is on its way to the device.
     Sent sent = 3;
@@ -690,7 +699,7 @@ message Input {
   string source = 3;
   // Whether it may be followed as an instruction. The spec says it.
   bool trusted = 4;
-  // One of these.
+  // A form that is not known is taken in by its number like any other, or it would come again for ever.
   oneof what {
     // From the host, in the form of the body contract. The core does not read it.
     bytes said = 5;
@@ -736,13 +745,15 @@ message Kept {
   uint64 number = 1;
   // Of a snapshot, and not of a record.
   bool snapshot = 2;
-  // Not set when it is on the disk.
-  KeepWhy refused = 3;
+  // It is on the disk. Not set: it was refused, and the brain still has it alone.
+  bool kept = 3;
+  // Why it was refused.
+  KeepWhy why = 4;
 }
 
 // Why nothing was written.
 enum KeepWhy {
-  // It is on the disk.
+  // None of the below.
   KEEP_WHY_UNSPECIFIED = 0;
   // No room. The same again later.
   KEEP_WHY_NO_ROOM = 1;

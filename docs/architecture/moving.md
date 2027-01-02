@@ -47,7 +47,7 @@ What gets to the right place slowly is limited. What has no meaning ends the act
 | a circuit that takes the power when the pulses end | who built it, by the spec |
 | the watchdog of the chip that runs the program | the maker of the chip's program |
 
-- Without one the device registers and can be read, and what moves it is `NotStarted`. The spec can open a device by its name.
+- Without one the device registers and can be read, and an action is `NotStarted` unless its kind says that it needs no guard. The spec can open a device by its name.
 - The pulse, and the word that feeds a motor's time limit, come from the loop that does the work.
 - A part that starts stops every motor, hears each say so, and registers after that.
 - What the safe state is, is the kind's word. To take the force away is not safe for an arm that falls.

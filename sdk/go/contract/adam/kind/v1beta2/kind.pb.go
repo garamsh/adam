@@ -278,7 +278,8 @@ func (x *KindRule) GetValues() string {
 	return ""
 }
 
-// What a kind says of one action type. The zero value of each field is the careful one.
+// What a kind says of one action type. Left out, `safe_to_repeat`, `lasting`, `needs_no_hold`,
+// `needs_no_guard` and `ends_with_device` are the careful choice.
 type ActionRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The number that Act.type carries, from 1 on. Never used for another.
@@ -303,9 +304,9 @@ type ActionRule struct {
 	NeedsNoHold bool `protobuf:"varint,10,opt,name=needs_no_hold,json=needsNoHold,proto3" json:"needs_no_hold,omitempty"`
 	// It has to say what it was decided from (Act.seen_us).
 	NeedsObservation bool `protobuf:"varint,11,opt,name=needs_observation,json=needsObservation,proto3" json:"needs_observation,omitempty"`
-	// It moves something or puts force on it. Not started on a device that nothing would stop if its program
-	// died (Limits.dead_within_ms).
-	NeedsGuard bool `protobuf:"varint,12,opt,name=needs_guard,json=needsGuard,proto3" json:"needs_guard,omitempty"`
+	// It moves nothing and puts force on nothing. An action without this is not started on a device that nothing
+	// would stop if its program died (Limits.dead_within_ms).
+	NeedsNoGuard bool `protobuf:"varint,12,opt,name=needs_no_guard,json=needsNoGuard,proto3" json:"needs_no_guard,omitempty"`
 	// Nothing of it goes on once the device is registered as READY without the memory of it. The core then writes
 	// that it was stopped (WHY_RESTARTED) where it would write that nobody can tell. Of a device that is registered
 	// as AWAY nobody can tell.
@@ -424,9 +425,9 @@ func (x *ActionRule) GetNeedsObservation() bool {
 	return false
 }
 
-func (x *ActionRule) GetNeedsGuard() bool {
+func (x *ActionRule) GetNeedsNoGuard() bool {
 	if x != nil {
-		return x.NeedsGuard
+		return x.NeedsNoGuard
 	}
 	return false
 }
@@ -758,7 +759,7 @@ const file_adam_kind_v1beta2_kind_proto_rawDesc = "" +
 	"\bKindRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
-	"\x06values\x18\x03 \x01(\tR\x06values\"\xf4\x03\n" +
+	"\x06values\x18\x03 \x01(\tR\x06values\"\xf9\x03\n" +
 	"\n" +
 	"ActionRule\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
@@ -772,9 +773,8 @@ const file_adam_kind_v1beta2_kind_proto_rawDesc = "" +
 	"\alasting\x18\t \x01(\x0e2\x1a.adam.kind.v1beta2.LastingR\alasting\x12\"\n" +
 	"\rneeds_no_hold\x18\n" +
 	" \x01(\bR\vneedsNoHold\x12+\n" +
-	"\x11needs_observation\x18\v \x01(\bR\x10needsObservation\x12\x1f\n" +
-	"\vneeds_guard\x18\f \x01(\bR\n" +
-	"needsGuard\x12(\n" +
+	"\x11needs_observation\x18\v \x01(\bR\x10needsObservation\x12$\n" +
+	"\x0eneeds_no_guard\x18\f \x01(\bR\fneedsNoGuard\x12(\n" +
 	"\x10ends_with_device\x18\r \x01(\bR\x0eendsWithDevice\x12\x14\n" +
 	"\x05keeps\x18\x0e \x01(\bR\x05keeps\"\x95\x01\n" +
 	"\tPieceRule\x12\x18\n" +

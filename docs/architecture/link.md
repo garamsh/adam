@@ -113,7 +113,7 @@ The contract asks a way for bytes in order, for knowing who is at the other end,
 
 ### Kinds
 
-- A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs a guard, or leaves something that its sender may come for.
+- A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs no guard, or leaves something that its sender may come for. An action of which the kind does not say that it needs no guard needs one.
 - A part registers a kind by name and a short digest. Only when the core does not know it does the part send the package.
 - **A package that came over a link gives no right.** Each of its actions counts as lasting and as not safe to repeat until the spec names the SHA-256 of the whole package. The short digest finds a mistake and not an attack.
 

@@ -43,7 +43,8 @@ message KindRule {
   string values = 3;
 }
 
-// What a kind says of one action type. The zero value of each field is the careful one.
+// What a kind says of one action type. Left out, `safe_to_repeat`, `lasting`, `needs_no_hold`,
+// `needs_no_guard` and `ends_with_device` are the careful choice.
 message ActionRule {
   // The number that Act.type carries, from 1 on. Never used for another.
   uint32 number = 1;
@@ -67,9 +68,9 @@ message ActionRule {
   bool needs_no_hold = 10;
   // It has to say what it was decided from (Act.seen_us).
   bool needs_observation = 11;
-  // It moves something or puts force on it. Not started on a device that nothing would stop if its program
-  // died (Limits.dead_within_ms).
-  bool needs_guard = 12;
+  // It moves nothing and puts force on nothing. An action without this is not started on a device that nothing
+  // would stop if its program died (Limits.dead_within_ms).
+  bool needs_no_guard = 12;
   // Nothing of it goes on once the device is registered as READY without the memory of it. The core then writes
   // that it was stopped (WHY_RESTARTED) where it would write that nobody can tell. Of a device that is registered
   // as AWAY nobody can tell.

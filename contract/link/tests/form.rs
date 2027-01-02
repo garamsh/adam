@@ -89,6 +89,25 @@ fn a_value_that_is_not_known_is_the_careful_one() {
         ..Default::default()
     };
     assert_eq!(limits.guard(), Guard::Unspecified);
+    let registered = Registered {
+        why: later,
+        ..Default::default()
+    };
+    assert_eq!(registered.why(), RegisterWhy::Unspecified);
+    assert!(!registered.taken);
+    let kept = Kept {
+        why: later,
+        ..Default::default()
+    };
+    assert_eq!(kept.why(), KeepWhy::Unspecified);
+    assert!(!kept.kept);
+    // Among what the other needs it stays there, as one that is not known.
+    let hello = Hello {
+        needs: vec![later],
+        ..Default::default()
+    };
+    assert_eq!(hello.needs.len(), 1);
+    assert!(Addition::try_from(later).is_err());
     let action = kind::ActionRule {
         lasting: later,
         ..Default::default()
@@ -118,6 +137,19 @@ fn a_word_and_a_stop_of_a_form_that_is_not_known_are_read_as_such() -> Result<()
 }
 
 #[test]
+fn values_that_are_all_zero_are_told_apart_from_values_that_did_not_change()
+-> Result<(), DecodeError> {
+    for values in [Some(vec![]), None] {
+        let device = Device {
+            values,
+            ..Default::default()
+        };
+        assert_eq!(Device::decode(device.encode_to_vec().as_slice())?, device);
+    }
+    Ok(())
+}
+
+#[test]
 fn what_the_core_says_to_every_part_fits_the_smallest_word() {
     let hello = Hello {
         versions: vec![WIDE],
@@ -143,7 +175,8 @@ fn what_the_core_says_to_every_part_fits_the_smallest_word() {
         unit: WIDE,
         mark: LONG,
         epoch: WIDE,
-        refused: 99,
+        taken: true,
+        why: 99,
         text: "t".repeat(120),
     };
     let act = Act {

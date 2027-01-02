@@ -57,7 +57,7 @@ const (
 type Addition int32
 
 const (
-	// Never sent. Ignored.
+	// Never sent. In Hello.can it is ignored, and in Hello.needs it is one that is not there.
 	Addition_ADDITION_UNSPECIFIED Addition = 0
 	// Actions that take or give pieces.
 	Addition_ADDITION_FLOW Addition = 1
@@ -379,7 +379,7 @@ func (Guard) EnumDescriptor() ([]byte, []int) {
 type RegisterWhy int32
 
 const (
-	// Taken.
+	// None of the below; the text says it.
 	RegisterWhy_REGISTER_WHY_UNSPECIFIED RegisterWhy = 0
 	// A name that is not allowed, or is there twice.
 	RegisterWhy_REGISTER_WHY_NAME RegisterWhy = 1
@@ -663,7 +663,7 @@ func (Why) EnumDescriptor() ([]byte, []int) {
 type KeepWhy int32
 
 const (
-	// It is on the disk.
+	// None of the below.
 	KeepWhy_KEEP_WHY_UNSPECIFIED KeepWhy = 0
 	// No room. The same again later.
 	KeepWhy_KEEP_WHY_NO_ROOM KeepWhy = 1
@@ -1181,7 +1181,8 @@ type Hello struct {
 	Room uint32 `protobuf:"varint,6,opt,name=room,proto3" json:"room,omitempty"`
 	// Additions it understands.
 	Can []Addition `protobuf:"varint,7,rep,packed,name=can,proto3,enum=adam.link.v1alpha1.Addition" json:"can,omitempty"`
-	// Of these, the ones without which it cannot work. The other answers with a Bye when it lacks one.
+	// Of these, the ones without which it cannot work. The other answers with a Bye (BYE_WHY_NEEDS) when it lacks
+	// one, and it lacks each one that it does not know.
 	Needs []Addition `protobuf:"varint,8,rep,packed,name=needs,proto3,enum=adam.link.v1alpha1.Addition" json:"needs,omitempty"`
 	// Name and version of the program, for logs. At most 48 bytes.
 	Program string `protobuf:"bytes,9,opt,name=program,proto3" json:"program,omitempty"`
@@ -1622,8 +1623,8 @@ type Device struct {
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// What kind of device it is.
 	Kind *Kind `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// The kind's values message, serialized. At most 4 KiB.
-	Values []byte `protobuf:"bytes,4,opt,name=values,proto3" json:"values,omitempty"`
+	// The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+	Values []byte `protobuf:"bytes,4,opt,name=values,proto3,oneof" json:"values,omitempty"`
 	// What it can be asked.
 	Limits *Limits `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
 	// Goes up when what was seen before no longer holds: another size, a wake, a person's touch. An Act that was
@@ -1792,7 +1793,8 @@ func (x *Kind) GetDigest() uint64 {
 type Limits struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// From the moment the session is lost, or a Stop is read, it is in its safe state within this time. The
-	// time until the loss is seen (Hello.lost_after_ms) is not in it. 0: it has nothing that moves.
+	// time until the loss is seen (Hello.lost_after_ms) is not in it. 0: it has nothing that moves, and a device
+	// whose kind has an action that needs a guard is refused with it (REGISTER_WHY_VALUES).
 	SafeWithinMs uint32 `protobuf:"varint,1,opt,name=safe_within_ms,json=safeWithinMs,proto3" json:"safe_within_ms,omitempty"`
 	// Longest time without a fresh command or piece while it moves. 0: no such limit.
 	WatchdogMs uint32 `protobuf:"varint,2,opt,name=watchdog_ms,json=watchdogMs,proto3" json:"watchdog_ms,omitempty"`
@@ -1808,7 +1810,8 @@ type Limits struct {
 	MustRearm bool `protobuf:"varint,7,opt,name=must_rearm,json=mustRearm,proto3" json:"must_rearm,omitempty"`
 	// When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
 	// within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
-	// the kind marks with `needs_guard` is then not started (WHY_NOT_GUARDED), unless the spec opens the device.
+	// the kind does not mark with `needs_no_guard` is then not started (WHY_NOT_GUARDED), unless the spec opens the
+	// device.
 	DeadWithinMs uint32 `protobuf:"varint,8,opt,name=dead_within_ms,json=deadWithinMs,proto3" json:"dead_within_ms,omitempty"`
 	// What does it.
 	Guard         Guard `protobuf:"varint,9,opt,name=guard,proto3,enum=adam.link.v1alpha1.Guard" json:"guard,omitempty"`
@@ -1922,10 +1925,12 @@ type Registered struct {
 	Mark uint64 `protobuf:"fixed64,2,opt,name=mark,proto3" json:"mark,omitempty"`
 	// Core: the epoch of its devices.
 	Epoch uint32 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Not set when the batch is taken.
-	Refused RegisterWhy `protobuf:"varint,4,opt,name=refused,proto3,enum=adam.link.v1alpha1.RegisterWhy" json:"refused,omitempty"`
+	// The batch holds. Not set: it was refused.
+	Taken bool `protobuf:"varint,4,opt,name=taken,proto3" json:"taken,omitempty"`
+	// Why it was refused.
+	Why RegisterWhy `protobuf:"varint,5,opt,name=why,proto3,enum=adam.link.v1alpha1.RegisterWhy" json:"why,omitempty"`
 	// One plain sentence. At most 120 bytes.
-	Text          string `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
+	Text          string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1981,9 +1986,16 @@ func (x *Registered) GetEpoch() uint32 {
 	return 0
 }
 
-func (x *Registered) GetRefused() RegisterWhy {
+func (x *Registered) GetTaken() bool {
 	if x != nil {
-		return x.Refused
+		return x.Taken
+	}
+	return false
+}
+
+func (x *Registered) GetWhy() RegisterWhy {
+	if x != nil {
+		return x.Why
 	}
 	return RegisterWhy_REGISTER_WHY_UNSPECIFIED
 }
@@ -2165,6 +2177,9 @@ func (x *Key) GetNumber() uint64 {
 // Using side: do this. The same words from the brain to the core and from the core to the device; the core
 // puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
 // that is not safe to repeat, it has it on its disk.
+//
+// A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
+// who named it: an older receiver would pass over the field and start.
 type Act struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Number of the device.
@@ -2293,7 +2308,8 @@ type Report struct {
 	Key *Key `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Of the Act.
 	Retry uint32 `protobuf:"varint,2,opt,name=retry,proto3" json:"retry,omitempty"`
-	// One of these.
+	// One of these. A form that is not known is no end: the core asks
+	// once more, and without another answer nobody can tell.
 	//
 	// Types that are valid to be assigned to What:
 	//
@@ -3435,7 +3451,7 @@ type Input struct {
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// Whether it may be followed as an instruction. The spec says it.
 	Trusted bool `protobuf:"varint,4,opt,name=trusted,proto3" json:"trusted,omitempty"`
-	// One of these.
+	// A form that is not known is taken in by its number like any other, or it would come again for ever.
 	//
 	// Types that are valid to be assigned to What:
 	//
@@ -3771,8 +3787,10 @@ type Kept struct {
 	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
 	// Of a snapshot, and not of a record.
 	Snapshot bool `protobuf:"varint,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	// Not set when it is on the disk.
-	Refused       KeepWhy `protobuf:"varint,3,opt,name=refused,proto3,enum=adam.link.v1alpha1.KeepWhy" json:"refused,omitempty"`
+	// It is on the disk. Not set: it was refused, and the brain still has it alone.
+	Kept bool `protobuf:"varint,3,opt,name=kept,proto3" json:"kept,omitempty"`
+	// Why it was refused.
+	Why           KeepWhy `protobuf:"varint,4,opt,name=why,proto3,enum=adam.link.v1alpha1.KeepWhy" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3821,9 +3839,16 @@ func (x *Kept) GetSnapshot() bool {
 	return false
 }
 
-func (x *Kept) GetRefused() KeepWhy {
+func (x *Kept) GetKept() bool {
 	if x != nil {
-		return x.Refused
+		return x.Kept
+	}
+	return false
+}
+
+func (x *Kept) GetWhy() KeepWhy {
+	if x != nil {
+		return x.Why
 	}
 	return KeepWhy_KEEP_WHY_UNSPECIFIED
 }
@@ -4126,18 +4151,19 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03own\x18\x03 \x01(\fR\x03own\x12\x12\n" +
 	"\x04mark\x18\x04 \x01(\x06R\x04mark\x12/\n" +
-	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\x9b\x02\n" +
+	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xab\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
-	"\x04kind\x18\x03 \x01(\v2\x18.adam.link.v1alpha1.KindR\x04kind\x12\x16\n" +
-	"\x06values\x18\x04 \x01(\fR\x06values\x122\n" +
+	"\x04kind\x18\x03 \x01(\v2\x18.adam.link.v1alpha1.KindR\x04kind\x12\x1b\n" +
+	"\x06values\x18\x04 \x01(\fH\x00R\x06values\x88\x01\x01\x122\n" +
 	"\x06limits\x18\x05 \x01(\v2\x1a.adam.link.v1alpha1.LimitsR\x06limits\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x06 \x01(\rR\n" +
 	"generation\x125\n" +
 	"\x05state\x18\a \x01(\x0e2\x1f.adam.link.v1alpha1.DeviceStateR\x05state\x12\x14\n" +
-	"\x05epoch\x18\b \x01(\rR\x05epoch\"H\n" +
+	"\x05epoch\x18\b \x01(\rR\x05epochB\t\n" +
+	"\a_values\"H\n" +
 	"\x04Kind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
@@ -4153,14 +4179,15 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\n" +
 	"must_rearm\x18\a \x01(\bR\tmustRearm\x12$\n" +
 	"\x0edead_within_ms\x18\b \x01(\rR\fdeadWithinMs\x12/\n" +
-	"\x05guard\x18\t \x01(\x0e2\x19.adam.link.v1alpha1.GuardR\x05guard\"\x99\x01\n" +
+	"\x05guard\x18\t \x01(\x0e2\x19.adam.link.v1alpha1.GuardR\x05guard\"\xa7\x01\n" +
 	"\n" +
 	"Registered\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\rR\x04unit\x12\x12\n" +
 	"\x04mark\x18\x02 \x01(\x06R\x04mark\x12\x14\n" +
-	"\x05epoch\x18\x03 \x01(\rR\x05epoch\x129\n" +
-	"\arefused\x18\x04 \x01(\x0e2\x1f.adam.link.v1alpha1.RegisterWhyR\arefused\x12\x12\n" +
-	"\x04text\x18\x05 \x01(\tR\x04text\"\xca\x01\n" +
+	"\x05epoch\x18\x03 \x01(\rR\x05epoch\x12\x14\n" +
+	"\x05taken\x18\x04 \x01(\bR\x05taken\x121\n" +
+	"\x03why\x18\x05 \x01(\x0e2\x1f.adam.link.v1alpha1.RegisterWhyR\x03why\x12\x12\n" +
+	"\x04text\x18\x06 \x01(\tR\x04text\"\xca\x01\n" +
 	"\x05Event\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\rR\x06device\x12\x16\n" +
 	"\x06stream\x18\x02 \x01(\rR\x06stream\x12\x1a\n" +
@@ -4279,11 +4306,12 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x12\n" +
 	"\x04more\x18\x04 \x01(\bR\x04more\x12\x16\n" +
 	"\x06inputs\x18\x05 \x03(\x04R\x06inputs\x121\n" +
-	"\asettles\x18\x06 \x03(\v2\x17.adam.link.v1alpha1.KeyR\asettles\"q\n" +
+	"\asettles\x18\x06 \x03(\v2\x17.adam.link.v1alpha1.KeyR\asettles\"}\n" +
 	"\x04Kept\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x1a\n" +
-	"\bsnapshot\x18\x02 \x01(\bR\bsnapshot\x125\n" +
-	"\arefused\x18\x03 \x01(\x0e2\x1b.adam.link.v1alpha1.KeepWhyR\arefused\"7\n" +
+	"\bsnapshot\x18\x02 \x01(\bR\bsnapshot\x12\x12\n" +
+	"\x04kept\x18\x03 \x01(\bR\x04kept\x12-\n" +
+	"\x03why\x18\x04 \x01(\x0e2\x1b.adam.link.v1alpha1.KeepWhyR\x03why\"7\n" +
 	"\x05Doing\x12\x12\n" +
 	"\x04busy\x18\x01 \x01(\bR\x04busy\x12\x1a\n" +
 	"\bactivity\x18\x02 \x01(\fR\bactivity\"3\n" +
@@ -4481,7 +4509,7 @@ var file_adam_link_v1alpha1_link_proto_depIdxs = []int32{
 	17, // 31: adam.link.v1alpha1.Device.limits:type_name -> adam.link.v1alpha1.Limits
 	3,  // 32: adam.link.v1alpha1.Device.state:type_name -> adam.link.v1alpha1.DeviceState
 	4,  // 33: adam.link.v1alpha1.Limits.guard:type_name -> adam.link.v1alpha1.Guard
-	5,  // 34: adam.link.v1alpha1.Registered.refused:type_name -> adam.link.v1alpha1.RegisterWhy
+	5,  // 34: adam.link.v1alpha1.Registered.why:type_name -> adam.link.v1alpha1.RegisterWhy
 	20, // 35: adam.link.v1alpha1.Act.key:type_name -> adam.link.v1alpha1.Key
 	20, // 36: adam.link.v1alpha1.Act.under:type_name -> adam.link.v1alpha1.Key
 	20, // 37: adam.link.v1alpha1.Report.key:type_name -> adam.link.v1alpha1.Key
@@ -4504,7 +4532,7 @@ var file_adam_link_v1alpha1_link_proto_depIdxs = []int32{
 	39, // 54: adam.link.v1alpha1.Input.cancel:type_name -> adam.link.v1alpha1.Cancel
 	22, // 55: adam.link.v1alpha1.Input.late:type_name -> adam.link.v1alpha1.Report
 	20, // 56: adam.link.v1alpha1.Keep.settles:type_name -> adam.link.v1alpha1.Key
-	8,  // 57: adam.link.v1alpha1.Kept.refused:type_name -> adam.link.v1alpha1.KeepWhy
+	8,  // 57: adam.link.v1alpha1.Kept.why:type_name -> adam.link.v1alpha1.KeepWhy
 	16, // 58: adam.link.v1alpha1.Package.kind:type_name -> adam.link.v1alpha1.Kind
 	59, // [59:59] is the sub-list for method output_type
 	59, // [59:59] is the sub-list for method input_type
@@ -4543,6 +4571,7 @@ func file_adam_link_v1alpha1_link_proto_init() {
 		(*Word_Erased)(nil),
 		(*Word_Package)(nil),
 	}
+	file_adam_link_v1alpha1_link_proto_msgTypes[6].OneofWrappers = []any{}
 	file_adam_link_v1alpha1_link_proto_msgTypes[13].OneofWrappers = []any{
 		(*Report_Sent)(nil),
 		(*Report_Running)(nil),
