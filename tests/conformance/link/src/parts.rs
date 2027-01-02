@@ -184,8 +184,17 @@ impl Parts {
     /// The room registers its lamp, with the package of the kind when the core asks for it. The number that
     /// the core gave as the mark and the epoch.
     pub fn register(&mut self, mark: u64) -> Result<Registered, Failure> {
+        self.register_lamps(mark, &[(LAMP, "lamp")])
+    }
+
+    /// As [`Parts::register`], with more lamps than one, each under its number and its name.
+    pub fn register_lamps(
+        &mut self,
+        mark: u64,
+        of: &[(u32, &str)],
+    ) -> Result<Registered, Failure> {
         for brought in [false, true] {
-            self.say(Who::Room, W::Register(lamp(mark)))?;
+            self.say(Who::Room, W::Register(lamps(mark, of)))?;
             let answer = self.until(Who::Room, "Registered", |word| match word {
                 W::Registered(registered) => Some(registered),
                 _ => None,
@@ -224,28 +233,29 @@ impl Parts {
 /// The number that the room gives its lamp.
 pub const LAMP: u32 = 7;
 
-fn lamp(mark: u64) -> Register {
+fn lamps(mark: u64, of: &[(u32, &str)]) -> Register {
+    let lamp = |&(number, name): &(u32, &str)| Device {
+        number,
+        name: name.into(),
+        kind: Some(kind::version()),
+        // A kind that came over a link gives no right, so the lamp has a guard like what moves.
+        limits: Some(Limits {
+            safe_within_ms: 10,
+            max_open: 4,
+            max_arguments: 64,
+            dead_within_ms: 50,
+            guard: Guard::DeviceTimeout.into(),
+            ..Limits::default()
+        }),
+        state: DeviceState::Ready.into(),
+        ..Device::default()
+    };
     Register {
         unit: Some(Unit {
             mark,
             ..Unit::default()
         }),
-        devices: vec![Device {
-            number: LAMP,
-            name: "lamp".into(),
-            kind: Some(kind::version()),
-            // A kind that came over a link gives no right, so the lamp has a guard like what moves.
-            limits: Some(Limits {
-                safe_within_ms: 10,
-                max_open: 4,
-                max_arguments: 64,
-                dead_within_ms: 50,
-                guard: Guard::DeviceTimeout.into(),
-                ..Limits::default()
-            }),
-            state: DeviceState::Ready.into(),
-            ..Device::default()
-        }],
+        devices: of.iter().map(lamp).collect(),
         more: false,
     }
 }

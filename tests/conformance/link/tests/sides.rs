@@ -153,6 +153,9 @@ fn core_rule(broken: core::Broken) -> &'static str {
         Broken::WaitsForReader => "a_stop_passes_a_part_that_reads_nothing",
         Broken::CutsAll => "a_part_over_a_limit_is_cut_off_alone",
         Broken::CountsOn => "a_limit_is_counted_anew_in_a_new_session",
+        Broken::TrustsNoEnd | Broken::BelievesTheDeviceSide | Broken::TrustsByAStream => {
+            "an_end_is_trusted_where_the_spec_trusts_the_device"
+        }
     }
 }
 

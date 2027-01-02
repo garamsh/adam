@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_core_decide::{Core, Joined, Lane as Queue, LinkId, Now, Out, Part, Settings};
 use adam_link::word::Word as W;
-use adam_link::{Bye, ByeWhy, Reach, Word};
+use adam_link::{Bye, ByeWhy, Key, Reach, Word};
 
 use crate::way::{Lane, Way};
 
@@ -35,11 +35,17 @@ pub enum Broken {
     CutsAll,
     /// It counts what a part said in the sessions before.
     CountsOn,
+    /// It marks no end as one to follow.
+    TrustsNoEnd,
+    /// It believes what a device side says of its own end.
+    BelievesTheDeviceSide,
+    /// It takes the trust in one stream of a device for trust in the device.
+    TrustsByAStream,
 }
 
 impl Broken {
     /// All of them with their names.
-    pub const ALL: [(&'static str, Self); 10] = [
+    pub const ALL: [(&'static str, Self); 13] = [
         ("no-hello", Self::NoHello),
         ("tells-no-devices", Self::TellsNoDevices),
         ("silent", Self::Silent),
@@ -50,6 +56,9 @@ impl Broken {
         ("waits-for-reader", Self::WaitsForReader),
         ("cuts-all", Self::CutsAll),
         ("counts-on", Self::CountsOn),
+        ("trusts-no-end", Self::TrustsNoEnd),
+        ("believes-the-device-side", Self::BelievesTheDeviceSide),
+        ("trusts-by-a-stream", Self::TrustsByAStream),
     ];
 }
 
@@ -76,6 +85,8 @@ struct Fake {
     began: Instant,
     /// Bytes of packages that the room has said, in all its sessions.
     said_of_packages: usize,
+    /// The keys of the ends that the room itself called trusted.
+    called_trusted: Vec<Option<Key>>,
 }
 
 /// Runs until a way is closed.
@@ -102,7 +113,13 @@ pub fn run(mut room: Way, mut mind: Way, broken: Option<Broken>) -> std::io::Res
     };
     let now = Now { us: 1, unix_ns: 0 };
     let mut core = Core::new(settings, Vec::new(), random, now, []);
-    core.opened(ROOM, part("room", false));
+    let mut room_part = part("room", false);
+    let sconce = match broken {
+        Some(Broken::TrustsByAStream) => "room.sconce",
+        _ => "room.sconce.asked",
+    };
+    room_part.trusted = vec!["room.lamp".into(), sconce.into()];
+    core.opened(ROOM, room_part);
     core.opened(MIND, part("mind", true));
     let mut fake = Fake {
         core,
@@ -110,6 +127,7 @@ pub fn run(mut room: Way, mut mind: Way, broken: Option<Broken>) -> std::io::Res
         broken,
         began: Instant::now(),
         said_of_packages: 0,
+        called_trusted: Vec::new(),
     };
     let mut ticked = Instant::now();
     loop {
@@ -162,6 +180,12 @@ impl Fake {
             if self.said_of_packages > 64 << 10 {
                 self.bye(link)?;
             }
+        }
+        if let Some(W::Report(report)) = &word.word
+            && let Some(adam_link::report::What::Ended(end)) = &report.what
+            && end.trusted
+        {
+            self.called_trusted.push(report.key);
         }
         let now = self.now();
         self.core.heard(link, word, now);
@@ -226,6 +250,16 @@ impl Fake {
             && let Some(adam_link::report::What::Ended(end)) = &mut report.what
         {
             end.outcome = adam_link::Outcome::Done.into();
+        }
+        if let W::Report(report) = &mut word
+            && let Some(adam_link::report::What::Ended(end)) = &mut report.what
+        {
+            if self.is(Broken::TrustsNoEnd) {
+                end.trusted = false;
+            }
+            if self.is(Broken::BelievesTheDeviceSide) {
+                end.trusted |= self.called_trusted.contains(&report.key);
+            }
         }
         let twice = matches!(word, W::Act(_)) && self.is(Broken::ActsTwice);
         let cut = matches!(word, W::Bye(_)) && link == ROOM && self.is(Broken::CutsAll);

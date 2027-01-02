@@ -790,7 +790,14 @@ impl Core {
                     self.send_stop(id);
                 }
             }
-            Some(report::What::Ended(end)) => self.over(id, report::What::Ended(end)),
+            Some(report::What::Ended(mut end)) => {
+                // The spec alone says this. What the device side wrote here is dropped.
+                end.trusted = self
+                    .devices
+                    .get(&open.device)
+                    .is_some_and(|device| self.trusts(device, None));
+                self.over(id, report::What::Ended(end));
+            }
             Some(report::What::NotStarted(not)) => {
                 // What ran and is said to have never started was forgotten by the thing.
                 let what = match open.running {
