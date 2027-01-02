@@ -13,8 +13,8 @@ stop-points = ["dep:nix"]
 workspace = true
 
 [dependencies]
-adam-contract = { version = "0.0.0", path = "../contract/rust" }
-adam-sdk = { package = "adam-sdk-old", version = "0.0.0", path = "../old/sdk" }
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-sdk = { package = "adam-sdk-old", version = "0.0.0", path = "../sdk" }
 bytes = "1.12.2"
 getrandom = "0.4.4"
 nix = { version = "0.32.0", default-features = false, features = ["signal"], optional = true }
