@@ -190,16 +190,16 @@ var File_adam_microphone_v1alpha2_microphone_proto protoreflect.FileDescriptor
 
 const file_adam_microphone_v1alpha2_microphone_proto_rawDesc = "" +
 	"\n" +
-	")adam/microphone/v1alpha2/microphone.proto\x12\x18adam.microphone.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"B\n" +
-	"\x06Values\x128\n" +
-	"\x06format\x18\x01 \x01(\v2 .adam.microphone.v1alpha2.FormatR\x06format\"8\n" +
-	"\x06Format\x12\x12\n" +
-	"\x04rate\x18\x01 \x01(\rR\x04rate\x12\x1a\n" +
-	"\bchannels\x18\x02 \x01(\rR\bchannels\"N\n" +
-	"\x05Sound\x12\x1a\n" +
-	"\bposition\x18\x01 \x01(\x04R\bposition\x12\x18\n" +
-	"\asamples\x18\x02 \x01(\fR\asamples:\x0f\xa2\xf4\x18\v\b\x01\x12\x05sound\x18\x02B\xce\x02\x9a\xf4\x18D\n" +
-	"!adam.garam.sh/microphone/v1alpha2\x1a\x1fadam.microphone.v1alpha2.Values\n" +
+	")adam/microphone/v1alpha2/microphone.proto\x12\x18adam.microphone.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"c\n" +
+	"\x06Values\x12Y\n" +
+	"\x06format\x18\x01 \x01(\v2 .adam.microphone.v1alpha2.FormatB\x1f\x9a\xf4\x18\x1bB\x19How its sound is written.R\x06format\"\xac\x01\n" +
+	"\x06Format\x12L\n" +
+	"\x04rate\x18\x01 \x01(\rB8\x9a\xf4\x184B2Samples of one channel in a second, such as 16000.R\x04rate\x12T\n" +
+	"\bchannels\x18\x02 \x01(\rB8\x9a\xf4\x184B2How many channels: 1 is mono, 2 is left and right.R\bchannels\"\x83\x03\n" +
+	"\x05Sound\x12v\n" +
+	"\bposition\x18\x01 \x01(\x04BZ\x9a\xf4\x18VBTWhere the piece begins, in samples of one channel. A jump shows that sound was lost.R\bposition\x12t\n" +
+	"\asamples\x18\x02 \x01(\fBZ\x9a\xf4\x18VBTSigned 16-bit samples, little-endian, the channels of one moment next to each other.R\asamples:\x8b\x01\xa2\xf4\x18\x86\x01\b\x01\x12\x05sound\x18\x02\"yWhat was heard since the piece before, in short pieces. When the reader is slow, sound can be missing between two pieces.B\xdd\x03\x9a\xf4\x18\xd2\x01\n" +
+	"!adam.garam.sh/microphone/v1alpha2\x1a\x1fadam.microphone.v1alpha2.Values\"\x8b\x01Where sound is heard: a room, a call, or what the programs of a computer play. Use it to listen. Whoever attached it decides when it hears.\n" +
 	"\x1ccom.adam.microphone.v1alpha2B\x0fMicrophoneProtoP\x01ZSgithub.com/garamsh/adam/sdk/go/contract/adam/microphone/v1alpha2;microphonev1alpha2\xa2\x02\x03AMX\xaa\x02\x18Adam.Microphone.V1alpha2\xca\x02\x18Adam\\Microphone\\V1alpha2\xe2\x02$Adam\\Microphone\\V1alpha2\\GPBMetadata\xea\x02\x1aAdam::Microphone::V1alpha2b\x06proto3"
 
 var (

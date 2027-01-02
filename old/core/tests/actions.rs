@@ -705,7 +705,7 @@ async fn a_stop_is_sent_once_the_unit_is_reached_again() {
 }
 
 /// The kind whose `follow` takes pieces.
-const ARM: &[u8] = include_bytes!("../../sdk/go/receive/testdata/arm.binpb");
+const ARM: &[u8] = include_bytes!("../../../sdk/go/receive/testdata/arm.binpb");
 
 /// The arm of the unit takes this many positions ahead. No piece of a test ends further.
 const MAX_AHEAD: u64 = 40;

@@ -1,40 +1,39 @@
 
-Û
+á
+#adam/pointer/v1alpha2/pointer.protoadam.pointer.v1alpha2adam/kind/v1beta2/kind.proto"õ
+Valuesl
+buttons (BRšôNBLThe buttons that it has, as evdev codes: 272 is left, 273 right, 274 middle.Rbuttons}
+checks_unchanged (BRšôNBLIt can hold a click or a scroll back when a part of the picture has changed.RchecksUnchanged"}
+Position8
+x (B*šô&B$Pixels from the left of the picture.Rx7
+y (B)šô%B#Pixels from the top of the picture.Ry"ð
+Rect8
+x (B*šô&B$Pixels from the left of the picture.Rx7
+y (B)šô%B#Pixels from the top of the picture.Ry8
+width (B"šô €€(BIts width in pixels.Rwidth;
+height (B#šô €€(BIts height in pixels.Rheight"ƒ
+MoveN
+to (2.adam.pointer.v1alpha2.PositionBšôBThe place to move to.Rto:ªšô¥move"adam.pointer.v1alpha2.Applied@HX`hzrMoves the pointer to a place without pressing anything. Use it to hover, or to drag between a press and a release."î
+Press_
+button (BGšôCBAThe button, as an evdev code: 272 is left, 273 right, 274 middle.Rbutton:ƒšôpress"adam.pointer.v1alpha2.AppliedH`hzOHolds a button down where the pointer is. Use it with move and release to drag."ë
+Release_
+button (BGšôCBAThe button, as an evdev code: 272 is left, 273 right, 274 middle.Rbutton:šô{release"adam.pointer.v1alpha2.AppliedH`hzILets a button go where the pointer is. What was dragged is dropped there."Ö
+ClickL
+at (2.adam.pointer.v1alpha2.PositionBšôBThe place to click.Rat_
+button (BGšôCBAThe button, as an evdev code: 272 is left, 273 right, 274 middle.RbuttonX
+count (BBšô> (B8How many times to click: 2 is a double click. 0 is once.Rcountž
+	unchanged (2.adam.pointer.v1alpha2.RectBcšô_B]A part of the picture that has to look as it did. When it has changed, the click is not done.R	unchanged:¢šôclick"adam.pointer.v1alpha2.AppliedHX`hzkMoves the pointer to a place and clicks there, once or several times. Use it for buttons, links and fields."‚
+ScrollP
+at (2.adam.pointer.v1alpha2.PositionBšôBThe place to scroll at.Ratw
 
-#adam/pointer/v1alpha2/pointer.protoadam.pointer.v1alpha2adam/kind/v1beta2/kind.proto"M
-Values
-buttons (Rbuttons)
-checks_unchanged (RchecksUnchanged"&
-Position
-x (Rx
-y (Ry"l
-Rect
-x (Rx
-y (Ry"
-width (Bšô €€(Rwidth$
-height (Bšô €€(Rheight"v
-Move7
-to (2.adam.pointer.v1alpha2.PositionBšôRto:5šô1move"adam.pointer.v1alpha2.Applied@HX`h"S
-Press
-button (Rbutton:2šô.press"adam.pointer.v1alpha2.AppliedH`h"W
-Release
-button (Rbutton:4šô0release"adam.pointer.v1alpha2.AppliedH`h"é
-Click7
-at (2.adam.pointer.v1alpha2.PositionBšôRat
-button (Rbutton
-count (Bšô (Rcount9
-	unchanged (2.adam.pointer.v1alpha2.RectR	unchanged:4šô0click"adam.pointer.v1alpha2.AppliedHX`h"ï
-Scroll7
-at (2.adam.pointer.v1alpha2.PositionBšôRat
-
-horizontal (R
-horizontal
-vertical (Rvertical9
-	unchanged (2.adam.pointer.v1alpha2.RectR	unchanged:5šô1scroll"adam.pointer.v1alpha2.AppliedHX`h"F
-Applied;
-position (2.adam.pointer.v1alpha2.PositionRposition"
-State;
-position (2.adam.pointer.v1alpha2.PositionRposition
-held (Rheld
-person (Rperson:¢ôstateBBšô>
-adam.garam.sh/pointer/v1alpha2adam.pointer.v1alpha2.Valuesbproto3
+horizontal (BWšôSBQHow far to the right, in 120ths of a notch of the wheel. Negative is to the left.R
+horizontalb
+vertical (BFšôBB@How far up, in 120ths of a notch of the wheel. Negative is down.RverticalŸ
+	unchanged (2.adam.pointer.v1alpha2.RectBdšô`B^A part of the picture that has to look as it did. When it has changed, the scroll is not done.R	unchanged:¦šô¡scroll"adam.pointer.v1alpha2.AppliedHX`hznMoves the pointer to a place and turns the wheel there. Use it to see what is further up, down or to the side."g
+Applied\
+position (2.adam.pointer.v1alpha2.PositionBšôBWhere the pointer is now.Rposition"ø
+StateX
+position (2.adam.pointer.v1alpha2.PositionBšôBWhere the pointer is.RpositionD
+held (B0šô,B*The buttons that are down, as evdev codes.RheldO
+person (B7šô3B1A person uses the mouse now, so no action starts.Rperson:~¢ôzstate"mWhere the pointer is, which buttons are down, and whether a person has the mouse. It comes after each change.Bëšôæ
+adam.garam.sh/pointer/v1alpha2adam.pointer.v1alpha2.Values"¥The mouse of a computer, or a finger used as one. Places are pixels of a picture of the monitor, so each action with a place is decided from a picture that was seen.bproto3

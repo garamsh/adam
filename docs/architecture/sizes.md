@@ -2,7 +2,7 @@
 
 Governs the three sizes of machine that Adam runs on, what differs between them, and the limits that CI holds.
 
-Nothing described here is built, but for the size of a PC and a server as [plugins.md](plugins.md) describes it.
+Built are the size of a PC and a server as [plugins.md](plugins.md) describes it, and `core/decide` without checks and approvals. Of `core/linux` there are the store, which keeps the state that the records of `core/decide` make in SQLite, the Unix socket way and the way inside one program, and the loop that runs `core/decide`; there is no program of it yet. The core of v0.1.0 is in `old/core` until the new one takes its place.
 
 ## Current decisions
 
