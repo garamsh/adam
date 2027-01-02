@@ -26,6 +26,9 @@ pub struct Part {
     pub arguments: Vec<String>,
     /// `Start.settings`, each a text. `{folder}` in a value is the folder of the check.
     pub settings: BTreeMap<String, String>,
+    /// Where the folder of a check is, for a part whose commands and files are on another machine: a
+    /// program as [`crate::machine::Machine`] takes it.
+    pub folder_shell: Option<PathBuf>,
 }
 
 impl Part {
