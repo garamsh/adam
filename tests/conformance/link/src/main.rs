@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adam_conformance_link::check::Check;
-use adam_conformance_link::fake::{brain, core, device, user};
+use adam_conformance_link::fake::{brain, core, device, skills, user};
 use adam_conformance_link::part::Part;
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::way::Way;
@@ -16,10 +16,11 @@ use adam_conformance_link::{inherited, kind, suite};
 
 const USAGE: &str = "usage:
   adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
-  adam-conformance-link suite command|files|tools [--only <words>] [--setting <name>=<value>]..
+  adam-conformance-link suite command|files|tools|skills [--only <words>] [--setting <name>=<value>]..
       [--folder-shell <program>] -- <program> [argument..]
   adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>
   adam-conformance-link fake brain
+  adam-conformance-link fake skills [--broken <how>]
   adam-conformance-link kind";
 
 fn main() -> ExitCode {
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
         ["suite", "command", rest @ ..] => kind(&suite::command::CHECKS, rest),
         ["suite", "files", rest @ ..] => kind(&suite::files::CHECKS, rest),
         ["suite", "tools", rest @ ..] => kind(&suite::tools::CHECKS, rest),
+        ["suite", "skills", rest @ ..] => kind(&suite::skills::CHECKS, rest),
         ["suite", side, rest @ ..] => {
             let checks: &[Check] = match *side {
                 "device" => &suite::device::CHECKS,
@@ -54,6 +56,11 @@ fn main() -> ExitCode {
             Err(code) => code,
         },
         ["fake", "brain"] => brain_side(),
+        ["fake", "skills"] => skills_side(None),
+        ["fake", "skills", "--broken", how] => match named(&skills::Broken::ALL, how) {
+            Ok(broken) => skills_side(Some(broken)),
+            Err(code) => code,
+        },
         ["kind"] => match std::io::stdout().write_all(kind::PACKAGE) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -76,6 +83,22 @@ fn brain_side() -> ExitCode {
             .enable_all()
             .build()?;
         runtime.block_on(async { brain::run(inherited::link()?).await })
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn skills_side(broken: Option<skills::Broken>) -> ExitCode {
+    let run = || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async { skills::run(inherited::link()?, broken).await })
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
