@@ -41,7 +41,7 @@ message Spec {
 
 // The host, to the new core.
 message Host {
-  // The part that what the host says goes to. Empty: the only part that names a key.
+  // The part that what the host says goes to. Empty: the only part that remembers.
   string to = 1;
   // The sources whose texts may be an instruction, such as `person`.
   repeated string trusted_sources = 2;
@@ -92,6 +92,11 @@ message Plugin {
   repeated string trusted = 12;
   // The new core: as Connection.away_limit_ms.
   uint64 away_limit_ms = 13;
+  // The new core: it remembers, as a brain does. The core keeps its state and what it has to take in.
+  bool remembers = 14;
+  // The new core: where what runs on its units can get to. Unspecified: what the part says. The core
+  // takes the wider of the two, so neither can narrow the other.
+  adam.plugin.v1beta1.Reach reach = 15;
 }
 
 // What a spec says of a brain.

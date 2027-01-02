@@ -91,7 +91,7 @@ impl Service {
         } else if body
             .parts
             .iter()
-            .any(|part| part.name == brain && !part.key.is_empty())
+            .any(|part| part.name == brain && part.remembers)
         {
             brain
         } else {
