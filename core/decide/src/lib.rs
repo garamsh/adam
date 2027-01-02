@@ -19,7 +19,7 @@ mod shape;
 mod stops;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -137,6 +137,10 @@ pub struct Part {
     pub may_halt: bool,
     /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
     pub unguarded: Vec<String>,
+    /// What of it may hold an instruction: streams, as `<unit>.<device>.<stream>`, and whole devices, as
+    /// `<unit>.<device>`, with what their actions give. It does not hold while the part reads anything that may
+    /// not.
+    pub trusted: Vec<String>,
 }
 
 /// What holds for a run of the core.
@@ -185,6 +189,8 @@ pub struct Core {
     open: BTreeMap<ActionId, Open>,
     last_place: u64,
     epoch: u32,
+    /// Parts that have had something to read that may not hold an instruction. What they say may not either.
+    misled: BTreeSet<String>,
     halts: u64,
     /// Number of the last halt that is over.
     resumed: u64,
@@ -221,6 +227,7 @@ impl Core {
             open: BTreeMap::new(),
             last_place: 0,
             epoch: 1,
+            misled: BTreeSet::new(),
             halts: 0,
             resumed: 0,
             tickets: BTreeMap::new(),

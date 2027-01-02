@@ -335,6 +335,7 @@ impl Core {
             self.unit_is_back(&name, remembers);
         }
         self.assign_holders();
+        self.mark_misled();
         // Who cannot read this, cannot have it, or closes a circle with it hears so before anything moves.
         let others = self.links.keys().copied().filter(|other| *other != link);
         for user in core::iter::once(link).chain(others).collect::<Vec<_>>() {
@@ -677,7 +678,7 @@ impl Core {
         let Some(number) = self.given_by(link, event.device) else {
             return Ok(());
         };
-        let Some(device) = self.devices.get_mut(&number) else {
+        let Some(device) = self.devices.get(&number) else {
             return Ok(());
         };
         let stream = device
@@ -687,16 +688,23 @@ impl Core {
         let Some(stream) = stream else {
             return Err("an event is of a stream that the kind does not have".into());
         };
+        let name = stream.name.clone();
         let lane = match stream.delivery() {
             DeliveryClass::State => Lane::Newest,
             DeliveryClass::Every => Lane::Sure,
             DeliveryClass::Log => Lane::Log,
             DeliveryClass::Stream | DeliveryClass::Unspecified => Lane::Bounded,
         };
+        let trusted = self
+            .devices
+            .get(&number)
+            .is_some_and(|device| self.trusts(device, Some(&name)));
         event.device = number;
         event.more = false;
-        event.trusted = false;
-        if lane == Lane::Newest {
+        event.trusted = trusted;
+        if lane == Lane::Newest
+            && let Some(device) = self.devices.get_mut(&number)
+        {
             device.latest.insert(event.stream, event.clone());
         }
         let users = self.links.keys().copied();

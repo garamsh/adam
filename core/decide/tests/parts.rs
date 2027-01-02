@@ -6,13 +6,17 @@
 #[path = "body/bench.rs"]
 #[expect(dead_code, reason = "each test uses a part of the bench")]
 mod bench;
+#[path = "body/kinds.rs"]
+mod kinds;
 #[path = "body/package.rs"]
+#[expect(dead_code, reason = "the kind of one limb is for other tests")]
 mod package;
 
-use adam_core_decide::{ActionId, Joined, Kind, LinkId, Lost, Out, Part, Record};
+use adam_core_decide::{ActionId, Joined, LinkId, Lost, Out, Part, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
 use bench::{Bench, act, ended, hello, part, register, said, why};
+use kinds::kinds;
 
 const BODY: LinkId = 1;
 const SEE: LinkId = 2;
@@ -24,14 +28,6 @@ const WHERE: &str = "never.seen/where/v3";
 const WISH: &str = "never.seen/wish/v1";
 
 const FETCH: u32 = 1;
-
-fn kinds() -> Vec<Kind> {
-    let kinds = package::all();
-    kinds
-        .iter()
-        .map(|kind| Kind::parse(kind).unwrap())
-        .collect()
-}
 
 fn joined(part: Part, to: &[(&str, &str)]) -> Part {
     let to = to.iter().map(|(word, of)| ((*word).into(), (*of).into()));
@@ -442,7 +438,8 @@ fn refusal(bench: &Bench, link: LinkId) -> Option<String> {
 
 #[test]
 fn what_does_not_fit_is_said_with_both_names_before_anything_moves() {
-    let wrong: [(&[(&str, &str)], Vec<Use>, &str); 4] = [
+    type Joins = &'static [(&'static str, &'static str)];
+    let wrong: [(Joins, Vec<Use>, &str); 4] = [
         (
             &[("cup", "body")],
             vec![reads("cup", WHERE)],
@@ -538,5 +535,110 @@ fn a_circle_of_parts_that_act_on_each_other_is_refused_and_one_that_reads_is_not
         for link in 1..=3 {
             assert_eq!(refusal(&bench, link), None);
         }
+    }
+}
+
+#[test]
+fn what_was_made_from_something_that_is_not_trusted_is_not_trusted() {
+    // The eye gives places, the finder makes places of them, and the thinker reads those.
+    let places = |stream_of: &str| vec![format!("{stream_of}.places.place")];
+    for (eye_is_trusted, finder_is_trusted) in [(true, true), (true, false), (false, true)] {
+        let mut bench = Bench::empty(kinds());
+        let trusted = |name: &str, is: bool| Part {
+            trusted: if is { places(name) } else { Vec::new() },
+            ..part(name)
+        };
+        let gives = || vec![device(1, "places", WHERE)];
+        comes(
+            &mut bench,
+            1,
+            trusted("eye", eye_is_trusted),
+            vec![],
+            gives(),
+        );
+        let finder = Part {
+            joined: Joined::To(vec![("seen".into(), "eye".into())]),
+            ..trusted("finder", finder_is_trusted)
+        };
+        comes(&mut bench, 2, finder, vec![reads("seen", WHERE)], gives());
+        let think = joined(part("think"), &[("found", "finder")]);
+        comes(&mut bench, 3, think, vec![reads("found", WHERE)], vec![]);
+        let says = |bench: &mut Bench, from, to| {
+            let event = Event {
+                device: 1,
+                stream: 1,
+                // Nobody says this of themselves.
+                trusted: true,
+                ..Event::default()
+            };
+            bench.say(from, W::Event(event));
+            let heard = bench.heard(to).into_iter().rev();
+            let mut events = heard.filter_map(|(_, word)| match word {
+                W::Event(event) => Some(event.trusted),
+                _ => None,
+            });
+            events.next().unwrap()
+        };
+        assert_eq!(says(&mut bench, 1, 2), eye_is_trusted);
+        assert_eq!(says(&mut bench, 2, 3), eye_is_trusted && finder_is_trusted);
+        // What it read stays read, also when the eye is taken out and the finder comes anew.
+        let gone = Device {
+            number: 1,
+            state: DeviceState::Gone.into(),
+            ..Device::default()
+        };
+        bench.say(1, register(0, vec![gone]));
+        bench.say(
+            2,
+            W::Hello(Hello {
+                uses: vec![reads("seen", WHERE)],
+                ..hello()
+            }),
+        );
+        bench.say(2, register(0, gives()));
+        assert_eq!(says(&mut bench, 2, 3), eye_is_trusted && finder_is_trusted);
+    }
+}
+
+#[test]
+fn what_an_action_gives_is_trusted_only_with_the_whole_device() {
+    const HOSE: &str = "never.seen/hose/v1";
+    for (names, is_trusted) in [(vec!["arm.left".to_owned()], true), (vec![], false)] {
+        let mut bench = Bench::empty(kinds());
+        let arm = Part {
+            trusted: names,
+            ..part("arm")
+        };
+        let hose = Device {
+            limits: Some(Limits {
+                max_ahead: 1,
+                ..bench::limits()
+            }),
+            ..device(1, "left", HOSE)
+        };
+        comes(&mut bench, 1, arm, vec![], vec![hose]);
+        let finder = Part {
+            trusted: vec!["finder.places.place".into()],
+            ..part("finder")
+        };
+        comes(
+            &mut bench,
+            2,
+            finder,
+            vec![reads("", HOSE)],
+            vec![device(1, "places", WHERE)],
+        );
+        comes(&mut bench, 3, part("think"), vec![reads("", WHERE)], vec![]);
+        bench.out.clear();
+        bench.say(
+            2,
+            W::Event(Event {
+                device: 1,
+                stream: 1,
+                ..Event::default()
+            }),
+        );
+        let heard = bench.heard(3);
+        assert!(matches!(&heard[..], [(_, W::Event(event))] if event.trusted == is_trusted));
     }
 }

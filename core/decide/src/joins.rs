@@ -161,6 +161,62 @@ impl Core {
         next.contains(&first) || next.iter().any(|next| self.leads_back(first, *next, way))
     }
 
+    /// Sees which parts can read what may not hold an instruction. A part keeps what it read, so this does not end
+    /// while the core runs.
+    pub(crate) fn mark_misled(&mut self) {
+        loop {
+            let misled = self.links.iter().find(|(link, to)| {
+                let reads = |device: &&Device| self.uses(**link, device).is_some();
+                !self.misled.contains(&to.part.name)
+                    && self
+                        .devices
+                        .values()
+                        .filter(reads)
+                        .any(|device| !self.trusts_all_of(device))
+            });
+            let Some((_, to)) = misled else { return };
+            self.misled.insert(to.part.name.clone());
+        }
+    }
+
+    /// The spec says that this may hold an instruction, and the part has read nothing that may not.
+    pub(crate) fn trusts(&self, device: &Device, stream: Option<&str>) -> bool {
+        let Some(part) = self.units.get(&device.unit).map(|unit| unit.part()) else {
+            return false;
+        };
+        let to = self.links.values().find(|to| to.part.name == part);
+        let named = to.is_some_and(|to| {
+            let whole = device.full_name();
+            to.part.trusted.iter().any(|name| {
+                let rest = name.strip_prefix(&whole);
+                rest == Some("")
+                    || stream.is_some() && rest.and_then(|r| r.strip_prefix('.')) == stream
+            })
+        });
+        named && !self.misled.contains(part)
+    }
+
+    fn trusts_all_of(&self, device: &Device) -> bool {
+        // Of a kind that came over a link it is not known what its actions give.
+        let rules = device.rules.as_ref().filter(|_| device.trusted);
+        let says_nothing_else = rules.is_some_and(|rules| {
+            rules.actions.values().all(|action| {
+                let rule = &action.rule;
+                let details = [&rule.running, &rule.end, &rule.failure];
+                action.gives.is_none() && details.iter().all(|name| name.is_empty())
+            }) && rules
+                .streams
+                .values()
+                .all(|stream| self.trusts(device, Some(&stream.name)))
+        });
+        says_nothing_else && !self.misled_part(device) || self.trusts(device, None)
+    }
+
+    fn misled_part(&self, device: &Device) -> bool {
+        let unit = self.units.get(&device.unit);
+        unit.is_none_or(|unit| self.misled.contains(unit.part()))
+    }
+
     /// Something behind this part lasts: what it does on the devices that it holds cannot be taken back, or that
     /// is not known.
     pub(crate) fn holds_what_lasts(&self, part: &str) -> bool {

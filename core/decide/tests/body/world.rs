@@ -384,6 +384,7 @@ pub fn part(name: &str) -> Part {
         away_after_ms: 20_000,
         may_halt: false,
         unguarded: Vec::new(),
+        trusted: Vec::new(),
     }
 }
 

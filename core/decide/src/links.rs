@@ -243,6 +243,7 @@ impl Core {
             return self.does_not_fit(link, &text);
         }
         self.assign_holders();
+        self.mark_misled();
         self.tell_all_units(link);
     }
 
