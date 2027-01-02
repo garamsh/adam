@@ -490,20 +490,25 @@ fn a_log_past_its_limit_is_moved_aside() {
 }
 
 fn a_box_gets_no_folder_that_holds_the_bodies() {
-    let machine = Machine::new(
-        "name: demo
+    for field in ["box", "command_box"] {
+        let machine = Machine::new(&format!(
+            "name: demo
 plugins:
   - name: desk
-    program: {path: adam-sandbox}
-    box: {folders: [{source: state, target: /work}]}
-",
-    );
-    let mut arguments = machine.arguments();
-    arguments.truncate(2);
+    program: {{path: adam-sandbox}}
+    {field}: {{folders: [{{source: state, target: /work}}]}}
+"
+        ));
+        let mut arguments = machine.arguments();
+        arguments.truncate(2);
 
-    let why = block_on(machine.app().run(&arguments)).expect_err("refused");
+        let mut app = machine.app();
+        let ran =
+            async { tokio::time::timeout(Duration::from_secs(20), app.run(&arguments)).await };
+        let why = block_on(ran).expect("refused at once").expect_err(field);
 
-    assert!(why.to_string().contains("cannot be given"), "{why}");
+        assert!(why.to_string().contains("cannot be given"), "{why}");
+    }
 }
 
 fn the_programs_end_with_a_killed_command_line() {

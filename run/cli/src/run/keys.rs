@@ -21,7 +21,8 @@ fn names(spec: &Spec) -> BTreeSet<&str> {
         if !plugin.key.is_empty() {
             names.insert(plugin.key.as_str());
         }
-        for secret in plugin.r#box.iter().flat_map(|boxed| &boxed.secrets) {
+        let boxes = plugin.r#box.iter().chain(&plugin.command_box);
+        for secret in boxes.flat_map(|boxed| &boxed.secrets) {
             names.insert(secret.name.as_str());
         }
     }
@@ -101,4 +102,31 @@ pub fn pipe(value: &[u8]) -> io::Result<PipeReader> {
         let _ = write.write_all(&value);
     });
     Ok(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use adam_contract::body::v1beta1::Plugin;
+    use adam_contract::core::v1beta1::{Box, Secret};
+
+    use super::*;
+
+    #[test]
+    fn a_secret_of_a_box_for_commands_is_asked_for() {
+        let spec = Spec {
+            plugins: vec![Plugin {
+                command_box: Some(Box {
+                    secrets: vec![Secret {
+                        name: "token".to_owned(),
+                        ..Secret::default()
+                    }],
+                    ..Box::default()
+                }),
+                ..Plugin::default()
+            }],
+            ..Spec::default()
+        };
+
+        assert!(names(&spec).contains("token"));
+    }
 }

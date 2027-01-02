@@ -11,11 +11,11 @@ use crate::Failure;
 pub fn check(spec: &Spec, bodies: &Path) -> Result<(), Failure> {
     let bodies = resolved(bodies);
     for plugin in &spec.plugins {
-        let Some(boxed) = &plugin.r#box else {
-            continue;
-        };
-        let folders = boxed.folders.iter().map(|folder| &folder.source);
-        let sockets = boxed.sockets.iter().map(|socket| &socket.source);
+        let boxes = plugin.r#box.iter().chain(&plugin.command_box);
+        let folders = boxes.clone().flat_map(|boxed| &boxed.folders);
+        let folders = folders.map(|folder| &folder.source);
+        let sockets = boxes.flat_map(|boxed| &boxed.sockets);
+        let sockets = sockets.map(|socket| &socket.source);
         for place in folders.chain(sockets).filter(|place| !place.is_empty()) {
             let real = resolved(Path::new(place));
             if real.starts_with(&bodies) || bodies.starts_with(&real) {

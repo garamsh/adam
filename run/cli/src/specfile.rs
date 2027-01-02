@@ -91,7 +91,7 @@ pub fn read(path: &Path, machine: &Machine) -> Result<Spec, Failure> {
         kind.package = package.into();
     }
     for (plugin, digest) in spec.plugins.iter_mut().zip(digests) {
-        if let Some(boxed) = plugin.r#box.as_mut() {
+        for boxed in plugin.r#box.iter_mut().chain(&mut plugin.command_box) {
             for folder in &mut boxed.folders {
                 folder.source = resolve(&folder.source);
             }
@@ -318,6 +318,8 @@ plugins:
         - {{source: ./near, target: /near}}
         - {{source: '', target: /own}}
       hosts: [\"git.example.com:443\"]
+    command_box:
+      folders: [{{source: ./commands, target: /commands}}]
   - name: llm
     program: {{path: ./brain, digest: {ONE}}}
     settings: {{half: 0.5, big: 0x10, text: \"true\", on: true, none: ~, word: yes}}
@@ -342,6 +344,8 @@ events: {{max_bytes: 18446744073709551615}}
         let boxed = desk.r#box.as_ref().expect("a box");
         let sources: Vec<&str> = boxed.folders.iter().map(|f| f.source.as_str()).collect();
         assert_eq!(sources, [at("home/work"), at("near"), String::new()]);
+        let commands = desk.command_box.as_ref().expect("a box for commands");
+        assert_eq!(commands.folders[0].source, at("commands"));
 
         let brain = &spec.plugins[1];
         let program = brain.program.as_ref().expect("a program");
