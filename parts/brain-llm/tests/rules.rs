@@ -751,9 +751,9 @@ fn intent_of(d: &Driver) -> (String, String, tools::Call) {
 fn a_tool_of_a_server_is_called_on_its_device_and_its_answer_is_a_result() {
     let mut d = with_server(1);
     let request = *d.asks().last().unwrap();
-    assert_eq!(request.tools.last().unwrap().name, "web_search__t0");
+    assert_eq!(request.tools.last().unwrap().name, "s__t0");
 
-    d.answers("", &[("web_search__t0", r#"{"q":"x"}"#)]);
+    d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
     let (key, device, call) = intent_of(&d);
     assert_eq!((device.as_str(), call.tool.as_str()), ("s", "t0"));
     assert_eq!(call.arguments, r#"{"q":"x"}"#);
@@ -777,7 +777,7 @@ fn a_tool_of_a_server_is_called_on_its_device_and_its_answer_is_a_result() {
 #[test]
 fn a_call_that_lacks_a_required_argument_is_not_sent_and_gets_the_description() {
     let mut d = with_server(1);
-    d.answers("", &[("web_search__t0", "{}")]);
+    d.answers("", &[("s__t0", "{}")]);
     assert!(d.sent().is_empty());
     let (text, failed) = last_result(&d);
     assert!(
@@ -796,21 +796,15 @@ fn above_twenty_tools_the_model_finds_them_and_calls_them_by_name() {
         .map(|tool| tool.name.as_str())
         .collect();
     assert_eq!(names, ["find_tools", "call_tool"]);
-    assert!(request.system.lines().any(|line| line == "web_search__t20"));
+    assert!(request.system.lines().any(|line| line == "s__t20"));
 
     d.answers("", &[("find_tools", r#"{"query":"number7"}"#)]);
     let (text, failed) = last_result(&d);
-    assert!(
-        !failed && text.starts_with("web_search__t7\n"),
-        "{failed} {text}"
-    );
+    assert!(!failed && text.starts_with("s__t7\n"), "{failed} {text}");
 
     d.answers(
         "",
-        &[(
-            "call_tool",
-            r#"{"name":"web_search__t7","arguments":{"q":1}}"#,
-        )],
+        &[("call_tool", r#"{"name":"s__t7","arguments":{"q":1}}"#)],
     );
     let (_, _, call) = intent_of(&d);
     assert_eq!(
@@ -823,14 +817,11 @@ fn above_twenty_tools_the_model_finds_them_and_calls_them_by_name() {
 fn a_tool_that_went_away_stays_in_the_request_and_a_call_of_it_says_so() {
     let mut d = with_server(1);
     d.ev(Event::Tools(Vec::new()));
-    d.answers("", &[("web_search__t0", r#"{"q":"x"}"#)]);
+    d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
     assert!(d.sent().is_empty());
-    assert_eq!(
-        last_result(&d),
-        ("the tool web_search__t0 is away".to_owned(), true)
-    );
+    assert_eq!(last_result(&d), ("the tool s__t0 is away".to_owned(), true));
     let request = *d.asks().last().unwrap();
-    assert_eq!(request.tools.last().unwrap().name, "web_search__t0");
+    assert_eq!(request.tools.last().unwrap().name, "s__t0");
 }
 
 /// The most records and bytes that are written after one snapshot, as the log of `d` has it.
@@ -936,4 +927,54 @@ fn a_text_too_long_to_send_is_cut_and_says_so() {
     let said = d.says().pop().unwrap();
     assert!(said.len() <= 983_040, "{}", said.len());
     assert!(said.ends_with("[cut: the rest is too long to send]"));
+}
+
+fn listed(names: &[&str]) -> tools::ToolList {
+    let tools = names.iter().map(|name| tools::Tool {
+        name: (*name).to_owned(),
+        description: "Does it.".into(),
+        ..tools::Tool::default()
+    });
+    tools::ToolList {
+        tools: tools.collect(),
+        left_out: 0,
+    }
+}
+
+#[test]
+fn a_tool_is_named_by_its_part_and_the_servers_word_stays_in_its_description() {
+    let offered = Offered::of("search.main", "Other Name", listed(&["t"]));
+    assert_eq!(offered[0].name, "search__t");
+    assert!(offered[0].description.contains("Other Name"));
+}
+
+#[test]
+fn tools_that_would_share_a_name_are_offered_under_names_of_their_own() {
+    let long = "x".repeat(70);
+    let (one, two) = (format!("{long}1"), format!("{long}2"));
+    let offered = Offered::of("s", "", listed(&["a.b", "a_b", &one, &two]));
+    let (offered, left) = Offered::named(offered);
+    let names: std::collections::BTreeSet<_> = offered.iter().map(|o| &o.name).collect();
+    assert_eq!((names.len(), left.len()), (4, 0), "{names:?}");
+    assert!(names.iter().all(|name| name.len() <= 64), "{names:?}");
+}
+
+#[test]
+fn tools_that_cannot_be_told_apart_are_both_left_out_and_said() {
+    let (offered, left) = Offered::named(Offered::of("s", "", listed(&["a", "a", "b"])));
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].tool, "b");
+    assert_eq!(left.len(), 2);
+}
+
+#[test]
+fn a_call_goes_to_the_tool_that_the_name_was_offered_for() {
+    let mut d = with_server(1);
+    // The name now stands for another tool.
+    let mut offered = Offered::of("s", "", listed(&["other"]));
+    offered[0].name = "s__t0".into();
+    d.ev(Event::Tools(offered));
+    d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
+    assert!(d.sent().is_empty(), "{:?}", d.sent());
+    assert_eq!(last_result(&d), ("the tool s__t0 is away".to_owned(), true));
 }

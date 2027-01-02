@@ -337,7 +337,7 @@ impl Work {
     /// The tools of the tool servers that can be used, in an order that does not change.
     fn offered(&self) -> Vec<Offered> {
         let servers = self.devices.iter().filter(|d| d.kind == tools::KIND);
-        let mut offered: Vec<Offered> = servers
+        let offered: Vec<Offered> = servers
             .filter_map(|device| {
                 let list = self.lists.get(&device.number)?.clone();
                 let server = tools::Values::decode(&device.values).ok()?.server;
@@ -345,8 +345,12 @@ impl Work {
             })
             .flatten()
             .collect();
-        offered.sort_by(|a, b| a.name.cmp(&b.name));
-        offered.dedup_by(|a, b| a.name == b.name);
+        let (offered, left) = Offered::named(offered);
+        for (device, tool) in left {
+            eprintln!(
+                "the tool {tool:?} of {device} is not offered: its name cannot be told from another's"
+            );
+        }
         offered
     }
 

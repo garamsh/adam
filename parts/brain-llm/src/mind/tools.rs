@@ -1,5 +1,7 @@
 //! The tools the model is given, the action that each call is, and what its end tells the model.
 
+use std::collections::BTreeMap;
+
 use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{command, files, text, tools as servers};
 use bytes::Bytes;
@@ -33,6 +35,8 @@ pub(super) const STOP: &str = "stop";
 const ALL_TOOLS: usize = 20;
 /// How many tools `find_tools` describes.
 const FOUND_TOOLS: usize = 5;
+/// The most characters of a tool's name.
+const NAME: usize = 64;
 const FIND: &str = "find_tools";
 const CALL_TOOL: &str = "call_tool";
 
@@ -47,6 +51,10 @@ pub struct Prefix {
     pub system: String,
     /// The tools.
     pub tools: Vec<Tool>,
+    /// For each tool of a tool server that is named here: the name, the device and the server's
+    /// own name of the tool.
+    #[serde(default)]
+    pub servers: Vec<(String, String, String)>,
 }
 
 /// A tool of a tool server, as the server has it now.
@@ -65,25 +73,58 @@ pub struct Offered {
 }
 
 impl Offered {
-    /// The tools of the server `server` that is the device `device`.
+    /// The tools of the device, whose server calls itself `server`.
     pub fn of(device: &str, server: &str, list: servers::ToolList) -> Vec<Self> {
-        let server = if server.is_empty() { device } else { server };
+        // A device's name begins with the name that the spec gives its part.
+        let part = device.split('.').next().unwrap_or(device);
         let offered = list.tools.into_iter().map(|tool| {
-            let name = format!("{server}__{}", tool.name);
+            let name = format!("{part}__{}", tool.name);
             let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+            let name = name.chars().map(|c| if plain(c) { c } else { '_' });
             Self {
                 device: device.to_owned(),
-                name: name
-                    .chars()
-                    .map(|c| if plain(c) { c } else { '_' })
-                    .take(64)
-                    .collect(),
-                tool: tool.name,
-                description: tool.description,
+                name: name.take(NAME).collect(),
+                description: match server {
+                    "" => tool.description,
+                    _ => format!("Of the server {server:?}. {}", tool.description),
+                },
                 schema: tool.arguments_schema,
+                tool: tool.name,
             }
         });
         offered.collect()
+    }
+
+    /// Gives tools that would share a name one of their own, and returns those that are offered
+    /// and, of each that cannot be, its device and name. The order does not change.
+    #[must_use]
+    pub fn named(mut offered: Vec<Self>) -> (Vec<Self>, Vec<(String, String)>) {
+        offered.sort_by(|a, b| (&a.name, &a.device, &a.tool).cmp(&(&b.name, &b.device, &b.tool)));
+        let shared = |offered: &[Self]| {
+            let mut count = BTreeMap::<String, usize>::new();
+            for tool in offered {
+                *count.entry(tool.name.clone()).or_default() += 1;
+            }
+            count.retain(|_, count| *count > 1);
+            count
+        };
+        let twice = shared(&offered);
+        for tool in offered.iter_mut().filter(|t| twice.contains_key(&t.name)) {
+            let digest = Sha256::digest(format!("{}\0{}", tool.device, tool.tool));
+            let mark: String = digest[..4]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            tool.name.truncate(NAME - mark.len() - 1);
+            tool.name.push('_');
+            tool.name.push_str(&mark);
+        }
+        let twice = shared(&offered);
+        let (left, offered): (Vec<_>, Vec<_>) = offered
+            .into_iter()
+            .partition(|tool| twice.contains_key(&tool.name));
+        let left = left.into_iter().map(|tool| (tool.device, tool.tool));
+        (offered, left.collect())
     }
 
     fn schema(&self) -> &str {
@@ -271,7 +312,13 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev], offered: &[Offered]) -
         system.push_str("\n\n");
         system.push_str(instructions);
     }
-    Prefix { system, tools }
+    let servers = offered.iter();
+    let servers = servers.map(|o| (o.name.clone(), o.device.clone(), o.tool.clone()));
+    Prefix {
+        system,
+        tools,
+        servers: servers.collect(),
+    }
 }
 
 fn device<'a>(devices: &'a [Dev], kind: &str, name: &str) -> Result<&'a Dev, String> {
@@ -294,7 +341,7 @@ fn arguments<T: DeserializeOwned>(input: &str) -> Result<T, String> {
 }
 
 /// Whether a call names a tool and its arguments can be read.
-pub(super) fn readable(name: &str, input: &str) -> bool {
+pub(super) fn readable(prefix: Option<&Prefix>, name: &str, input: &str) -> bool {
     match name {
         "wait" | "stop" => arguments::<Handle>(input).is_ok(),
         "run" => arguments::<Run>(input).is_ok(),
@@ -303,9 +350,9 @@ pub(super) fn readable(name: &str, input: &str) -> bool {
         "write" => arguments::<WriteFile>(input).is_ok(),
         FIND => arguments::<Find>(input).is_ok(),
         CALL_TOOL => arguments::<Called>(input).is_ok(),
-        // A tool of a tool server, which has both names in its own.
+        // A tool of a tool server: one named at the start, or one that came later.
         _ => {
-            name.contains("__")
+            (named(prefix, name).is_some() || name.contains("__"))
                 && arguments::<serde_json::Map<String, serde_json::Value>>(input).is_ok()
         }
     }
@@ -336,12 +383,12 @@ fn find(offered: &[Offered], query: &str) -> String {
     }
 }
 
-/// Whether the start of the requests named the tool.
-fn had(state: &State, name: &str) -> bool {
-    state.prefix.as_ref().is_some_and(|prefix| {
-        prefix.tools.iter().any(|tool| tool.name == name)
-            || prefix.system.lines().any(|line| line == name)
-    })
+/// The device and the tool that the start of the requests gave this name.
+fn named<'a>(prefix: Option<&'a Prefix>, name: &str) -> Option<(&'a str, &'a str)> {
+    let mut servers = prefix?.servers.iter();
+    servers
+        .find(|(other, ..)| other == name)
+        .map(|(_, device, tool)| (device.as_str(), tool.as_str()))
 }
 
 /// What a call comes to without being refused.
@@ -360,11 +407,17 @@ fn server_call<N: Names>(
     names: &N,
     (name, arguments): (&str, &str),
 ) -> Result<Intent, String> {
-    let Some(tool) = offered.iter().find(|tool| tool.name == name) else {
-        return Err(match had(state, name) {
-            true => format!("the tool {name} is away"),
-            false => format!("there is no tool {name}"),
-        });
+    // The model means what it was told the name stands for. A tool that came later is found by
+    // its name of now.
+    let tool = match named(state.prefix.as_ref(), name) {
+        Some(of) => offered
+            .iter()
+            .find(|tool| (tool.device.as_str(), tool.tool.as_str()) == of)
+            .ok_or_else(|| format!("the tool {name} is away"))?,
+        None => offered
+            .iter()
+            .find(|tool| tool.name == name)
+            .ok_or_else(|| format!("there is no tool {name}"))?,
     };
     tool.check(arguments)?;
     let args = servers::Call {
@@ -407,7 +460,7 @@ pub(super) fn intent<N: Names>(
             let of = (called.name.as_str(), called.arguments.get());
             return server_call(state, at, offered, names, of).map(act);
         }
-        name if name.contains("__") => {
+        name if named(state.prefix.as_ref(), name).is_some() || name.contains("__") => {
             return server_call(state, at, offered, names, (name, &call.input)).map(act);
         }
         _ => {}

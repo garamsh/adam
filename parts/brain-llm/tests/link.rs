@@ -174,7 +174,7 @@ async fn talk(core: &mut Socket) -> Result<(), Failed> {
         .await?;
     // The list of the server is in the start of the requests, which is written down first.
     core.keeps_until(|word| {
-        matches!(word, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("web__find"))
+        matches!(word, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("desk__find"))
     })
     .await?;
     core.say(input(2, wire::input::What::Cancel(wire::Cancel::default())))
