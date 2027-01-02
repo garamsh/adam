@@ -23,7 +23,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf adam-conformance-$tag-linux-$arch.tar.gz --strip-components 1 -C conformance
 ```
 
-The second file holds the fakes that the first body uses and the checks for [a plugin of your own](plugin.md). The sums show that a download is whole. [Release](../architecture/release.md#how-it-is-published) says how to check who made it.
+The second file holds the fakes that the first body uses and the checks for [a plugin of your own](plugin.md). The sums show that a download is whole, not who made it, since they lie beside the files, and the packages carry no signature that your package manager checks. To check who made them, before you install, do what [Release](../architecture/release.md#how-it-is-published) says, with cosign or `gh`.
 
 Adam itself comes as a package for your system. Take one of these four.
 

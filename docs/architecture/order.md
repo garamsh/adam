@@ -54,7 +54,7 @@ v0.1.0:
 |---|---|---|---|
 | 1 | Contracts: the parts of the Plugin and Body contracts and the kinds named above, as alphas, with fakes and conformance suites, and the [messages between core and launcher](plugins.md#launcher) | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2) |
 | 2 | Adam on one PC: core, launcher, PC sandbox, LLM brain, command line, sluice as a part of Adam with a box for each plugin | an agent does command-line work on one PC, and the [stability tests](failure.md#what-has-to-pass) that need no MICA computer, tool server or real bot pass | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#5](https://github.com/garamsh/adam/issues/5), [adam#18](https://github.com/garamsh/adam/issues/18), [adam#19](https://github.com/garamsh/adam/issues/19), [sluice#51](https://github.com/garamsh/sluice/issues/51) |
-| 3 | One bot. First, on a real MICA computer: do the [ways to run a command and to make a file](computers.md#commands-and-files-in-v010) work? Then the MICA connection, tool servers, the rest of the stability tests, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one cluster bot does its daily work on Adam for the 7 days of the last stability test, and the setting takes it back | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#20](https://github.com/garamsh/adam/issues/20), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#19](https://github.com/garamsh/adam/issues/19), [adam#8](https://github.com/garamsh/adam/issues/8), the one named address of [sluice#51](https://github.com/garamsh/sluice/issues/51) |
+| 3 | One bot. First, on a real MICA computer: do the [ways to run a command and to make a file](computers.md#commands-and-files-in-v010) work? Then the MICA connection, tool servers, the rest of the stability tests, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one bot on Kubernetes (k3s) works on Adam by commands and files, and the setting takes it back. Its 7 days of the [last stability test](failure.md#what-has-to-pass) go on after the release | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#20](https://github.com/garamsh/adam/issues/20), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#19](https://github.com/garamsh/adam/issues/19), [adam#8](https://github.com/garamsh/adam/issues/8), the one named address of [sluice#51](https://github.com/garamsh/sluice/issues/51) |
 | 6 | The [trial](#the-trial-before-the-contracts-settle). It needs step 2 only and can run beside step 3 | an LLM, a realtime voice API and a simulated arm attach with no change to the core | [adam#16](https://github.com/garamsh/adam/issues/16), the tunnel test of [sluice#52](https://github.com/garamsh/sluice/issues/52) |
 | 7 | Release v0.1.0: conformance as [compatibility](compatibility.md) says, signed images and documents. The repository is public without a licence, all rights reserved, as the owner decided | the release | [adam#10](https://github.com/garamsh/adam/issues/10) |
 
@@ -73,7 +73,8 @@ The next version. Steps 4 and 5 were v0.1.0's until [ADR 0024](adr/0024-the-comp
 
 ### What blocks a release
 
-- **Stability blocks.** v0.1.0 is not released, and no cluster bot moves, while a [stability test](failure.md#what-has-to-pass) fails.
+- **Stability blocks.** v0.1.0 is not released while a [stability test](failure.md#what-has-to-pass) other than the real bot's fails, and no other cluster bot moves while any of them fails.
+- **The 7 days of the real bot do not block v0.1.0.** What they find is mended in v0.1.1.
 - **Speed does not block v0.1.0.** The [targets](speed.md#targets) stand and are measured, and the result is published with the release.
 - **The [comparison](comparison.md) does not block v0.1.0.** No bot but the one of [step 3](#the-steps) moves to Adam before it is passed.
 - The trial blocks the release, because the contracts [settle](compatibility.md#when-the-contracts-settle) only after it.
@@ -131,6 +132,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 
 - [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice comes as a part of Adam, not as a layer under everything.
 - [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): what v0.1.0 builds, the comparison before the move, the default engine of new bots, and what blocks the release.
+- [ADR 0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): why v0.1.0 waits for neither the 7 days of the bot nor an OpenPGP signature.
 - [ADR 0024](adr/0024-the-comparison-and-the-move-of-the-bots-are-no-part-of-v0-1-0.md): why the comparison and the move of the present bots are in the next version.
 - [ADR 0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): what speech and an arm need of the contracts before they attach.
 - [ADR 0022](adr/0022-a-host-attaches-its-devices-as-a-connection-over-two-calls.md): how the command line attaches the fake sound devices.
