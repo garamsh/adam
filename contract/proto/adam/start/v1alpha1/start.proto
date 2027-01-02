@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package adam.start.v1alpha1;
+
+import "google/protobuf/struct.proto";
+
+// What a part is given when it is started. It inherits these descriptors, and no environment variable
+// says any of it:
+//
+//   3   the socket of ordinary words, connected to the core
+//   4   the socket of urgent words, Stop and Stopped, connected to the core
+//   5   a file to read to its end: one Start, serialized, with no length in front
+//   6   a file to read to its end: the key of a model's API; empty for a part without one
+//
+// The words on 3 and 4 are adam.link.v1alpha1.Word, each behind its length in 4 bytes, the big end
+// first. 5 and 6 are pipes or regular files, and a line break at the end of the key is not a part of
+// it. All four are always there: a part that misses one does not start, since a program may find a
+// file of its own at a free number and take it for the key. The part reads 5 and 6 once, and passes
+// none of the four on to the programs it starts. No key is in Start.
+message Start {
+  // The part's name in the spec.
+  string name = 1;
+  // Only what the spec says for this part, in the part's own shape. A brain's instructions, models,
+  // limits and results folder are here. The part refuses a name it does not know. The kinds that a
+  // part may use are not here: the core alone looks at them.
+  google.protobuf.Struct settings = 2;
+  // Places the part connects to itself, as often as it needs to.
+  repeated Endpoint endpoints = 3;
+  // The secrets of its box, without their values.
+  repeated Secret secrets = 4;
+  // While true, no tool that runs at a model's provider is turned on.
+  bool internet_limited = 5;
+}
+
+// A Unix socket in the part's box. It is a path and not a descriptor, because it is connected to many
+// times and again after the other side was started anew.
+message Endpoint {
+  // `gateway`: the only way to a network, an HTTP proxy with CONNECT. Other names are the spec's.
+  string name = 1;
+  // Absolute path in the part's box.
+  string path = 2;
+}
+
+// A secret that is used from a box and is never in it.
+message Secret {
+  // Its name in the spec.
+  string name = 1;
+  // The `<host>:<port>` it is sent to.
+  repeated string hosts = 2;
+  // What programs in the box send in its place. It is not secret.
+  string placeholder = 3;
+}
