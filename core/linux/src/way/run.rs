@@ -1051,6 +1051,7 @@ fn reason(why: &Lost) -> &'static str {
         Lost::Left => "it left or began anew",
         Lost::DoesNotFit(_) => "what it uses does not fit",
         Lost::Forgotten => "what it remembered is forgotten",
+        Lost::NewKinds => "the kinds of the body are others now",
         Lost::Closed => "its way is closed",
     }
 }

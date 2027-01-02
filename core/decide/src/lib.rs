@@ -194,6 +194,8 @@ pub enum Lost {
     DoesNotFit(String),
     /// What the part remembered is forgotten, and it has to begin anew.
     Forgotten,
+    /// The kinds of the body are others now, and the part has to begin anew.
+    NewKinds,
     /// Who runs the core closed the way.
     Closed,
 }

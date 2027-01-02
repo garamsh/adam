@@ -76,9 +76,15 @@ fn run(folder: &Path, parent: Option<File>) -> Result<(), String> {
         let _inside = serving.enter();
         stop::asked(parent).map_err(|error| error.to_string())?
     };
+    // Looked for before anything is made in the folder: a folder that is mistyped has no launcher, and is not to
+    // become a new body.
+    let launcher = folder.join("launcher.sock");
+    if !launcher.exists() {
+        return Err(format!("no launcher: {} is not there", launcher.display()));
+    }
     let run = Run::open(folder, body::kinds).map_err(|error| error.to_string())?;
     let (remote, id) = (run.remote(), run.id());
-    let launcher = Launcher::connect(&folder.join("launcher.sock"), remote.clone())
+    let launcher = Launcher::connect(&launcher, remote.clone())
         .map_err(|error| format!("no launcher: {error}"))?;
     let asker = launcher.asker().map_err(|error| error.to_string())?;
 
