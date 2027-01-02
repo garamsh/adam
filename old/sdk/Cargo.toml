@@ -1,0 +1,28 @@
+[package]
+name = "adam-sdk-old"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+bytes = "1.12.2"
+getrandom = "0.4.4"
+prost = "0.14.6"
+prost-reflect = "0.16.5"
+rustix = { version = "1.1.7", features = ["net", "fs", "mm", "process"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+tokio-stream = "0.1.19"
+tonic = "0.14.11"
+
+[dev-dependencies]
+command-fds = "0.3.4"
+prost-reflect = { version = "0.16.5", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["test-util"] }

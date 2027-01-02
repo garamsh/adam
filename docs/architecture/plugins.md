@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `sdk/rust` and `sdk/go`, the core's side of starting, watching and halting a plugin, in `core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
+This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `old/sdk` for Rust and in `sdk/go`, the core's side of starting, watching and halting a plugin, in `core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 
@@ -233,7 +233,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 
 Where the present contract cannot carry what a part says, the SDK refuses it and sends nothing, and does not drop it. Of the words for a use of a kind the present contract carries the kind alone; which part holds a device is the spec's to say.
 
-An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session below it, which hands the contract's messages through.
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session of [`old/sdk`](../../old/sdk), which is below it and hands the contract's messages through.
 
 ## Rationale
 
