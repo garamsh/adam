@@ -20,6 +20,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-box"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "adam-brain-llm"
+version = "0.0.0"
+dependencies = [
+ "adam-sdk",
+ "thiserror",
+]
+
+[[package]]
 name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
