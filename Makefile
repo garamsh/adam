@@ -382,9 +382,9 @@ DOCS = rm -f /etc/dpkg/dpkg.cfg.d/*; if [ -e /etc/pacman.conf ]; then sed -i /^N
 
 # Installs what package made on clean systems, starts each program there and takes it off again. On the
 # first, the program of the archive adam-conformance checks the installed adam-tools once.
-CHECKS_TOOLS = mkdir /tmp/checks && tar -xzf /out/adam-conformance-*.tar.gz -C /tmp/checks --strip-components 1 && /tmp/checks/adam-conformance suite tools -- /usr/libexec/adam/adam-tools
+CHECKS_TOOLS = mkdir /tmp/checks; tar -xzf /out/adam-conformance-*.tar.gz -C /tmp/checks --strip-components 1; /tmp/checks/adam-conformance suite tools -- /usr/libexec/adam/adam-tools
 package-check:
-	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null && $(CHECKS_TOOLS),apt-get -qq purge -y adam >/dev/null)
+	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null; $(CHECKS_TOOLS),apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(DEBIAN),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(FEDORA),dnf -q -y install /out/*.rpm >/tmp/log 2>&1 || { cat /tmp/log; exit 1; },dnf -q -y remove adam >/dev/null 2>&1)
 	if [ "$$(go env GOARCH)" = amd64 ]; then \
