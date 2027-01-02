@@ -478,7 +478,11 @@ async fn a_start_held_past_its_time() {
             _ => None,
         })
         .collect();
-    assert_eq!(ends, [Outcome::Cancelled], "the command did not end stopped");
+    assert_eq!(
+        ends,
+        [Outcome::Cancelled],
+        "the command did not end stopped"
+    );
     for name in ["started", "command.txt"] {
         assert!(!body.work().join(name).exists(), "the command ran");
     }
