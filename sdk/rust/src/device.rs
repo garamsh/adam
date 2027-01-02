@@ -53,6 +53,10 @@ impl Kind {
     /// of `adam.kind.v1beta2` or of the contract of today. One of the first can be given over the
     /// Link contract alone, and one of the second, unless it is common, over today's alone.
     ///
+    /// The SDK refuses unknown fields in the arguments of the common kinds only. Arguments of
+    /// another kind reach the part as they came, and a decoder that skips what it does not know
+    /// does not show it: a part that has to refuse them checks for it itself.
+    ///
     /// # Errors
     ///
     /// When the bytes are no package.

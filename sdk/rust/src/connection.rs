@@ -152,6 +152,13 @@ pub enum Event {
         /// The unit.
         unit: String,
     },
+    /// The core is not heard of any more: the part makes these devices safe by itself, also those
+    /// that do nothing. Nothing answers it. Where [`Connection::next`] fails, the same holds of all
+    /// devices.
+    Lost {
+        /// Their numbers.
+        devices: Vec<u32>,
+    },
     /// An action to do.
     Act(Action),
     /// A piece of an output that flows.
@@ -272,6 +279,13 @@ impl Book {
 }
 
 /// Says to the core what became of things, from anywhere in the part.
+///
+/// Over [`Link::words`] a report and a piece of output are on their way when the call returns, not
+/// yet written. A piece goes when the core has room for it, which it says to [`Connection::next`],
+/// an end goes behind the pieces of its action, and [`Reporter::output`] waits only when some
+/// mebibytes wait for room. So a part that prints that much does it beside the loop that calls
+/// `next`. [`Connection::close`] waits for what can go; what still waits for room is dropped, and
+/// the core asks for it in the next session.
 #[derive(Clone, Debug)]
 pub struct Reporter(Reports);
 
