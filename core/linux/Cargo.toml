@@ -13,6 +13,11 @@ workspace = true
 # `stop-points` lists the names. A build without it has no code for that.
 stop-points = ["dep:adam-box", "adam-box/stop-points"]
 
+# It is also the program under test, and so it reads its arguments itself.
+[[test]]
+name = "suite"
+harness = false
+
 [dependencies]
 adam-box = { version = "0.0.0", path = "../../run/box", optional = true }
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }

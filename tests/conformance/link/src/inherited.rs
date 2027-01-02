@@ -25,6 +25,17 @@ pub fn link() -> io::Result<Link> {
     Link::words(sure, UnixStream::from(claim(4)?))
 }
 
+/// The streams of both ways as they are, on 3 to 6: the sure and the urgent one of each. For a core under test that
+/// reads and writes them itself. Only the first call gets them.
+///
+/// # Errors
+///
+/// When one of them was not inherited.
+pub fn streams() -> io::Result<[UnixStream; 4]> {
+    let stream = |number| claim(number).map(UnixStream::from);
+    Ok([stream(3)?, stream(4)?, stream(5)?, stream(6)?])
+}
+
 fn at(first: RawFd) -> io::Result<Way> {
     let sure = UnixStream::from(claim(first)?);
     Way::new(sure, UnixStream::from(claim(first + 1)?))
