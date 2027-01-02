@@ -230,12 +230,13 @@ impl Core {
         session.highest = session.highest.max(id.number);
         session.unstarted.remove(&id.number);
         let retry = retry.unwrap_or(0);
+        self.action_taken(id);
         let taken = match is_stopped {
             true => refuse(Why::StoppedBefore, "it was stopped before it came"),
             false => self.accept(link, id, retry, act),
         };
         if let Err((why, text)) = taken {
-            self.remember_unstarted(link, id, retry);
+            self.remember_unstarted(id, retry);
             self.tell_not_started(link, id, retry, why, &text);
         }
         Ok(())
@@ -387,12 +388,18 @@ impl Core {
         Ok(())
     }
 
-    fn remember_unstarted(&mut self, link: LinkId, id: ActionId, retry: u32) {
-        if let Some(session) = self.up(link).filter(|session| session.origin == id.origin) {
-            session.unstarted.insert(id.number, retry);
-            if session.unstarted.len() > MOST_UNSTARTED {
-                session.unstarted.pop_first();
-            }
+    fn remember_unstarted(&mut self, id: ActionId, retry: u32) {
+        let mut sessions = self.links.values_mut().filter_map(|to| to.up.as_mut());
+        let unstarted = match sessions.find(|session| session.origin == id.origin) {
+            Some(session) => &mut session.unstarted,
+            None => match self.memory_of(id.origin) {
+                Some(known) => &mut known.unstarted,
+                None => return,
+            },
+        };
+        unstarted.insert(id.number, retry);
+        if unstarted.len() > MOST_UNSTARTED {
+            unstarted.pop_first();
         }
     }
 
@@ -565,11 +572,11 @@ impl Core {
         }
         let Some(what) = open.end.take() else { return };
         let was_sent = matches!(open.stage, Stage::Sent | Stage::Unknown);
-        let (owner, retry, intent) = (open.owner, open.retry, open.intent);
+        let (retry, intent) = (open.retry, open.intent);
         let told = matches!(open.stage, Stage::Unknown);
-        if let (report::What::NotStarted(_), Some(owner)) = (&what, owner) {
+        if let report::What::NotStarted(_) = &what {
             let sent = u32::from(was_sent);
-            self.remember_unstarted(owner, id, retry + sent);
+            self.remember_unstarted(id, retry + sent);
         }
         if !told {
             self.tell_owner(id, what);
