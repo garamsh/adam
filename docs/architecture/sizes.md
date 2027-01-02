@@ -28,6 +28,14 @@ Nothing described here is built, but for the size of a PC and a server as [plugi
 - The core depends on no crate of a kind and on no part. CI refuses it.
 - The voice brain stays in this repository and out of what is installed by default. The MICA connection moves to MICA once the contract has settled.
 
+### How an AI is attached
+
+- **There is one way: every AI is a part that speaks the contract.** Whether its model is on the internet, on a server on the same machine or inside the part is the part's own matter. The core and the form of the spec are the same.
+- **A part calls its model over an API**, also one on the same machine, which is a server of its own, so the part stays thin. The text brain [does not reach such a server yet](brain.md#the-loop-and-the-log).
+- **Two kinds of model may be inside a part**: one that gives the values of motors fast, and a small one on a chip. The model's file is fetched by itself and is in no program or package. Only a chip that has no place for a file has the model in its program.
+- **The safety of motors never rests on a model across the internet.**
+- On every machine a person writes the parts in a spec of the same form.
+
 ### Limits
 
 | What | At most |
