@@ -14,10 +14,10 @@ use prost::Message as _;
 
 use crate::disk::{failed, write_whole};
 use crate::parts::gateway_target;
-use crate::service::{COMMANDS_DOOR, io_for, refused, waits};
+use crate::service::{COMMANDS_DOOR, Change, Served, Serving, io_for, refused, waits};
 use crate::{
-    CA_TARGET, Given, Happened, Service, ServiceError, Sockets, Source, Tell, box_environment,
-    check_start, is_instance_name, is_name, key_pipe, start_information,
+    CA_TARGET, Given, Happened, Held, Service, ServiceError, Sockets, Source, Tell,
+    box_environment, check_start, is_instance_name, is_name, key_pipe, start_information,
 };
 
 /// End the names of what the next launcher has to know of a plugin.
@@ -30,6 +30,14 @@ enum Phase {
     Starting { until: Instant },
     /// The core was told that it runs, or a launcher before this one told it.
     Running,
+}
+
+/// A start that waits for the doors of its boxes.
+pub(crate) struct Begun {
+    start: wire::StartPlugin,
+    sockets: Vec<OwnedFd>,
+    key_lock: Option<Held>,
+    change: Option<Change>,
 }
 
 /// One start of a plugin.
@@ -124,6 +132,21 @@ impl Service {
         start: wire::StartPlugin,
         sockets: Vec<OwnedFd>,
     ) -> Result<(), ServiceError> {
+        let (begun, serving) = self.begin_start(start, sockets)?;
+        let served = match serving {
+            Some(serving) => Some(serving.await),
+            None => None,
+        };
+        self.finish_start(begun, served)
+    }
+
+    /// Looks at a start and asks for the doors of its boxes. With a future, the start goes on with
+    /// [`Service::finish_start`] once that is done. No other start may begin before.
+    pub(crate) fn begin_start(
+        &mut self,
+        start: wire::StartPlugin,
+        sockets: Vec<OwnedFd>,
+    ) -> Result<(Begun, Option<Serving>), ServiceError> {
         let running: Vec<&wire::StartPlugin> = self.plugins.values().map(|p| &p.start).collect();
         check_start(&start, sockets.len(), &self.config.secrets, &running)?;
         let (name, instance) = (start.plugin.clone(), start.instance.clone());
@@ -136,14 +159,52 @@ impl Service {
         } else {
             Some(self.machine.brain_with_key()?)
         };
-        let none = core::Box::default();
-        let own = start.r#box.clone().unwrap_or_else(|| none.clone());
-        let opening = self.open_door(&format!("plugin-{name}"), &own).await?;
+        let own = start.r#box.clone().unwrap_or_default();
+        let mut boxes = vec![(format!("plugin-{name}"), &own)];
+        if let Some(rules) = &start.command_box {
+            boxes.push((COMMANDS_DOOR.to_owned(), rules));
+        }
+        let (change, serving) = self.change_doors(&boxes)?.unzip();
+        let begun = Begun {
+            start,
+            sockets,
+            key_lock,
+            change,
+        };
+        Ok((begun, serving))
+    }
+
+    /// Takes the doors of a start that is not to be made after all.
+    pub(crate) fn call_off_start(&mut self, begun: Begun, served: Served) {
+        if let Some(change) = begun.change
+            && let Err(error) = self.doors_changed(change, served)
+        {
+            self.problem(error.to_string());
+        }
+    }
+
+    pub(crate) fn finish_start(
+        &mut self,
+        begun: Begun,
+        served: Option<Served>,
+    ) -> Result<(), ServiceError> {
+        let Begun {
+            start,
+            sockets,
+            key_lock,
+            change,
+        } = begun;
+        if let (Some(change), Some(served)) = (change, served) {
+            self.doors_changed(change, served)?;
+        }
+        let (name, instance) = (start.plugin.clone(), start.instance.clone());
+        let folder = self.folder_of(&name);
+        let own = start.r#box.clone().unwrap_or_default();
+        let opening = self.door_of(&format!("plugin-{name}"), &own)?;
         let mut sources = Vec::new();
         if let Some(rules) = &start.command_box {
             let commands = self
-                .open_door(COMMANDS_DOOR, rules)
-                .await
+                .door_of(COMMANDS_DOOR, rules)
                 .or_else(|error| refused(format!("the boxes of commands: {error}")))?;
             // Found out now, and not at the first command.
             let mounts = self

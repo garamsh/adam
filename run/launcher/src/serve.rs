@@ -1,6 +1,7 @@
 //! The launcher's side of its sockets: the core's, and that of the connection that may open boxes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::convert::Infallible;
 use std::fs;
 use std::future::Future;
 use std::io;
@@ -18,7 +19,8 @@ use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender};
 use tokio::task::AbortHandle;
 
 use crate::cluster::{Event, NO_BOXES};
-use crate::service::waits;
+use crate::plugins::Begun;
+use crate::service::{Served, Serving, waits};
 use crate::{
     BOXES_SOCKET, Cluster, CommandError, Events, Happened, Held, Layout, Service, ServiceError,
     Tell, frames,
@@ -175,11 +177,23 @@ trait Launch {
     fn look(&mut self);
     /// The core connected, as the process `pid` when that is known.
     fn meet_core(&mut self, pid: Option<u32>) -> Result<(), String>;
-    async fn start_plugin(
+    /// A start that waits for something that takes a while.
+    type Starting;
+
+    /// Starts a plugin, or returns what the start waits for, without which it goes no further.
+    /// No other start begins meanwhile.
+    fn begin_start(
         &mut self,
         start: wire::StartPlugin,
         sockets: Vec<OwnedFd>,
+    ) -> Result<Option<(Self::Starting, Serving)>, ServiceError>;
+    fn finish_start(
+        &mut self,
+        starting: Self::Starting,
+        served: Served,
     ) -> Result<(), ServiceError>;
+    /// As [`Launch::finish_start`], for a start that is not to be made after all.
+    fn call_off_start(&mut self, starting: Self::Starting, served: Served);
     fn end_plugin(&mut self, end: &wire::EndPlugin);
     fn plugins(&self) -> Vec<wire::RunningPlugin>;
     fn check_unit(&self, reach: wire::Reach) -> Result<Option<Held>, ServiceError>;
@@ -227,12 +241,23 @@ impl Launch for Cluster {
         Ok(())
     }
 
-    async fn start_plugin(
+    /// A start in a Pod waits for nothing of this kind.
+    type Starting = Infallible;
+
+    fn begin_start(
         &mut self,
         start: wire::StartPlugin,
         sockets: Vec<OwnedFd>,
-    ) -> Result<(), ServiceError> {
-        Cluster::start_plugin(self, start, sockets)
+    ) -> Result<Option<(Infallible, Serving)>, ServiceError> {
+        Cluster::start_plugin(self, start, sockets).map(|()| None)
+    }
+
+    fn finish_start(&mut self, starting: Infallible, _: Served) -> Result<(), ServiceError> {
+        match starting {}
+    }
+
+    fn call_off_start(&mut self, starting: Infallible, _: Served) {
+        match starting {}
     }
 
     fn end_plugin(&mut self, end: &wire::EndPlugin) {
@@ -292,12 +317,25 @@ impl Launch for Service {
         Ok(())
     }
 
-    async fn start_plugin(
+    type Starting = Begun;
+
+    fn begin_start(
         &mut self,
         start: wire::StartPlugin,
         sockets: Vec<OwnedFd>,
-    ) -> Result<(), ServiceError> {
-        Service::start_plugin(self, start, sockets).await
+    ) -> Result<Option<(Begun, Serving)>, ServiceError> {
+        match Service::begin_start(self, start, sockets)? {
+            (begun, Some(serving)) => Ok(Some((begun, serving))),
+            (begun, None) => Service::finish_start(self, begun, None).map(|()| None),
+        }
+    }
+
+    fn finish_start(&mut self, begun: Begun, served: Served) -> Result<(), ServiceError> {
+        Service::finish_start(self, begun, Some(served))
+    }
+
+    fn call_off_start(&mut self, begun: Begun, served: Served) {
+        Service::call_off_start(self, begun, served);
     }
 
     fn end_plugin(&mut self, end: &wire::EndPlugin) {
@@ -425,6 +463,8 @@ impl Server {
             core: None,
             boxes: None,
             generation: 0,
+            waiting: VecDeque::new(),
+            opening: None,
             starts: BTreeMap::new(),
             ends: BTreeMap::new(),
             erasing: BTreeMap::new(),
@@ -437,6 +477,8 @@ impl Server {
         let mut had_core = false;
         tokio::pin!(stop);
         loop {
+            desk.forsake();
+            desk.start_next();
             desk.tell();
             if desk.core.is_some() {
                 (alone, had_core) = (None, true);
@@ -460,27 +502,60 @@ impl Server {
                 () = &mut stop => break,
                 came = self.core.accept() => desk.connect(Side::Core, came.map(|c| c.0)).await,
                 came = accept(self.boxes.as_ref()) => desk.connect(Side::Boxes, came.map(|c| c.0)).await,
-                Some(came) = incoming.recv() => desk.take(came).await,
+                Some(came) = incoming.recv() => desk.take(came),
+                served = async {
+                    match &mut desk.opening {
+                        Some(opening) => opening.served.as_mut().await,
+                        None => std::future::pending().await,
+                    }
+                } => desk.served(served),
                 Some(came) = happened() => desk.service.on(came),
                 () = wait => desk.service.due(Instant::now()),
                 _ = look.tick() => desk.service.look(),
                 () = unheard => {
                     alone = None;
+                    desk.call_off(|_, _| true, Some("no core came back for it"));
                     desk.service.end_all_plugins();
                 }
             }
+        }
+        // The gateway is not left in the middle of a change.
+        if let Some(opening) = desk.opening.take() {
+            let served = opening.served.await;
+            desk.service.call_off_start(opening.starting, served);
         }
         desk.service
     }
 }
 
+/// A start of which nothing was done.
+struct Waiting {
+    asker: Asker,
+    start: wire::StartPlugin,
+    files: Vec<OwnedFd>,
+}
+
+struct InFlight<S> {
+    asker: Asker,
+    /// Plugin and instance.
+    key: (String, String),
+    starting: S,
+    served: Serving,
+    /// It is not to be made any more, and whoever asked has heard that.
+    called_off: bool,
+}
+
 /// What the serving keeps beside the service: who is connected, and who waits for which answer.
-struct Desk<L> {
+struct Desk<L: Launch> {
     service: L,
     incoming: Sender<Incoming>,
     core: Option<Peer>,
     boxes: Option<Peer>,
     generation: u64,
+    /// The starts that have not begun, since they are made one after another.
+    waiting: VecDeque<Waiting>,
+    /// The start that waits for its doors. The launcher goes on with all else meanwhile.
+    opening: Option<InFlight<L::Starting>>,
     /// By plugin and instance.
     starts: BTreeMap<(String, String), Asker>,
     ends: BTreeMap<(String, String), Vec<Asker>>,
@@ -533,7 +608,7 @@ impl<L: Launch> Desk<L> {
         self.service.meet_core(pid)
     }
 
-    async fn take(&mut self, came: Incoming) {
+    fn take(&mut self, came: Incoming) {
         let (side, generation) = match &came {
             Incoming::Frame(side, generation, ..) | Incoming::Closed(side, generation) => {
                 (*side, *generation)
@@ -548,7 +623,7 @@ impl<L: Launch> Desk<L> {
             return;
         };
         let taken = match side {
-            Side::Core => self.core_asks(&frame, files).await,
+            Side::Core => self.core_asks(&frame, files),
             Side::Boxes => self.boxes_ask(&frame, &files),
         };
         if let Err(why) = taken {
@@ -580,7 +655,7 @@ impl<L: Launch> Desk<L> {
         }
     }
 
-    async fn core_asks(&mut self, frame: &[u8], files: Vec<OwnedFd>) -> Result<(), String> {
+    fn core_asks(&mut self, frame: &[u8], files: Vec<OwnedFd>) -> Result<(), String> {
         use wire::core_to_launcher::Request;
         use wire::launcher_to_core::Message;
         let request = wire::CoreToLauncher::decode(frame).map_err(|error| error.to_string())?;
@@ -590,20 +665,18 @@ impl<L: Launch> Desk<L> {
         let asker = (generation, request.id);
         match request.request {
             Some(Request::StartPlugin(start)) => {
-                let key = (start.plugin.clone(), start.instance.clone());
-                if let Err(error) = self.service.start_plugin(start, files).await {
-                    let not = wire::PluginNotStarted {
-                        plugin: key.0,
-                        instance: key.1,
-                        reason: error.to_string(),
-                    };
-                    self.to_core(asker, Message::PluginNotStarted(not), Vec::new());
-                } else {
-                    self.starts.insert(key, asker);
-                }
+                self.waiting.push_back(Waiting {
+                    asker,
+                    start,
+                    files,
+                });
             }
             Some(Request::EndPlugin(end)) => {
                 let key = (end.plugin.clone(), end.instance.clone());
+                self.call_off(
+                    |_, of| *of == key,
+                    Some("it was asked to end before it started"),
+                );
                 self.ends.entry(key).or_default().push(asker);
                 self.service.end_plugin(&end);
             }
@@ -629,6 +702,93 @@ impl<L: Launch> Desk<L> {
             None => return Err("the core asked for something this launcher does not know".into()),
         }
         Ok(())
+    }
+
+    /// Begins starts until one has to wait.
+    fn start_next(&mut self) {
+        while self.opening.is_none() {
+            let Some(Waiting {
+                asker,
+                start,
+                files,
+            }) = self.waiting.pop_front()
+            else {
+                return;
+            };
+            let key = (start.plugin.clone(), start.instance.clone());
+            match self.service.begin_start(start, files) {
+                Ok(None) => {
+                    self.starts.insert(key, asker);
+                }
+                Ok(Some((starting, served))) => {
+                    self.opening = Some(InFlight {
+                        asker,
+                        key,
+                        starting,
+                        served,
+                        called_off: false,
+                    });
+                }
+                Err(error) => self.not_started(asker, key, error.to_string()),
+            }
+        }
+    }
+
+    /// Goes on with the start that waited for `served`.
+    fn served(&mut self, served: Served) {
+        let Some(opening) = self.opening.take() else {
+            return;
+        };
+        if opening.called_off {
+            self.service.call_off_start(opening.starting, served);
+        } else if let Err(error) = self.service.finish_start(opening.starting, served) {
+            self.not_started(opening.asker, opening.key, error.to_string());
+        } else {
+            self.starts.insert(opening.key, opening.asker);
+        }
+    }
+
+    /// Gives up the starts that `which` names and that are not made yet. With `why`, whoever asked
+    /// hears it.
+    fn call_off(&mut self, which: impl Fn(Asker, &(String, String)) -> bool, why: Option<&str>) {
+        let mut off = Vec::new();
+        self.waiting.retain(|w| {
+            let key = (w.start.plugin.clone(), w.start.instance.clone());
+            let keep = !which(w.asker, &key);
+            if !keep {
+                off.push((w.asker, key));
+            }
+            keep
+        });
+        if let Some(opening) = &mut self.opening
+            && !opening.called_off
+            && which(opening.asker, &opening.key)
+        {
+            opening.called_off = true;
+            off.push((opening.asker, opening.key.clone()));
+        }
+        if let Some(why) = why {
+            for (asker, key) in off {
+                self.not_started(asker, key, why.to_owned());
+            }
+        }
+    }
+
+    /// A core that is gone got no answer to its starts, and asks again under a new name, so they are
+    /// not made.
+    fn forsake(&mut self) {
+        let core = self.core.as_ref().map(|p| p.generation);
+        self.call_off(|asker, _| Some(asker.0) != core, None);
+    }
+
+    fn not_started(&self, asker: Asker, (plugin, instance): (String, String), reason: String) {
+        let not = wire::PluginNotStarted {
+            plugin,
+            instance,
+            reason,
+        };
+        let not = wire::launcher_to_core::Message::PluginNotStarted(not);
+        self.to_core(asker, not, Vec::new());
     }
 
     fn boxes_ask(&mut self, frame: &[u8], files: &[OwnedFd]) -> Result<(), String> {

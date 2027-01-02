@@ -9,6 +9,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -160,6 +161,17 @@ pub(crate) fn io_for(what: &'static str) -> impl Fn(io::Error) -> ServiceError {
 
 pub(crate) fn refused<T>(reason: impl Into<String>) -> Result<T, ServiceError> {
     Err(Refused(reason.into()).into())
+}
+
+/// What the gateway said to a table of doors, and what is to be said about it.
+pub(crate) type Served = (Result<BTreeMap<String, Opening>, String>, Vec<String>);
+
+/// A table of doors on its way to the gateway.
+pub(crate) type Serving = Pin<Box<dyn Future<Output = Served>>>;
+
+/// A change of doors that the gateway has yet to take: what was there before.
+pub(crate) struct Change {
+    before: Vec<(String, Option<Door>)>,
 }
 
 /// The launcher of one body.
@@ -404,39 +416,76 @@ impl Service {
         })
     }
 
-    /// Gives a box its door, or takes it away when it names no host. `None` then.
-    pub(crate) async fn open_door(
+    /// Enters the doors of boxes in the table, and takes away that of one that names no host.
+    /// The future gives the table to the gateway, and [`Service::doors_changed`] takes what came of
+    /// it. It holds nothing of the service, which goes on meanwhile. `None` when no door changes.
+    pub(crate) fn change_doors(
         &mut self,
-        name: &str,
-        b: &core::Box,
-    ) -> Result<Option<Opening>, ServiceError> {
-        let door = new_door(name, b, &self.config.secrets)?;
-        let before = self.doors.get(name).cloned();
-        if b.hosts.is_empty() && before.is_none() {
+        boxes: &[(String, &core::Box)],
+    ) -> Result<Option<(Change, Serving)>, ServiceError> {
+        let mut doors = Vec::new();
+        for (name, b) in boxes {
+            let door = new_door(name, b, &self.config.secrets).or_else(|error| {
+                if name == COMMANDS_DOOR {
+                    refused(format!("the boxes of commands: {error}"))
+                } else {
+                    Err(error.into())
+                }
+            })?;
+            if !b.hosts.is_empty() || self.doors.contains_key(name) {
+                doors.push((name.clone(), (!b.hosts.is_empty()).then_some(door)));
+            }
+        }
+        if doors.is_empty() {
             return Ok(None);
         }
         if self.config.gateway.is_none() {
             return refused("the box names hosts, and this launcher has no gateway");
         }
-        let secret = !door.secrets.is_empty();
-        if b.hosts.is_empty() {
-            self.doors.remove(name);
-        } else {
-            self.doors.insert(name.to_owned(), door);
-        }
-        if let Err(error) = self.serve_doors().await {
+        let before = doors
+            .into_iter()
+            .map(|(name, door)| {
+                let before = match door {
+                    Some(door) => self.doors.insert(name.clone(), door),
+                    None => self.doors.remove(&name),
+                };
+                (name, before)
+            })
+            .collect();
+        Ok(Some((Change { before }, self.serving())))
+    }
+
+    /// Takes what the gateway said to a change, and undoes the change when it did not take it.
+    pub(crate) fn doors_changed(
+        &mut self,
+        change: Change,
+        served: Served,
+    ) -> Result<(), ServiceError> {
+        let Err(error) = self.served(served) else {
+            return Ok(());
+        };
+        for (name, before) in change.before {
             match before {
-                Some(before) => self.doors.insert(name.to_owned(), before),
-                None => self.doors.remove(name),
+                Some(before) => self.doors.insert(name, before),
+                None => self.doors.remove(&name),
             };
-            return refused(format!("the gateway: {error}"));
         }
+        refused(format!("the gateway: {error}"))
+    }
+
+    /// The door of a box that names hosts, after the gateway took it.
+    pub(crate) fn door_of(
+        &self,
+        name: &str,
+        b: &core::Box,
+    ) -> Result<Option<Opening>, ServiceError> {
         if b.hosts.is_empty() {
             return Ok(None);
         }
         let Some(opening) = self.openings.get(name) else {
             return refused("the gateway opened no door for the box");
         };
+        let secret = self.doors.get(name).is_some_and(|d| !d.secrets.is_empty());
         if secret && opening.ca.is_empty() {
             return refused("the gateway gave no CA for a box with a secret");
         }
@@ -454,21 +503,33 @@ impl Service {
         }
     }
 
-    /// Gives the gateway all doors.
-    async fn serve_doors(&mut self) -> Result<(), String> {
-        let Some(gateway) = &self.config.gateway else {
-            return Ok(());
-        };
+    /// Gives the gateway all doors, as they are now.
+    fn serving(&self) -> Serving {
+        let gateway = self.config.gateway.clone();
         let doors: Vec<Door> = self.doors.values().cloned().collect();
-        let mut events = Vec::new();
-        let served = gateway
-            .serve(&doors, &mut |event| {
-                events.push(format!("sluice: {event:?}"))
-            })
-            .await;
+        Box::pin(async move {
+            let mut events = Vec::new();
+            let Some(gateway) = gateway else {
+                return (Ok(BTreeMap::new()), events);
+            };
+            let served = gateway
+                .serve(&doors, &mut |event| {
+                    events.push(format!("sluice: {event:?}"))
+                })
+                .await;
+            (served.map_err(|error| error.to_string()), events)
+        })
+    }
+
+    fn served(&mut self, (served, events): Served) -> Result<(), String> {
         self.tells.extend(events.into_iter().map(Tell::Problem));
-        self.openings = served.map_err(|error| error.to_string())?;
+        self.openings = served?;
         Ok(())
+    }
+
+    async fn serve_doors(&mut self) -> Result<(), String> {
+        let served = self.serving().await;
+        self.served(served)
     }
 
     /// Gives the boxes that a launcher before this one started their doors, all at once, so that a

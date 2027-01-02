@@ -10,12 +10,14 @@ use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use adam_box::{Maker, Tools, VERB};
 use adam_contract::core::v1beta1 as core;
 use adam_contract::launcher::v1beta2 as wire;
 use adam_launcher::{Config, Happened, Layout, Secrets, Server, Service, Tell};
+use adam_sluice::Gateway;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -51,6 +53,10 @@ fn main() {
         (
             "ends_the_plugins_when_no_core_comes_back",
             ends_the_plugins_when_no_core_comes_back,
+        ),
+        (
+            "goes_on_while_a_start_waits_for_its_gateway",
+            goes_on_while_a_start_waits_for_its_gateway,
         ),
         (
             "the_program_serves_until_its_parent_is_gone",
@@ -104,6 +110,10 @@ impl Body {
     }
 
     fn launcher(&self) -> Run {
+        self.launcher_with(None)
+    }
+
+    fn launcher_with(&self, gateway: Option<Rc<Gateway>>) -> Run {
         let maker = Maker::new(Tools {
             bubblewrap: std::env::var_os("ADAM_BWRAP").map(PathBuf::from),
             session: std::env::vars_os().collect(),
@@ -114,7 +124,7 @@ impl Body {
         let config = Config {
             folder: self.path("bodies/b"),
             maker,
-            gateway: None,
+            gateway,
             secrets: Secrets::new(),
             outside: Vec::new(),
             unknown: None,
@@ -639,9 +649,95 @@ fn talk(folder: &Path, connection: core::Program) {
     assert!(matches!(ended, Message::PluginEnded(_)), "{ended:?}");
 }
 
+/// A sluice that never answers holds back the starts, and nothing else.
+fn goes_on_while_a_start_waits_for_its_gateway() {
+    use wire::core_to_launcher::Request;
+    use wire::launcher_to_core::Message;
+    use wire::launcher_to_sandbox::Message as Told;
+    use wire::sandbox_to_launcher::Request as Ask;
+
+    let body = Body::new();
+    let program = body.program("connection", "exec sleep 300");
+    // It ends when the test says so, and with it the wait for it.
+    let over = body.path("over");
+    let sluice = body.program(
+        "sluice",
+        &format!(
+            "while [ ! -e {} ]; do sleep 0.05; done; exit 1",
+            over.display()
+        ),
+    );
+    let gateway = Gateway::new(adam_sluice::Config {
+        program: PathBuf::from(sluice.path),
+        folder: body.path("bodies/b/sluice"),
+        every: None,
+    })
+    .expect("a gateway");
+    let run = body.launcher_with(Some(Rc::new(gateway)));
+    served_as(&body, run, move |folder| {
+        let (core, _sockets) = start_connection(folder, &program, "one");
+        let boxes = connect(&Layout::of(folder).door().join("boxes.sock"));
+        sandbox(&boxes, 1, Ask::OpenBox(command("long", "exec sleep 300")));
+        assert!(matches!(told(&boxes), (1, Told::BoxOpened(_))));
+
+        let mut part = plugin("part", "two", program.clone());
+        part.r#box = Some(core::Box {
+            hosts: vec!["example.com".to_owned()],
+            ..core::Box::default()
+        });
+        let _part = start_over(&core, 2, part.clone());
+        // One that waits behind it.
+        let mut other = part.clone();
+        other.plugin = "other".to_owned();
+        let _other = start_over(&core, 3, other);
+
+        let asked = Instant::now();
+        sandbox(
+            &boxes,
+            4,
+            Ask::SignalBox(wire::SignalBox {
+                name: name("long"),
+                signal: 9,
+                ..wire::SignalBox::default()
+            }),
+        );
+        loop {
+            if let (4, answer) = told(&boxes) {
+                assert!(matches!(answer, Told::BoxState(_)), "{answer:?}");
+                break;
+            }
+        }
+        assert_eq!(listed(&core), 1);
+
+        // Both are given up, the one that waits for its door and the one behind it.
+        for (id, plugin) in [(5, "other"), (6, "part")] {
+            ask(&core, id, Request::EndPlugin(end(plugin, "two", 0)));
+            let (_, not, _) = answer(&core);
+            let Message::PluginNotStarted(not) = not else {
+                panic!("{not:?}");
+            };
+            assert_eq!(not.plugin, plugin);
+            let (of, ended, _) = answer(&core);
+            assert_eq!(of, id);
+            assert!(matches!(ended, Message::PluginEnded(_)), "{ended:?}");
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            asked.elapsed()
+        );
+
+        fs::write(&over, "").expect("written");
+        assert_eq!(listed(&core), 1);
+    });
+}
+
 /// Serves a launcher of the body to `client` until that returns.
 fn served(body: &Body, client: impl FnOnce(&Path) + Send + 'static) {
-    let run = body.launcher();
+    served_as(body, body.launcher(), client);
+}
+
+fn served_as(body: &Body, run: Run, client: impl FnOnce(&Path) + Send + 'static) {
     let folder = body.path("bodies/b");
     let server = body
         .runtime

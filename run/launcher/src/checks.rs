@@ -49,6 +49,8 @@ pub fn is_instance_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        // The launcher names what it keeps of a start after it, with these ends.
+        && ![".start", ".sockets"].iter().any(|end| name.ends_with(end))
 }
 
 /// Proves what a start says by itself and against the plugins that run. `sockets` is how many came

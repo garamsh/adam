@@ -50,7 +50,7 @@ fn a_name_that_could_be_a_path_or_a_party_of_the_body_names_no_plugin() {
         assert!(!is_plugin_name(name), "{name}");
     }
     assert!(is_plugin_name("git-hub2"));
-    for instance in ["", ".", "..", "a/b"] {
+    for instance in ["", ".", "..", "a/b", "a.start", "a.sockets"] {
         let mut s = start("a");
         s.instance = instance.to_owned();
         assert!(
